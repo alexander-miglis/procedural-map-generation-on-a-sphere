@@ -1,0 +1,152 @@
+{
+  "version": "0.2.0",
+  "configurations": [
+    {
+      "name": "Interactive app",
+      "type": "coreclr",
+      "request": "launch",
+      "preLaunchTask": "build",
+      "program": "${workspaceFolder}/src/PlanetGen.App/bin/Debug/net10.0-windows/PlanetGen.dll",
+      "args": [],
+      "cwd": "${workspaceFolder}",
+      "console": "internalConsole",
+      "stopAtEntry": false
+    },
+    {
+      "name": "Interactive app (Release)",
+      "type": "coreclr",
+      "request": "launch",
+      "preLaunchTask": "build release",
+      "program": "${workspaceFolder}/src/PlanetGen.App/bin/Release/net10.0-windows/PlanetGen.dll",
+      "args": [],
+      "cwd": "${workspaceFolder}",
+      "console": "internalConsole",
+      "stopAtEntry": false
+    },
+    {
+      "name": "CLI: default globe",
+      "type": "coreclr",
+      "request": "launch",
+      "preLaunchTask": "build",
+      "program": "${workspaceFolder}/src/PlanetGen.Cli/bin/Debug/net10.0/planetgen.dll",
+      "args": ["--seed", "7", "--point-count", "25000", "--size", "1400", "-o", "planet.png"],
+      "cwd": "${workspaceFolder}",
+      "console": "integratedTerminal",
+      "stopAtEntry": false
+    },
+    {
+      "name": "CLI: Mollweide world map",
+      "type": "coreclr",
+      "request": "launch",
+      "preLaunchTask": "build",
+      "program": "${workspaceFolder}/src/PlanetGen.Cli/bin/Debug/net10.0/planetgen.dll",
+      "args": [
+        "--seed", "7",
+        "--point-count", "40000",
+        "--projection", "Mollweide",
+        "--width", "2000",
+        "--height", "1080",
+        "--show-legend",
+        "-o", "planet-world.png"
+      ],
+      "cwd": "${workspaceFolder}",
+      "console": "integratedTerminal",
+      "stopAtEntry": false
+    },
+    {
+      "name": "CLI: mesh and plates debug view",
+      "type": "coreclr",
+      "request": "launch",
+      "preLaunchTask": "build",
+      "program": "${workspaceFolder}/src/PlanetGen.Cli/bin/Debug/net10.0/planetgen.dll",
+      "args": [
+        "--seed", "7",
+        "--point-count", "1500",
+        "--color-mode", "Plates",
+        "--show-plate-boundaries",
+        "--show-delaunay",
+        "--show-cell-edges",
+        "--show-region-points",
+        "--show-wind",
+        "--size", "1000",
+        "-o", "planet-mesh.png"
+      ],
+      "cwd": "${workspaceFolder}",
+      "console": "integratedTerminal",
+      "stopAtEntry": false
+    },
+    {
+      "name": "CLI: ask me for settings",
+      "type": "coreclr",
+      "request": "launch",
+      "preLaunchTask": "build",
+      "program": "${workspaceFolder}/src/PlanetGen.Cli/bin/Debug/net10.0/planetgen.dll",
+      "args": [
+        "--seed", "${input:seed}",
+        "--point-count", "${input:pointCount}",
+        "--projection", "${input:projection}",
+        "--color-mode", "${input:colorMode}",
+        "--size", "${input:size}",
+        "-o", "${input:output}"
+      ],
+      "cwd": "${workspaceFolder}",
+      "console": "integratedTerminal",
+      "stopAtEntry": false
+    },
+    {
+      "name": "Attach to a running process",
+      "type": "coreclr",
+      "request": "attach"
+    }
+  ],
+  "inputs": [
+    {
+      "id": "seed",
+      "type": "promptString",
+      "description": "Seed (any integer)",
+      "default": "7"
+    },
+    {
+      "id": "pointCount",
+      "type": "pickString",
+      "description": "Number of Voronoi regions",
+      "options": ["1500", "8000", "25000", "60000", "120000"],
+      "default": "25000"
+    },
+    {
+      "id": "projection",
+      "type": "pickString",
+      "description": "Projection",
+      "options": ["Globe", "Mollweide", "Equirectangular"],
+      "default": "Globe"
+    },
+    {
+      "id": "colorMode",
+      "type": "pickString",
+      "description": "Colour the map by",
+      "options": [
+        "Biome",
+        "Elevation",
+        "Moisture",
+        "Temperature",
+        "Plates",
+        "Relief",
+        "LandAndSea"
+      ],
+      "default": "Biome"
+    },
+    {
+      "id": "size",
+      "type": "pickString",
+      "description": "Image size in pixels",
+      "options": ["700", "1400", "2000", "4000"],
+      "default": "1400"
+    },
+    {
+      "id": "output",
+      "type": "promptString",
+      "description": "Output PNG path",
+      "default": "planet.png"
+    }
+  ]
+}

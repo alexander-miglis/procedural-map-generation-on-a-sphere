@@ -1,0 +1,344 @@
+using PlanetGen.Core.Maths;
+using Silk.NET.OpenGL;
+
+namespace PlanetGen.App;
+
+/// <summary>
+/// The heightmap pyramid: the cache the clipmap mesh is built from (docs/PERMANENT-FIX.md).
+///
+/// Terrain used to be found by marching 26 octaves of noise per step, per pixel, which is both the
+/// dominant cost and the source of every close-range sampling artifact -- geometry containing detail
+/// finer than the renderer's sampling rate. This caches that height function into textures instead,
+/// and the crucial property is that each level is <b>band-limited by construction</b>: a level whose
+/// texels are 4 m apart is generated with only the octaves a 4 m grid can represent.
+///
+/// Structure is a camera-centred clipmap: level i covers a tangent square of half-extent
+/// <c>Extent0 * 2^i</c> around the camera, all levels the same resolution, so cost per level is
+/// constant and coarse levels cover enormous ground. That index is exactly what the vertex rings in
+/// <see cref="ClipmapMesh"/> want, which is why the pyramid survived the rewrite unchanged in
+/// spirit: it was always the right thing to build, it was simply feeding the wrong consumer.
+///
+/// A single global heightmap cannot work at planet scale (metre texels over an Earth is ~10^14
+/// texels), which is why this is generated on demand around the camera and not baked. The noise
+/// does not disappear; it moves from per-pixel-per-step to once per texel, which is the entire
+/// point -- a texel is written once and then sampled by many vertices across many frames.
+/// </summary>
+public sealed class HeightPyramid : IDisposable
+{
+    /// <summary>
+    /// Texels per side, per level. Twice <see cref="ClipmapMesh.Grid"/>, so every mesh vertex lands
+    /// on a texel and the level still carries one octave of detail below the vertex spacing for the
+    /// shading normal to pick up -- geometry down to what the mesh can carry, everything finer is
+    /// material. This is not a free knob in the other direction either: a clipmap ties coverage to
+    /// resolution, so a ring at ground distance d has texel spacing 2d/Res while the footprint that
+    /// has to be resolved there is d*pixAng. The distance cancels, and Res below about 2/pixAng
+    /// (~1250 at a 60 degree fov, before the 2x the mesh gives back) reads as chunky mid-field
+    /// terrain no matter what the renderer does with it.
+    /// </summary>
+    public const int Res = 512;
+
+    /// <summary>
+    /// Level 0 has 0.5 m texels over +-128 m; each level doubles. The count is set by the top, not
+    /// the bottom: the camera is allowed 30,000 km out (<see cref="CameraController"/>), where the
+    /// horizon sits ~1.5 rad from the sub-camera point, so the coarsest ring must reach past that
+    /// or the world visibly ends in a circle of bare sea. Level 17 spans +-2.6 rad (~65 km texels),
+    /// comfortably past the horizon from anywhere the camera can get. (Its corners reach past the
+    /// antipode; the fold-over is smooth and lands behind the limb, where the depth buffer hides it.)
+    /// </summary>
+    public const int Levels = 18;
+
+    private const double PlanetRadiusMeters = 6371000.0;
+    private const double Level0SpacingMeters = 0.5;
+
+    /// <summary>
+    /// Re-anchor once the camera has travelled this far, in radians (~64 km). Everything the shader
+    /// indexes is measured from the anchor as a float32, so the bound is set by the finest texels
+    /// the offsets still have to resolve: at 0.01 rad a float32 step is ~1 cm against level 0's
+    /// 0.5 m texels. Wider than it needs to be for precision costs nothing; narrower would force
+    /// the full-rebuild hitch more often than necessary.
+    /// </summary>
+    private const double AnchorRange = 0.01;
+
+    /// <summary>Marks a texel that has never been generated. Far below any real elevation.</summary>
+    public const float NoData = -1e20f;
+
+    private readonly GL _gl;
+    private uint _texture;
+    private uint _fbo;
+    private uint _program;
+    private readonly uint _vao;
+    private readonly Dictionary<string, int> _uniforms = new();
+
+    // Snapped centre of each level, as (east, north) radians relative to the camera anchor, plus
+    // the anchor those centres are measured from.
+    private readonly double[] _centreE = new double[Levels];
+    private readonly double[] _centreN = new double[Levels];
+    private readonly bool[] _levelValid = new bool[Levels];
+    private Vec3 _anchor;
+    private bool _anchored;
+
+    public string? CompileError { get; private set; }
+
+    /// <summary>
+    /// True when the last <see cref="Update"/> moved the anchor. Everything else that stores
+    /// anchor-frame coordinates (the ocean foam field) has to discard its contents when this
+    /// happens: the frame those coordinates were expressed in no longer exists.
+    /// </summary>
+    public bool AnchorMoved { get; private set; }
+
+    public HeightPyramid(GL gl, string commonGlsl)
+    {
+        _gl = gl;
+        _vao = gl.GenVertexArray();
+        try { _program = BuildProgram(gl, commonGlsl); }
+        catch (Exception ex) { CompileError = ex.Message; }
+        Allocate();
+    }
+
+    /// <summary>Half-extent of a level, in radians of tangential offset.</summary>
+    public static double ExtentOf(int level) =>
+        Level0SpacingMeters / PlanetRadiusMeters * (Res * 0.5) * Math.Pow(2, level);
+
+    /// <summary>Texel spacing of a level, in radians.</summary>
+    public static double SpacingOf(int level) => 2.0 * ExtentOf(level) / Res;
+
+    /// <summary>Finest level whose texel spacing is at least <paramref name="spacing"/> radians.</summary>
+    public static int LevelForSpacing(double spacing)
+    {
+        int level = 0;
+        while (level < Levels - 1 && SpacingOf(level) < spacing) level++;
+        return level;
+    }
+
+    public uint Texture => _texture;
+    public bool Ready => _program != 0;
+
+    private unsafe void Allocate()
+    {
+        _texture = _gl.GenTexture();
+        _gl.BindTexture(TextureTarget.Texture2DArray, _texture);
+        // Filled with a sentinel, NOT left undefined. An ungenerated texel used to read as height
+        // zero, which is precisely sea level -- so any gap in generation rendered as a crisp square
+        // of ocean sitting on the landscape. A sentinel makes "no data" distinguishable from "this
+        // ground is at sea level"; the shader reads it as zero but only levels that were actually
+        // generated this frame are ever drawn, so it should never be sampled.
+        var blank = new float[Res * Res];
+        Array.Fill(blank, NoData);
+        fixed (float* p = blank)
+        {
+            _gl.TexImage3D(TextureTarget.Texture2DArray, 0, (int)InternalFormat.R32f,
+                           Res, Res, Levels, 0, PixelFormat.Red, PixelType.Float, (void*)null);
+            for (int level = 0; level < Levels; level++)
+                _gl.TexSubImage3D(TextureTarget.Texture2DArray, 0, 0, 0, level, Res, Res, 1,
+                                  PixelFormat.Red, PixelType.Float, p);
+        }
+        // Linear within a level; the mesh blends between levels itself.
+        _gl.TexParameter(TextureTarget.Texture2DArray, TextureParameterName.TextureMinFilter, (int)TextureMinFilter.Linear);
+        _gl.TexParameter(TextureTarget.Texture2DArray, TextureParameterName.TextureMagFilter, (int)TextureMagFilter.Linear);
+        _gl.TexParameter(TextureTarget.Texture2DArray, TextureParameterName.TextureWrapS, (int)TextureWrapMode.ClampToEdge);
+        _gl.TexParameter(TextureTarget.Texture2DArray, TextureParameterName.TextureWrapT, (int)TextureWrapMode.ClampToEdge);
+
+        _fbo = _gl.GenFramebuffer();
+    }
+
+    /// <summary>
+    /// Regenerates whatever levels in <paramref name="lodBase"/>..<paramref name="lodTop"/> have
+    /// gone stale for this camera position. Levels are snapped to their own texel grid, so a level
+    /// only regenerates once the camera has actually crossed one of its texels -- coarse levels
+    /// almost never do, and the cost concentrates in the small, cheap fine levels. Snapping is also
+    /// what stops the cached grid from shimmering underfoot as the camera moves: without it every
+    /// level would resample on a slightly shifted lattice.
+    ///
+    /// The snap is to TWICE the level's own texel spacing, not once. That is what makes the mesh
+    /// crack-free: it guarantees a level's centre differs from the next coarser one by a whole
+    /// number of coarse texels, so a fine ring's outer boundary vertices land exactly on the coarse
+    /// ring's boundary vertices (and on their midpoints), and the morph can hand over with the two
+    /// surfaces agreeing to the last bit rather than merely nearly.
+    /// </summary>
+    /// <param name="setUniforms">Callback that binds the terrain uniforms the generator shares
+    /// with the main shader (anchors, fields, archetypes, ...) onto the given program.</param>
+    public void Update(Vec3 camera, Vec3 east, Vec3 north, double detailFrequency,
+                       int lodBase, int lodTop, Action<uint> setUniforms, bool force = false)
+    {
+        if (_program == 0) return;
+
+        // Everything is measured from the camera anchor the levels were built around. Re-anchor
+        // once the camera has travelled far enough that the float32 offsets start to coarsen, and
+        // rebuild every level in the new frame.
+        AnchorMoved = false;
+        if (!_anchored || (camera - _anchor).Length > AnchorRange)
+        {
+            _anchor = camera;
+            _anchored = true;
+            force = true;
+            AnchorMoved = true;
+        }
+        if (force) Array.Clear(_levelValid);
+
+        Vec3 delta = camera - _anchor;
+        double offE = delta.Dot(east);
+        double offN = delta.Dot(north);
+
+        _gl.BindFramebuffer(FramebufferTarget.Framebuffer, _fbo);
+        _gl.UseProgram(_program);
+        setUniforms(_program);
+        _gl.BindVertexArray(_vao);
+        _gl.Viewport(0, 0, Res, Res);
+        _gl.Disable(EnableCap.DepthTest);
+
+        for (int level = lodBase; level <= lodTop && level < Levels; level++)
+        {
+            double snap = 2.0 * SpacingOf(level);
+            double wantE = Math.Round(offE / snap) * snap;
+            double wantN = Math.Round(offN / snap) * snap;
+
+            if (_levelValid[level] && wantE == _centreE[level] && wantN == _centreN[level]) continue;
+
+            _centreE[level] = wantE;
+            _centreN[level] = wantN;
+
+            _gl.FramebufferTextureLayer(FramebufferTarget.Framebuffer, FramebufferAttachment.ColorAttachment0,
+                                        _texture, 0, level);
+            if (_gl.CheckFramebufferStatus(FramebufferTarget.Framebuffer) != GLEnum.FramebufferComplete)
+            {
+                CompileError = $"pyramid level {level} framebuffer incomplete";
+                continue;
+            }
+
+            SetVec2(_program, "genCentre", (float)wantE, (float)wantN);
+            SetVec2(_program, "genAnchorOff", (float)offE, (float)offN);
+            SetFloat(_program, "genExtent", (float)ExtentOf(level));
+            SetFloat(_program, "genRes", Res);
+            // Band limit: only octaves this texel spacing can represent.
+            SetFloat(_program, "genLod",
+                     (float)Math.Max(0, Math.Log2(0.5 / (SpacingOf(level) * detailFrequency))));
+
+            _gl.DrawArrays(PrimitiveType.Triangles, 0, 3);
+            _levelValid[level] = true;
+        }
+
+        _gl.BindFramebuffer(FramebufferTarget.Framebuffer, 0);
+    }
+
+    /// <summary>
+    /// Signed terrain elevation under a world point, read back from the cached level -- the same
+    /// value the mesh displaces by, so anything the CPU decides from it (the status readout now,
+    /// collision eventually) agrees exactly with the ground on screen. One 1x1 ReadPixels per call;
+    /// cheap enough for once a frame, not for a loop.
+    /// </summary>
+    public unsafe float ReadHeight(int level, Vec3 camera, Vec3 east, Vec3 north)
+    {
+        if (_program == 0 || !_anchored || level < 0 || level >= Levels || !_levelValid[level])
+            return NoData;
+
+        Vec3 delta = camera - _anchor;
+        double ext = ExtentOf(level);
+        int x = (int)Math.Clamp(((delta.Dot(east) - _centreE[level]) / (2 * ext) + 0.5) * Res, 0, Res - 1);
+        int y = (int)Math.Clamp(((delta.Dot(north) - _centreN[level]) / (2 * ext) + 0.5) * Res, 0, Res - 1);
+
+        _gl.BindFramebuffer(FramebufferTarget.Framebuffer, _fbo);
+        _gl.FramebufferTextureLayer(FramebufferTarget.Framebuffer, FramebufferAttachment.ColorAttachment0,
+                                    _texture, 0, level);
+        float value = NoData;
+        _gl.ReadPixels(x, y, 1, 1, PixelFormat.Red, PixelType.Float, &value);
+        _gl.BindFramebuffer(FramebufferTarget.Framebuffer, 0);
+        return value;
+    }
+
+    /// <summary>Centre offsets, flattened for upload as a vec2 array.</summary>
+    public float[] Centres()
+    {
+        var flat = new float[Levels * 2];
+        for (int i = 0; i < Levels; i++)
+        {
+            flat[i * 2] = (float)_centreE[i];
+            flat[i * 2 + 1] = (float)_centreN[i];
+        }
+        return flat;
+    }
+
+    /// <summary>Camera point the level centres are measured from.</summary>
+    public Vec3 Anchor => _anchor;
+
+    /// <summary>Forces a full rebuild (the planet changed under the cache).</summary>
+    public void Invalidate() => Array.Clear(_levelValid);
+
+    private void SetFloat(uint program, string name, float v) => _gl.Uniform1(Location(program, name), v);
+    private void SetVec2(uint program, string name, float x, float y) => _gl.Uniform2(Location(program, name), x, y);
+
+    private int Location(uint program, string name)
+    {
+        if (_uniforms.TryGetValue(name, out int cached)) return cached;
+        int loc = _gl.GetUniformLocation(program, name);
+        _uniforms[name] = loc;
+        return loc;
+    }
+
+    // The generator shares the main shader's entire terrain preamble -- uniforms, noise, elevAt --
+    // so the cached height is by definition the same function the renderer would evaluate inline.
+    // It only supplies its own main(). Sharing the source rather than copying it is what keeps the
+    // two from drifting apart, which would show up as terrain that changes when a level regenerates.
+    private const string GenMain = """
+        out vec4 fragColor;
+
+        uniform vec2  genCentre;
+        uniform vec2  genAnchorOff;   // camera offset from the pyramid anchor, (east, north)
+        uniform float genExtent;
+        uniform float genRes;
+        uniform float genLod;
+
+        void main() {
+            vec2 uv = gl_FragCoord.xy / genRes;
+            // en is measured from the pyramid ANCHOR, because that is the frame the mesh indexes
+            // in. elevAt wants an offset from the CAMERA, so the anchor offset comes off here.
+            // Without this the two disagreed by exactly how far the camera had travelled since the
+            // anchor was set: every level wrote its terrain at a displaced position, so the ground
+            // slid sideways each time a level rebuilt and the landscape rolled like waves as you
+            // walked. Both sides must agree on which point a texel means.
+            vec2 en = genCentre + (uv * 2.0 - 1.0) * genExtent;
+            vec3 sd = tangentToSphere(en - genAnchorOff);
+            fragColor = vec4(elevAt(sd, genLod, TERRAIN_OCT), 0.0, 0.0, 1.0);
+        }
+        """;
+
+    private const string VertexSource = """
+        #version 330 core
+        void main() {
+            vec2 c[3] = vec2[3](vec2(-1.0, -1.0), vec2(3.0, -1.0), vec2(-1.0, 3.0));
+            gl_Position = vec4(c[gl_VertexID], 0.0, 1.0);
+        }
+        """;
+
+    private uint BuildProgram(GL gl, string commonGlsl)
+    {
+        uint vs = Compile(gl, ShaderType.VertexShader, VertexSource);
+        uint fs = Compile(gl, ShaderType.FragmentShader, commonGlsl + GenMain);
+        uint program = gl.CreateProgram();
+        gl.AttachShader(program, vs);
+        gl.AttachShader(program, fs);
+        gl.LinkProgram(program);
+        gl.GetProgram(program, ProgramPropertyARB.LinkStatus, out int ok);
+        if (ok == 0) throw new InvalidOperationException("pyramid link: " + gl.GetProgramInfoLog(program));
+        gl.DeleteShader(vs);
+        gl.DeleteShader(fs);
+        return program;
+    }
+
+    private static uint Compile(GL gl, ShaderType type, string source)
+    {
+        uint id = gl.CreateShader(type);
+        gl.ShaderSource(id, source);
+        gl.CompileShader(id);
+        gl.GetShader(id, ShaderParameterName.CompileStatus, out int ok);
+        if (ok == 0) throw new InvalidOperationException($"pyramid {type}: {gl.GetShaderInfoLog(id)}");
+        return id;
+    }
+
+    public void Dispose()
+    {
+        if (_texture != 0) _gl.DeleteTexture(_texture);
+        if (_fbo != 0) _gl.DeleteFramebuffer(_fbo);
+        if (_program != 0) _gl.DeleteProgram(_program);
+        _gl.DeleteVertexArray(_vao);
+    }
+}

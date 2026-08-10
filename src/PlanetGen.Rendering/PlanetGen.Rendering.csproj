@@ -1,0 +1,28 @@
+﻿<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <LangVersion>latest</LangVersion>
+    <RootNamespace>PlanetGen.Rendering</RootNamespace>
+    <!-- The CLI reads these XML summaries at runtime to build its help text. -->
+    <GenerateDocumentationFile>true</GenerateDocumentationFile>
+    <NoWarn>$(NoWarn);1591</NoWarn>
+    <!-- The eroded elevation channel is written straight into the atlas pixel buffer. -->
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <!-- Pinned to the 3.x line deliberately. SkiaSharp 4.x reimplements the mutable SKPath API as
+         a shim over the new immutable SKPathBuilder, which measured ~2x slower for this renderer's
+         many-small-paths workload (25k regions at 4K: 154ms on 3.119.4 vs 316ms on 4.151.1).
+         Moving to 4.x wants the cell fills restructured onto DrawVertices first. -->
+    <PackageReference Include="SkiaSharp" Version="3.119.4" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\PlanetGen.Core\PlanetGen.Core.csproj" />
+  </ItemGroup>
+
+</Project>

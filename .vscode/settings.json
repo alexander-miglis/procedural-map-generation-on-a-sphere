@@ -1,0 +1,12 @@
+{
+  "dotnet.defaultSolution": "PlanetGen.slnx",
+  "files.exclude": {
+    "**/bin": true,
+    "**/obj": true
+  },
+  "search.exclude": {
+    "**/bin": true,
+    "**/obj": true,
+    "docs/images": true
+  }
+}

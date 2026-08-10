@@ -1,0 +1,4 @@
+GPU (AMD Radeon RX 9070 XT)
+GPU accelerated: True
+120 000 regions at 1280x720: 1,4 ms/frame (729 fps)
+frame saved: C:\Users\alexa\AppData\Local\Temp\claude\c--Users-alexa-source-repos-procedural-map-generation-on-a-sphere\ec714152-7f3d-4e92-a27b-65949b61ba3a\scratchpad\current\walk-alpine.png

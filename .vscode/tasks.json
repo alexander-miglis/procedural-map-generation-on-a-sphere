@@ -1,0 +1,102 @@
+{
+  "version": "2.0.0",
+  "tasks": [
+    {
+      "label": "build",
+      "detail": "Build the whole solution (Debug).",
+      "command": "dotnet",
+      "type": "process",
+      "args": [
+        "build",
+        "${workspaceFolder}/PlanetGen.slnx",
+        "-property:GenerateFullPaths=true",
+        "-consoleloggerparameters:NoSummary"
+      ],
+      "group": {
+        "kind": "build",
+        "isDefault": true
+      },
+      "problemMatcher": "$msCompile"
+    },
+    {
+      "label": "build release",
+      "detail": "Build the whole solution (Release).",
+      "command": "dotnet",
+      "type": "process",
+      "args": [
+        "build",
+        "${workspaceFolder}/PlanetGen.slnx",
+        "-c",
+        "Release",
+        "-property:GenerateFullPaths=true",
+        "-consoleloggerparameters:NoSummary"
+      ],
+      "group": "build",
+      "problemMatcher": "$msCompile"
+    },
+    {
+      "label": "clean",
+      "detail": "Remove all build output.",
+      "command": "dotnet",
+      "type": "process",
+      "args": ["clean", "${workspaceFolder}/PlanetGen.slnx"],
+      "problemMatcher": "$msCompile"
+    },
+    {
+      "label": "watch app",
+      "detail": "Run the interactive app, restarting it whenever a source file changes.",
+      "command": "dotnet",
+      "type": "process",
+      "args": ["watch", "run", "--project", "${workspaceFolder}/src/PlanetGen.App"],
+      "isBackground": true,
+      "problemMatcher": "$msCompile"
+    },
+    {
+      "label": "render sample planet",
+      "detail": "Release-render a planet to planet.png in the workspace root.",
+      "command": "dotnet",
+      "type": "process",
+      "args": [
+        "run",
+        "--project",
+        "${workspaceFolder}/src/PlanetGen.Cli",
+        "-c",
+        "Release",
+        "--",
+        "--seed",
+        "7",
+        "--point-count",
+        "25000",
+        "--size",
+        "1400",
+        "-o",
+        "${workspaceFolder}/planet.png"
+      ],
+      "problemMatcher": "$msCompile",
+      "presentation": {
+        "reveal": "always",
+        "panel": "dedicated"
+      }
+    },
+    {
+      "label": "planetgen --help",
+      "detail": "List every generation and render option with its default.",
+      "command": "dotnet",
+      "type": "process",
+      "args": [
+        "run",
+        "--project",
+        "${workspaceFolder}/src/PlanetGen.Cli",
+        "-c",
+        "Release",
+        "--",
+        "--help"
+      ],
+      "problemMatcher": [],
+      "presentation": {
+        "reveal": "always",
+        "panel": "dedicated"
+      }
+    }
+  ]
+}

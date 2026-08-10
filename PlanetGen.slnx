@@ -1,0 +1,23 @@
+<Solution>
+  <!-- Every project is Any CPU; the old .sln carried x64/x86 solution platforms that were just
+       aliases for it, so they are gone rather than left mapping onto nothing. -->
+  <Folder Name="/Solution Items/">
+    <File Path=".editorconfig" />
+    <File Path=".gitattributes" />
+    <File Path=".gitignore" />
+    <File Path=".vsconfig" />
+    <File Path="global.json" />
+    <File Path="README.md" />
+  </Folder>
+  <Folder Name="/src/">
+    <Project Path="src/PlanetGen.Core/PlanetGen.Core.csproj" />
+    <Project Path="src/PlanetGen.Rendering/PlanetGen.Rendering.csproj" />
+    <Project Path="src/PlanetGen.Cli/PlanetGen.Cli.csproj" />
+    <Project Path="src/PlanetGen.App/PlanetGen.App.csproj" />
+  </Folder>
+  <Folder Name="/tools/">
+    <File Path="tools/goldens.ps1" />
+    <File Path="tools/pan-test.ps1" />
+    <File Path="tools/prep-plant.py" />
+  </Folder>
+</Solution>

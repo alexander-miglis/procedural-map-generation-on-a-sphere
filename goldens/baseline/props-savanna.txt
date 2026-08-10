@@ -1,0 +1,5 @@
+GPU (AMD Radeon RX 9070 XT)
+GPU accelerated: True
+8 000 regions at 1280x720: 1,1 ms/frame (902 fps)
+gpuElevation -0,5532391667366028 octaveCap 15,857161858603451
+frame saved: goldens/baseline/props-savanna.png

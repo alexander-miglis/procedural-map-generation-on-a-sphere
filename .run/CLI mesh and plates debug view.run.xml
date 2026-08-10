@@ -1,0 +1,22 @@
+<component name="ProjectRunConfigurationManager">
+  <!-- Coarse mesh with triangulation, cell edges, plate boundaries and wind drawn on top:
+       the view to use when debugging geometry. -->
+  <configuration default="false" name="CLI: mesh and plates debug view" type="DotNetProject" factoryName=".NET Project">
+    <option name="EXE_PATH" value="$PROJECT_DIR$/src/PlanetGen.Cli/bin/Debug/net10.0/planetgen.exe" />
+    <option name="PROGRAM_PARAMETERS" value="--seed 7 --point-count 1500 --color-mode Plates --show-plate-boundaries --show-delaunay --show-cell-edges --show-region-points --show-wind --size 1000 -o planet-mesh.png" />
+    <option name="WORKING_DIRECTORY" value="$PROJECT_DIR$" />
+    <option name="PASS_PARENT_ENVS" value="1" />
+    <option name="USE_EXTERNAL_CONSOLE" value="0" />
+    <option name="USE_MONO" value="0" />
+    <option name="RUNTIME_ARGUMENTS" value="" />
+    <option name="PROJECT_PATH" value="$PROJECT_DIR$/src/PlanetGen.Cli/PlanetGen.Cli.csproj" />
+    <option name="PROJECT_EXE_PATH_TRACKING" value="1" />
+    <option name="PROJECT_ARGUMENTS_TRACKING" value="0" />
+    <option name="PROJECT_WORKING_DIRECTORY_TRACKING" value="0" />
+    <option name="PROJECT_KIND" value="DotNetCore" />
+    <option name="PROJECT_TFM" value="net10.0" />
+    <method v="2">
+      <option name="Build" enabled="true" />
+    </method>
+  </configuration>
+</component>

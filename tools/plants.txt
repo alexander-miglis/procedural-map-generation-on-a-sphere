@@ -1,0 +1,17 @@
+# Poly Haven assets vendored as scattered props, with the triangle budget each is reduced to.
+# Re-prepare the whole set with:  python tools/prep-plant.py $(asset)  --budget=N
+# asset                budget   role
+island_tree_01         40000    tree
+island_tree_02         40000    tree
+island_tree_03         40000    tree
+searsia_lucida         28000    tree
+searsia_burchellii     28000    tree
+quiver_tree_01         14000    tree
+nettle_plant            6000    bush
+othonna_cerarioides     8000    bush
+didelta_spinosa         6000    bush
+fern_02                 5000    fern
+grass_medium_01         2500    grass
+grass_medium_02         2500    grass
+boulder_01              3000    rock
+namaqualand_boulder_02  3000    rock

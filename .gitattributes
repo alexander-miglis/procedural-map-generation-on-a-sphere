@@ -1,0 +1,36 @@
+# Normalise line endings on commit so files written by Visual Studio, Rider and VS Code don't
+# produce whole-file diffs when they disagree about CRLF.
+* text=auto
+
+*.cs        text diff=csharp
+*.csproj    text eol=crlf
+*.sln       text eol=crlf
+*.slnx      text eol=crlf
+*.props     text
+*.targets   text
+*.json      text
+*.md        text
+*.frag      text
+*.vert      text
+*.glsl      text
+.editorconfig text
+
+# PowerShell tooling is Windows-only here; keep it CRLF.
+*.ps1       text eol=crlf
+
+*.py        text eol=lf
+*.sh        text eol=lf
+
+# Binary assets: never touch, never try to diff.
+*.png       binary
+*.jpg       binary
+*.jpeg      binary
+*.glb       binary
+*.gltf      -text
+*.bin       binary
+# Wavefront models are ASCII, but leave them byte-for-byte alone rather than risk an
+# end-of-line rewrite inside a mesh.
+*.obj       -text
+*.mtl       -text
+*.dll       binary
+*.exe       binary

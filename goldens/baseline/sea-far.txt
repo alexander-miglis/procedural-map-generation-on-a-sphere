@@ -1,0 +1,4 @@
+GPU (AMD Radeon RX 9070 XT)
+GPU accelerated: True
+8 000 regions at 1280x720: 4,4 ms/frame (225 fps)
+frame saved: goldens/baseline/sea-far.png

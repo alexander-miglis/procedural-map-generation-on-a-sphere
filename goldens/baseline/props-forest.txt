@@ -1,0 +1,5 @@
+GPU (AMD Radeon RX 9070 XT)
+GPU accelerated: True
+8 000 regions at 1280x720: 1,5 ms/frame (648 fps)
+gpuElevation 0,10366389155387878 octaveCap 15,857161858603451
+frame saved: goldens/baseline/props-forest.png

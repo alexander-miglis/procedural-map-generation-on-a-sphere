@@ -1,0 +1,543 @@
+# PlanetGen — procedural map generation on a sphere
+
+A C# / SkiaSharp implementation of Amit Patel's
+[Procedural map generation on a sphere](https://www.redblobgames.com/x/1843-planet-generation/).
+
+Points are spread over a sphere, Delaunay-triangulated, and the Voronoi dual becomes the map's
+tiles. Tectonic plates grow across those tiles and drift; where they collide you get mountains,
+where they rift you get ocean basins. Wind carries moisture inland and rains it out over rising
+ground, water runs downhill into rivers, and biomes fall out of elevation, temperature and
+rainfall.
+
+Everything is deterministic: the same seed gives the same planet on every machine and every run.
+
+![A generated planet](docs/images/globe.png)
+
+![The same planet on a Mollweide projection](docs/images/world.png)
+
+## Running it
+
+Requires the .NET 10 SDK (or newer) on Windows — the one Visual Studio 2026 ships with will do.
+`global.json` asks for the 10.0 band with `rollForward: latestMajor`, so a still-newer SDK is used
+as-is rather than demanding an exact match.
+
+```
+dotnet run --project src/PlanetGen.App -c Release          # interactive app
+dotnet run --project src/PlanetGen.Cli -c Release -- --help # command line renderer
+```
+
+The scattered vegetation (61 MB of processed Poly Haven scans) is not in git. The first build of
+`PlanetGen.App` fetches it via `tools/fetch-assets.ps1`; if that fails the app still runs, the
+scatter just draws nothing. See [assets/README.md](assets/README.md).
+
+Any of Visual Studio 2026, JetBrains Rider and VS Code will open this repo and build it; the
+shared configuration each one needs (`.editorconfig`, `.vsconfig`, `.run/`, `.vscode/`) is
+committed, and per-user IDE state (`.vs/`, `.idea/`, `*.user`) is ignored.
+
+### From VS Code
+
+Open the folder and install the recommended extensions (VS Code will offer; they're the C# Dev Kit
+and C# extensions). Then press **F5** and pick a configuration:
+
+| Configuration | What it does |
+|---|---|
+| **Interactive app** | The WinForms editor, debuggable. |
+| **Interactive app (Release)** | Same, built optimised — generation is CPU bound, so large meshes are much more responsive. |
+| **CLI: default globe** | Renders `planet.png` in the workspace root. |
+| **CLI: Mollweide world map** | A 2000×1080 world map with the legend. |
+| **CLI: mesh and plates debug view** | Coarse mesh with the triangulation, cell edges, plate boundaries and wind drawn on top — the view to use when debugging geometry. |
+| **CLI: ask me for settings** | Prompts for seed, region count, projection, colour mode, size and output path. |
+| **Attach to a running process** | Attach the debugger to an already-running instance. |
+
+`Ctrl+Shift+B` builds. Other tasks (`Ctrl+Shift+P` → *Run Task*) cover Release builds, clean,
+`dotnet watch` on the app, a sample render, and dumping the full `--help` option list.
+
+For any flag not covered by a launch configuration, run `planetgen` from the terminal — every
+option is listed by `--help`.
+
+### From Visual Studio 2026
+
+Open `PlanetGen.slnx` — the XML solution format, which Visual Studio 2026 reads and writes
+natively. The WinForms app needs the **.NET desktop development** workload; `.vsconfig` declares
+it, so Visual Studio offers to install anything missing on first open. Set **PlanetGen.App** as the
+startup project (**PlanetGen.Cli** for the renderer — its arguments go in *Debug → General → Open
+debug launch profiles UI*), pick **Release** for anything above ~25k regions, and press **F5**.
+
+There is no `.sln`: the solution is `.slnx` only, so `dotnet build` in the repo root stays
+unambiguous. Everything that referenced the old file (`.vscode/tasks.json`,
+`dotnet.defaultSolution`) points at the `.slnx`.
+
+### From JetBrains Rider
+
+Open the folder or `PlanetGen.slnx`; Rider restores and builds with no extra setup. The run
+configurations in `.run/` are shared, so they show up in the toolbar dropdown straight away:
+
+| Configuration | What it does |
+|---|---|
+| **Interactive app** | The WinForms editor, debuggable. |
+| **CLI: default globe** | Renders `planet.png` in the repo root. |
+| **CLI: Mollweide world map** | A 2000×1080 world map with the legend. |
+| **CLI: mesh and plates debug view** | Coarse mesh with the triangulation, cell edges, plate boundaries and wind drawn on top. |
+| **CLI: --help** | Dumps the full option list. |
+
+Unlike the VS Code launch profiles there is no separate Release variant of each: Rider's run
+configurations follow the solution configuration in the toolbar, so flip that to **Release** and
+the same entries run the optimised build. Rider honours `.editorconfig`, so its formatter agrees
+with Visual Studio's — leave *Editor → Code Style → Enable EditorConfig support* on.
+
+The PowerShell verification scripts (`tools/goldens.ps1`, `tools/pan-test.ps1`) are terminal-run in
+every IDE; they need a Release build of `PlanetGen.App` first.
+
+### Interactive app
+
+A window with the map on the left and every control on the right. Drag the map to rotate it,
+scroll to zoom, press `R` for a new seed and `S` to save a PNG. Generation runs on a background
+thread and is debounced, so dragging a slider re-renders continuously without freezing the UI.
+Settings can be saved to and loaded from JSON presets.
+
+![The interactive app](docs/images/app.png)
+
+### Command line
+
+Every generation and render setting is a `--kebab-case` switch, listed with its default and
+description by `--help`. The help text is generated from the option types themselves, so it can't
+drift out of date.
+
+```
+planetgen --seed 7 --point-count 25000 --sea-level 0.15 -o earthlike.png
+planetgen --projection Mollweide --size 2000 --show-legend
+planetgen --projection Equirectangular --width 2048 --height 1024 --show-graticule
+planetgen --color-mode Plates --show-plate-boundaries --show-wind
+planetgen --spin 60 -o frames/globe.png          # 60 frames of a full rotation
+planetgen --preset arid.json --size 4000 -o big.png
+```
+
+## How it works
+
+### 1. Points on a sphere
+
+A Fibonacci (golden-angle) spiral lattice spreads N points near-evenly over the sphere, with
+optional jitter to break up the visible spiral regularity.
+
+### 2. Delaunay triangulation
+
+Stereographic projection maps circles to circles, so the planar Delaunay triangulation of the
+projected points *is* the spherical Delaunay triangulation of the originals. The points are
+projected to a plane, triangulated with a C# port of Mapbox's
+[Delaunator](https://github.com/mapbox/delaunator), and the result is lifted back.
+
+A stereographic projection can't represent its own pole, so before projecting, the whole point set
+is rotated until region 0 sits exactly on it. That region is left out of the planar triangulation
+and stitched back in afterwards by fanning the convex hull onto it. The result is a closed mesh:
+every half-edge has an opposite, so every circulation terminates and there are no special cases
+downstream.
+
+[`SphereMesh`](src/PlanetGen.Core/Geometry/SphereMesh.cs) exposes the dual mesh using Red Blob
+Games' naming — regions (`r`), triangles (`t`) and sides (`s`) — with pre-built adjacency so the
+generation stages are plain array walks.
+
+![Mesh, dual cells and wind](docs/images/mesh.png)
+
+### 3. Tectonic plates
+
+Plate seeds are picked at random and grown with a *randomised* breadth-first fill, which gives
+ragged organic outlines rather than clean Voronoi polygons. Each plate gets a random rotation axis
+— its drift velocity at a point is `axis × point` — and a coin flip for oceanic vs continental
+crust.
+
+Every region touching a different plate measures how fast the two are closing. The sign of that
+convergence plus the two crust types decide what the boundary becomes:
+
+| | converging | rifting |
+|---|---|---|
+| ocean / ocean | island arc | deep basin |
+| continent / continent | mountains | — |
+| ocean / continent | coastal range | passive margin |
+
+![Tectonic plates and their boundaries](docs/images/plates.png)
+
+### 4. Elevation
+
+Elevation is not noise — it's interpolated from the graph distance to three seed sets (mountains,
+coastlines, ocean trenches) using the article's formula, then perturbed with 3D simplex noise
+sampled directly on the sphere so there is no projection distortion or seam.
+
+![Elevation](docs/images/elevation.png)
+
+### 5. Rainfall
+
+Each region gets a wind direction, either Earth-like alternating latitude bands or one constant
+direction. Air is advected downwind, topped back up to saturation over water, and rains out at a
+background rate plus an orographic bonus wherever it has to climb.
+
+Two details matter here, and both were found by looking at the output:
+
+- **Rain rate is the wrong thing to colour by.** It spikes by two orders of magnitude on the first
+  land cell of every coast and collapses immediately inland, so every continent came out as desert.
+  The *carried humidity* falls off smoothly with distance from the sea and still drops sharply on
+  the lee side of a range, so rain shadows survive without the coastal ringing.
+- **The orographic term has to run on smoothed terrain.** Driven by the raw elevation field, every
+  one-cell noise bump triggers rain, which strips the air within a few cells of any coast.
+
+Rainout is expressed per radian travelled and the iteration count is derived from the mesh
+spacing, so changing the point count doesn't silently change the climate.
+
+![Rainfall](docs/images/rainfall.png)
+
+### 6. Rivers
+
+Rivers run along Voronoi cell edges, i.e. from one triangle centre to the next. Drainage is
+assigned by flooding outward from the ocean in order of increasing elevation: because every land
+triangle is first reached from something lower than itself, the result is a spanning forest rooted
+in the sea with no local minima to trap water, so no depression-filling pass is needed. Discharge
+is then accumulated by walking the visit order backwards.
+
+### 7. Biomes
+
+A Whittaker-style lookup on temperature (from latitude and altitude) and moisture, using the
+mapgen2 palette.
+
+## Projections
+
+| | |
+|---|---|
+| **Globe** | Orthographic. The far side is culled; cells straddling the limb are clamped onto it so they don't fold back over the visible face. |
+| **Equirectangular** | Plate carrée. Simple, but badly distorted at the poles — at 88° a cell projects to roughly 45×1 pixels, which reads as horizontal hatching. That's the projection, not a bug. |
+| **Mollweide** | Equal-area, so continent sizes compare honestly. |
+
+Both flat projections have to handle cells that cross the antimeridian or contain a pole. Ring
+longitudes are unwrapped by accumulating step-to-step deltas; the total winding is zero for an
+ordinary cell and ±2π for one that encircles a pole, which is the only case where sorting the
+vertices by longitude is the right thing to do.
+
+## Layout
+
+```
+src/PlanetGen.Core        generation — no rendering dependency
+  Maths/                  Vec3, seeded PRNG, 3D simplex noise
+  Geometry/               Delaunator port, SphereMesh
+  Generation/             PlanetOptions, and the pipeline as partials of Planet
+src/PlanetGen.Rendering   SkiaSharp renderer, projections, palettes, presets
+src/PlanetGen.App         interactive WinForms app
+src/PlanetGen.Cli         headless PNG renderer
+```
+
+`PlanetGen.Core` targets `net10.0` and has no package dependencies, so the generator can be reused
+without Skia.
+
+## Notes and deviations
+
+- **Plate drift** uses a random rotation axis per plate (velocity = `axis × position`) rather than
+  the article's fixed direction toward a neighbour. It's the same idea, but rotation is how plates
+  actually move on a sphere and it gives more variety along a single boundary.
+- **Triangle centres** are the normalised centroid of the three region points, not the true
+  circumcentre. Adjacent cells then share exactly the same corners, so the tiling stays watertight.
+  (Verified: the dual cell solid angles sum to 4π to within 1e-6.)
+- **Rainfall** is the largest departure. The article's model is deliberately simple; the advection
+  scheme here is described above.
+- **Rivers are suppressed on permanently frozen ground** — ice sheets carry glaciers, not rivers.
+- The custom `SkiaCanvas` control exists because `SkiaSharp.Views.WindowsForms` only publishes its
+  .NET assets under a Windows-version-specific target (`net8.0-windows10.0.19041`); on a plain
+  `net10.0-windows` target NuGet silently falls back to the net462 build and drags in OpenTK.
+
+## Performance
+
+Measured on a warm JIT (Release). The numbers below were taken on .NET 8, before the retarget to
+.NET 10, and haven't been re-measured. The per-region stages of generation are parallelised;
+timings on a loaded machine vary by ±20%.
+
+| regions | generate | render 900×900 (CPU) |
+|---|---|---|
+| 2,000 | 12 ms | 21 ms |
+| 20,000 | 69 ms | 46 ms |
+| 80,000 | ~310 ms | 129 ms |
+
+### Rendering backends
+
+The app prefers the GPU and falls back to CPU raster automatically. The status bar shows which one
+is live and the current frame time; `PlanetGen.exe --probe-backend` reports it without opening the
+window.
+
+Frame times for a full-quality 3510×2160 frame (all overlays on):
+
+| regions | CPU raster (polygons) | GPU (polygons) | GPU (continuous terrain) |
+|---|---|---|---|
+| 8,000 | 172 ms | 22 ms | 15 ms |
+| 25,000 | 159 ms | 52 ms | 23 ms |
+| 80,000 | 300 ms | 142 ms | — |
+
+With polygons the GPU win shrinks as the mesh grows, because the remaining cost is Skia tessellating
+one path per cell on the CPU rather than rasterisation. Batching the cell fills into a single
+`DrawVertices` call is the lever there.
+
+Continuous terrain sidesteps that entirely — the surface is one full-screen shader pass whose cost
+does not depend on the region count at all, so it is both the better-looking and the faster path. The
+residual difference between 8k and 25k above is just the vector river and coastline overlays.
+
+Interaction stays responsive independently of this: the CPU path renders a reduced-resolution
+preview while you drag and refines to a full-resolution frame on a worker thread once you stop, and
+ordinary repaints are served from the cached frame rather than re-rendered.
+
+**SkiaSharp is pinned to the 3.x line on purpose.** 4.151.1 reimplements the mutable `SKPath` API as
+a shim over the new immutable `SKPathBuilder`, which measured about 2× slower for this renderer's
+many-small-paths workload (25k regions at 4K: 159 ms on 3.119.4 versus 316 ms on 4.151.1). Moving to
+4.x wants the `DrawVertices` change above first.
+
+## Continuous zoom
+
+Beyond the article: the globe can be rendered as a continuous surface evaluated per pixel instead of
+as one filled polygon per Voronoi cell, so zooming in keeps revealing finer terrain rather than
+magnifying hexagons. Enabled by default for the globe in biome colour mode; the *Continuous terrain*
+section in the app turns it off and tunes it.
+
+How it works:
+
+1. **Bake** ([FieldTexture.cs](src/PlanetGen.Rendering/FieldTexture.cs)) — elevation, moisture and
+   temperature are drawn into an equirectangular texture as Delaunay triangles with one colour per
+   vertex, so Skia interpolates them barycentrically. This is the step that turns the Voronoi mosaic
+   into a smooth field: sampling it gives a value anywhere on the sphere, not a per-cell constant.
+2. **Evaluate** ([ContinuousTerrain.cs](src/PlanetGen.Rendering/ContinuousTerrain.cs)) — an SkSL
+   fragment shader unprojects each pixel onto the sphere, samples the baked field for the large-scale
+   tectonic and climate structure, and adds fractal octaves on top. Biome colours come from a baked
+   lookup table so the shader classifies exactly as the CPU renderer does.
+3. **Refine with zoom** — the octave count is derived from the globe's on-screen radius, so closing in
+   brings more octaves into play. Two details matter: octaves fade in *fractionally* rather than
+   switching on, and each octave only ever adds higher frequencies (amplitudes are fixed per octave,
+   not renormalised), so coarser terrain never shifts underneath you while you zoom.
+
+Detail is not uniform noise. Its amplitude and ridge character are masked by the tectonic base
+elevation plus a low-frequency variety mask — highlands break into ridged mountain ranges while
+plains stay gentle — the layered-noise-with-modifiers approach from heightmap terrain generators
+(cf. Seed of Andromeda's terrain articles).
+
+### Erosion and terrain archetypes
+
+Two things give the landscape its variety, both baked once per planet and inherited by every
+renderer through the atlas:
+
+**Hydraulic erosion** ([HydraulicErosion.cs](src/PlanetGen.Rendering/HydraulicErosion.cs)) runs a
+stream-power solve over the whole sphere on a 256-per-face cube grid, with neighbours resolved
+*across* face boundaries, so drainage flows over cube edges as it would over the real sphere. This
+is the one process that produces *dendritic* valley networks — branching systems that converge
+downhill — which noise cannot imitate, because noise has no notion of where water goes. Two details
+decide whether it does anything: the mesh field is smooth, and eroding a smooth surface yields
+smooth straight drainage, so a few octaves of noise are stirred in first to give the flow something
+to find; and erosion lowers land, which would silently raise sea level, so the mean land elevation
+is restored afterwards. Measured on the default seed: mean elevation change 0.017, deepest incision
+0.33, land fraction 37.6% → 39.2%.
+
+**Terrain archetypes** ([ArchetypeClassifier.cs](src/PlanetGen.Rendering/ArchetypeClassifier.cs))
+assign every region a *blend* of alpine / dune-sea / mesa / badlands, with whatever is unclaimed
+staying ordinary rolling country — derived from the planet's own elevation, moisture and
+temperature plus a slow variety mask so climate alone does not make whole continents uniform. The
+shader blends their noise **parameters** (ridge sharpness, amplitude, mesa terracing, dune
+anisotropy along the local wind, domain-warp strength) rather than evaluating one operator per
+archetype, so cost stays at a single fractal evaluation. Coverage on the default seed: rolling 71%,
+alpine 20%, dunes 3.2%, mesa 3.1%, badlands 2.4% — and one exemplar of each is in the golden set,
+so a drift that makes them stop looking like different places fails the regression.
+
+Domain warping uses the gradient the derivative noise already returns as its warp vector, which
+costs one extra evaluation instead of three.
+
+### Rivers
+
+Rivers are chained into source-to-mouth polylines, fractally displaced and Chaikin-smoothed
+(deterministic in the seed), so they meander instead of zigzagging along Voronoi cell edges — the
+"hexagon" look the raw mesh segments produce. Their widths converge to physical kilometres as you
+zoom. The smoothed network is also rasterised into a river texture the terrain shader samples: it
+carves valleys, damps detail noise along channels so they stay open, and tints the corridors. The
+vector coastline overlay is dropped under continuous terrain, since the shader draws its own
+detail-refined coast.
+
+### Deep zoom precision
+
+Zoom reaches ~2,000,000× — metre scale on an Earth-sized planet. Two things make that work in a
+single-precision shader: pixels are unprojected as *offsets from the camera centre* (never
+normalising a near-unit vector, which is where the mantissa dies), and the camera's noise-lattice
+coordinates are computed per octave in double precision on the CPU and passed as anchors, so the
+shader only ever handles small deltas. Verified by cross-correlating renders before and after a
+sub-pixel-scale camera pan at 100,000×: the terrain translates rigidly (single sharp correlation
+peak, near-zero residual) instead of "swimming".
+
+## Surface view: standing on the planet
+
+Set *Projection* to **Surface** (or `--projection Surface` on the CLI) for a first-person
+perspective from the ground — horizon with visible planetary curvature, sky, sun, soft terrain
+shadows, aerial-perspective fog. Drag looks around, the wheel changes eye height, and the *Surface
+view* section sets heading, pitch, field of view and terrain exaggeration.
+
+### Two renderers, one world
+
+The surface view has two implementations fed by identical inputs (baked tectonic/climate fields,
+river valleys, biome LUT, double-precision octave anchors):
+
+- **Raw OpenGL** (`GlSurfaceRenderer`, via the Silk.NET bindings on the app's own GL context) — the
+  primary path. 220-step march against a 16-octave erosion-shaped fBm (analytic-derivative noise,
+  gradient-damped so slopes carve smooth while crests stay crisp), penumbra sun shadows, slope-based
+  rock/snow/biome materials, sky with sun and warm-tinted distance haze. ~13 ms/frame at 720p,
+  ~50 ms at 1440p on a discrete GPU; the march-step and octave constants are the quality/speed dial.
+- **SkSL fallback** (`SurfaceView`) — used when raw GL is unavailable. SkSL enforces a program-cost
+  budget of ~200 noise evaluations (measured empirically: it prices loops at body × trip-count), so
+  this version marches a 4-octave silhouette and shades with 10 octaves. It exists so the feature
+  works everywhere; the GL path exists because that budget is a hard ceiling on landscape drama.
+
+Where quadtree-mesh planet engines (the CESCG planet-rendering paper, cube-sphere quadtrees, octree
+marching-cubes planets) get level of detail by subdividing geometry near the camera, both renderers
+apply the same idea per ray sample: octave count follows the sample's distance. No geometry is
+built — the trade is that there is no collision mesh to walk on.
+
+The camera plants itself on ground the shader itself measures, so it can never spawn underground
+however the fractal detail falls.
+
+### Controls & iteration
+
+- **Globe:** left-drag *grabs* the planet — the point under the cursor follows the cursor exactly
+  (verified sub-pixel), under any roll, at any latitude, including drags across the poles.
+  **Right-drag vertical is one continuous tilt/zoom gesture**: pull up to dive — the view zooms
+  in and, past ~200×, pitches off nadir into the perspective surface renderer without ending the
+  drag; pull down to zoom back out. Right-drag locks to its dominant axis a few pixels in, so
+  tilting never smears into rolling. Right-drag horizontal rolls; wheel zooms.
+- **Surface:** left-drag looks around, following the mouse in screen space whatever the roll;
+  right-drag vertical tilts (past straight-down it hands back to the globe and keeps zooming out
+  in the same motion); right-drag horizontal rolls. Wheel raises/lowers the eye.
+  **WASD walks and strafes** (speed scales with eye height, Shift sprints) — works on the globe
+  too, panning at the visible scale. F5 randomises the seed; Ctrl+S saves a PNG.
+- While dragging or moving, the renderer drops to the Fast tier **and half resolution**
+  (quartering pixel work), snapping back to a sharp frame on release.
+- The gesture mapping lives in `CameraController` and is covered by a numeric test harness —
+  29 checks: grab tracking, roll decompositions, pole crossing, axis locks, both seam
+  transitions mid-gesture, and WASD direction/speed.
+- *Quality* (Fast / Balanced / Ultra) trades march depth, octave count and shadow steps.
+- Terrain textures are **cube-sphere atlases** (six gnomonic faces, `CubeMap.cs`) — this is what
+  removed the flat disc caps at the poles, which were the equirectangular bake smearing the
+  pole-encircling triangles it could not represent.
+- Detail runs to 26 octaves (~10 cm wavelengths) with banded persistence (0.50/0.55/0.68), so new
+  structure keeps arriving as the camera descends — flat 0.5-persistence fBm starves fine scales.
+- **Shader hot-reload:** drop a GLSL file at `shaders/surface.frag` next to the exe to override
+  the embedded fragment shader; it recompiles within half a second of saving, and keeps the old
+  program on compile errors.
+- **Golden set:** `tools/goldens.ps1 -Out goldens/current -Baseline goldens/baseline` renders the
+  canonical vantages and diffs them; re-renders are byte-identical (the pipeline is fully
+  deterministic), so any nonzero drift is a real change.
+- **Pan-rigidity test:** `tools/pan-test.ps1` checks that the terrain does not change shape as the
+  camera moves. A golden is one static frame, so it can only catch terrain that renders *wrongly* —
+  it structurally cannot catch terrain that renders correctly and then slides underfoot. The test
+  renders each vantage twice from near-nadir, separated by a small eastward step, and
+  cross-correlates: rigid terrain has a deep minimum at exactly the predicted pixel shift, swimming
+  terrain gives a flat profile because no shift maps one frame onto the other.
+
+### Rendering lessons this path collected (all found by rendering, not by review)
+
+- **GPU bilinear filtering quantises sub-texel weights to ~8 bits.** With ~10 km texels that is
+  ~40 m height steps — a world-aligned grid stamped into the terrain. The GL renderer therefore
+  does bilinear filtering manually (`texelFetch` + float `mix`). Skia's own sampler filters in full
+  float, which is why the SkSL twin never showed it.
+- **A 90°-per-octave lattice rotation is no rotation at all** (R⁴ = identity): every fourth octave
+  re-aligns, and ridged noise — whose crests sit on lattice planes, since gradient noise is zero at
+  corners — reinforces into a visible grid. The per-octave rotation is now ~61° about a skew axis.
+- **`fract(sin(...))` screen hashes produce structured moiré on large fragment coords** (notably on
+  AMD); the march jitter uses interleaved gradient noise instead. Second lesson from the same
+  jitter: it may offset only the march **phase** (the starting t within the first step). Scaling
+  every step's growth by it compounds a per-pixel hit-depth offset that prints the dither
+  pattern's diagonal iso-lines onto the ground and stipples every silhouette.
+- **Clearance-based step acceleration must respect the worst-case slope.** With 2.5× vertical
+  exaggeration, terrain slopes approach 1 in ray units; accelerating by 0.9× the vertical
+  clearance stepped clean over thin ridges (white speckle halos along crests). 0.45× is safe.
+- **Use the numerically stable quadratic root.** The sea plane is `alt(t) = 0`, solved per ray.
+  The textbook `(-b - sqrt(disc)) / 2a` becomes `(1 - 1) / 0` for near-nadir rays as the curvature
+  term vanishes: it returned garbage, failed its `> 0` test, and those rays fell back to a 318 km
+  hit distance — full haze, so looking straight down at water produced a light disc ringed with
+  dither. `q = (sqrt(disc) - b) / 2` sums two positives and the near root is `c / q`, which also
+  degrades gracefully into the linear case instead of needing a special branch.
+- **Never compute `1 - cv²` when `cv` approaches ±1.** The ray's curvature term now comes from the
+  tangential component, `0.5 · |dir − camPos·cv|²`, which keeps its significant digits at nadir.
+- **A shortcut that skips sampling must not skip geometry.** Accepting "water" as soon as a march
+  step passed the sea plane never sampled the coastal land lying between the previous sample and
+  the shore, so sea-coloured stripes slashed across coasts. Clamping the step *to* the sea plane
+  keeps the bracket intact and lets the normal bisection resolve whatever is inside it.
+- **Cover every material in the golden set, not just the common one.** All seven original goldens
+  were land; three consecutive sea-surface bugs shipped unseen because nothing rendered water.
+  There are now nadir-over-ocean, sea-level and coastal vantages.
+- **March and shade the same surface.** Shading fine detail onto coarser marched geometry, with
+  exaggerated normals, turns the mismatch into banding. Tested again from the other direction:
+  deliberately coarsening the marched geometry below the shading LOD did not fix close-range
+  artifacts and made the mismatch worse. Both must be band-limited together.
+- **The shading normal needs its own Nyquist margin.** `lodFor` places the finest octave at about a
+  two-pixel wavelength, and the normal is a finite difference over a 1.5-pixel baseline — sampling
+  a signal at its own Nyquist rate. The result was diagonal streaks smeared down slopes at close
+  range, which look like marching artifacts and are not: coarsening the normal alone, with the
+  geometry untouched, removes them completely. The normal now backs off two octaves (`lod - 2`),
+  putting its finest content near an eight-pixel wavelength. The general lesson is that a
+  procedural normal is a bump map without mip-maps, so the filtering that a sampled normal map gets
+  for free has to be done by hand — by *not generating* detail past what the footprint can resolve.
+- **An anchored-noise sample must advance its delta at exactly the frequency its anchor was baked
+  at.** The Phase 2 domain warp reused octave 0's anchor (baked at `detailFreq`) while stepping by
+  `detailFreq · 0.4`. The camera term and the delta term then scaled differently, so the sampling
+  coordinate became `0.6·camPos·f + 0.4·P·f` — a function of the camera, not just the world point.
+  The warp field slid as you walked, dragging terrain with it by roughly 300 m per kilometre
+  travelled: the whole landscape wobbled. The fix was to sample a warp anchor baked at its own
+  frequency (`WARP_FREQ`, the mask anchor `ComputeAnchors` was already producing and the renderer
+  was discarding). Splitting a coordinate into a precise anchor plus a small delta is what buys the
+  2,000,000× zoom, and this is its standing hazard — the two halves must always agree on scale.
+- **Test the invariants, not just the frames.** This bug was invisible to a fifteen-vantage golden
+  set because every golden is one static camera. It needed a test that *moves* the camera; see
+  `tools/pan-test.ps1`. When a renderer's correctness depends on something staying constant, a
+  regression test has to vary the thing it is supposed to be constant under.
+- **Adaptive quality must not be allowed to touch geometry.** The interactive path used to drop to
+  the Fast tier while dragging or walking, and the tier sets the fractal's octave cap — so the
+  terrain fell from 26 octaves to 12 mid-stride and sprang back on release. Worse, `pixAng` (the
+  divisor in `lodFor`) was derived from the *render* target, so halving resolution silently shed
+  another whole octave: reduced resolution was changing the landscape's shape, not just its
+  sharpness. Motion now never changes the octave cap, and `pixAng` is pinned to the display size,
+  which leaves resolution as a pure sharpness trade. It also only engages when a full-detail frame
+  has been *measured* too slow to be interactive, so at ordinary window sizes moving and standing
+  still are pixel-identical. The general rule: an adaptive-quality lever may spend sampling rate,
+  never the definition of the surface.
+
+### Limits of it
+
+- **Globe projection, biome colour mode only** for continuous terrain; flat projections and
+  diagnostic colour modes still use the polygon renderer.
+- **Surface view is a vista, not a walk**: no collision. A quadtree mesh engine is the road past
+  that.
+- **River banks at extreme zoom** are limited by the smoothed polyline resolution (roughly
+  kilometre-scale chords), so vector river width is capped and the baked valley carries the scale
+  beyond that. Rivers appear in the surface view as carved, tinted valleys, not open water.
+- Detail perturbs elevation, and temperature through the lapse rate, but not moisture — so a small
+  area at extreme zoom tends towards a single biome.
+
+### The improvement roadmap
+
+The renderer is layered so each stage can be upgraded in isolation: bakes (tectonics, climate,
+rivers) → GL textures → height function → march → materials → atmosphere. The highest-leverage next
+steps, roughly in order of drama per effort:
+
+1. **Hydraulic erosion on the baked height field** (CPU, once per planet): stream-power erosion
+   gives real dendritic valley networks that no amount of noise can fake, and every renderer
+   inherits it through the bake.
+2. **Fine-scale moisture/biome variation** so extreme close-ups stop being one biome.
+3. **Clouds and time-of-day** (sun position is already a uniform; the sky model is one function).
+4. **Water animation and reflections** in the surface view.
+5. **A quadtree mesh engine** for collision and true walking — the height function it needs is
+   exactly the one already implemented and verified.
+
+Terrain archetypes, one exemplar each — same planet, same seed, same shader:
+
+| Alpine | Dune sea |
+|---|---|
+| ![Alpine](docs/images/arch-alpine.png) | ![Dunes](docs/images/arch-dunes.png) |
+
+| Mesa / plateau | Badlands |
+|---|---|
+| ![Mesa](docs/images/arch-mesa.png) | ![Badlands](docs/images/arch-badlands.png) |
+
+The interactive app stays responsive by generating on a background thread, debouncing slider
+changes, and dropping per-edge overlays while you drag.
+
+## Credit
+
+The algorithm, the terminology and the biome palette come from Amit Patel's
+[Procedural map generation on a sphere](https://www.redblobgames.com/x/1843-planet-generation/)
+and his [dual-mesh](https://github.com/redblobgames/dual-mesh) and
+[mapgen2](https://github.com/amitp/mapgen2) projects. The triangulation is a port of Mapbox's
+[Delaunator](https://github.com/mapbox/delaunator).
