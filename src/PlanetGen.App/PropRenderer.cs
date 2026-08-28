@@ -12,9 +12,13 @@ namespace PlanetGen.App;
 /// The division of labour is the whole design. The CPU scatter decides WHERE a tree is and WHAT it
 /// is -- horizontal position, species, size, rotation -- because those are world facts that
 /// gameplay and tools must agree on. It does NOT decide how high the tree stands: the vertex
-/// shader reads the height pyramid, the same texture the terrain mesh is displaced by, so a tree
-/// sits on the drawn ground by construction rather than by the CPU and GPU agreeing to within some
-/// tolerance. (They agree to ~4 m, which would be a visible float.)
+/// shader rebuilds the terrain's own surface at the trunk -- the ring that rasterises the point,
+/// bilinear over that ring's vertex grid, the same morph over the same band -- so a tree sits on
+/// the drawn ground by construction rather than by two evaluations agreeing to within some
+/// tolerance. (CPU and GPU agree to ~4 m, which would be a visible float.) Sampling the height
+/// field pointwise is not enough either: the mesh only evaluates it at grid vertices and draws
+/// the chord between, which at the 8 m triangles of the outer prop range left distant trees
+/// standing in the air over every rise.
 ///
 /// Geometry rather than billboards: a billboard has no silhouette from above, no parallax between
 /// trunk and canopy, and swivels to face the camera as you walk past it. The models are tens of

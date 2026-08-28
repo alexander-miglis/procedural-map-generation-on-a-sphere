@@ -1716,12 +1716,31 @@ public sealed class GlSurfaceRenderer : IDisposable
         void main() {
             vec2 en = aPlace.xy;
 
-            // Ground height from the PYRAMID -- the same texture the terrain mesh is displaced by.
-            // Taking it from the CPU scatter instead would leave every trunk floating or buried by
-            // whatever the two evaluations disagree about, and no tolerance is small enough to hide
-            // that when you are standing next to it.
-            int lvl = pyrLevelAt(en, pyrSpacingOf(pyrLodBase));
-            float h = pyrElev(en, lvl) * heightScale;
+            // Ground height from the MESH, not from the height field. Taking it from the CPU
+            // scatter would leave every trunk floating or buried by whatever the two evaluations
+            // disagree about; taking it from the field with pyrElev has the same failure one level
+            // down, because the terrain only ever evaluates the field AT its grid vertices and the
+            // rasteriser draws the chord between them. At level 0 that chord spans one metre and
+            // nobody can see it. At level 3 -- which is most of the 900 m prop range -- it spans
+            // eight, and the chord cuts the corner off every rise, so a tree placed at the true
+            // summit height stands in the air above the ground that was actually drawn.
+            //
+            // So reproduce the mesh's construction exactly: the ring that rasterises this point,
+            // bilinear over that ring's vertex grid, and the same morph toward the coarser ring
+            // over the same outer band. Whatever the terrain does, the trunk does with it.
+            int lvl = pyrLodBase;
+            while (lvl < pyrLodTop) {
+                vec2 d = abs(en - pyrCentre[lvl]);
+                if (max(d.x, d.y) <= pyrExtentOf(lvl)) break;
+                lvl++;
+            }
+            vec2 ringPos = (en - pyrCentre[lvl]) / pyrExtentOf(lvl);
+            float ringM = max(abs(ringPos.x), abs(ringPos.y));
+            float morph = (lvl < pyrLodTop ? 1.0 : 0.0) * clamp((ringM - 0.8) / 0.2, 0.0, 1.0);
+
+            float e = pyrMeshElev(en, lvl, pyrCentre[lvl]);
+            if (morph > 0.0) e = mix(e, pyrMeshElev(en, lvl + 1, pyrCentre[lvl]), morph);
+            float h = e * heightScale;
 
             float alt0 = cameraAltitude();
             vec3 sd = tangentToSphere(en - pyrAnchorOff);
