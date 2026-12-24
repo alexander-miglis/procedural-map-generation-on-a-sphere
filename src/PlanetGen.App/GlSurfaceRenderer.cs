@@ -1,3 +1,4 @@
+using System.Globalization;
 using PlanetGen.Core.Generation;
 using PlanetGen.Core.Maths;
 using PlanetGen.Rendering;
@@ -27,7 +28,7 @@ namespace PlanetGen.App;
 /// lays down sky and the analytic sea surface with a depth, and the clipmap rings rasterise over
 /// it. The planet data pipeline is unchanged.
 /// </summary>
-public sealed class GlSurfaceRenderer : IDisposable
+public sealed partial class GlSurfaceRenderer : IDisposable
 {
     private const double HeightScale = 9000.0 / 6371000.0;
     private const double PlanetRadiusMeters = 6371000.0;
@@ -50,13 +51,39 @@ public sealed class GlSurfaceRenderer : IDisposable
     private readonly GL _gl;
     private GlProgram? _sky;
     private GlProgram? _terrain;
+    private GlProgram? _terrainDepth;
     private GlProgram? _water;
     private GlProgram? _foam;
     private GlProgram? _props;
-    private PropRenderer? _propRenderer;
+    private GlProgram? _inland;
+    private GroundLayer? _groundLayer;
+    private GlProgram? _kitProgram, _kitShadow, _kitLids, _propShadow, _farPlants, _farPlantShadow;
+    private NatureRenderer? _nature;
+    private NatureMap? _natureMap;
+    private KitRenderer? _kit;
+    private Vapour? _vapour;
+    private readonly GlProgram? _vapourProgram;
+    private SunShadows? _shadows;
+    private FrameClock? _clock;
+    private double _queueMs;
+
+    /// <summary>
+    /// Waits for rivers, roads and fields to be worked out instead of drawing without them until
+    /// they are ready. For frames that must depend on nothing but their arguments.
+    /// </summary>
+    public bool WaitForGround { get; set; }
+
+    public string? GroundError => _groundLayer?.Error ?? _kit?.Note ?? _natureMap?.Error ?? _nature?.Error;
+
+    /// <summary>Starts the timing of passes afresh, once everything has been made.</summary>
+    public void ResetTiming() => _clock?.Reset();
+
+    /// <summary>What the settlements cost, for the probe's report.</summary>
+    public string GroundTiming => $"{_groundLayer?.Timing}; drawn {_kit?.InstancesDrawn} of them, {_kit?.TrianglesDrawn / 1000} k triangles, queued in {_queueMs:0.0} ms; {_nature?.Report}\ngpu ms: {_clock}";
     private readonly uint _skyVao;
     private OceanFoamField? _foamField;
     private OceanWaveSystem? _waveSystem;
+    private double _surfBeat, _surfClock = double.NegativeInfinity;
     private double _waveSignature = double.NaN;
     private int _waveSeed = int.MinValue;
     private ClipmapMesh? _mesh;
@@ -79,16 +106,25 @@ public sealed class GlSurfaceRenderer : IDisposable
     /// </summary>
     public string? MoonTextureNote { get; private set; }
 
-    private uint _texFields, _texRivers, _texLut, _texArchetypes, _texShore;
+    /// <summary>Why the rock is drawn in flat colours, or null when its photographs are in use.</summary>
+    public string? RockTextureNote => _rock is null ? "not loaded" : _rock.Note;
+
+    private uint _texFields, _texRivers, _texLut, _texArchetypes;
+    private readonly uint[] _texLandmarks = new uint[3], _bufLandmarks = new uint[3];   // grid, list, data
     private uint _texMoon;
+    private uint _texFoamPattern, _texSurfNoise;
+    private RockMaterial? _rock;
     private bool _moonTried;
     private uint _fbo, _fboColor, _fboDepth;
     // Depth copied after the terrain pass, for the water pass to read: sampling the depth buffer
     // of the framebuffer being drawn to is a feedback loop, so the water reads this snapshot.
     private uint _copyFbo, _depthCopy;
+    // How far off the nearest lid over an open hull is, in every pixel: no water is drawn beyond it.
+    private uint _lidFbo, _lidTex;
     private int _fboWidth, _fboHeight;
     private HeightPyramid? _pyramid;
     private Planet? _pyramidPlanet;
+    private (double, double, double, double, double, double, double, double) _pyramidShape;
     private Planet? _texturePlanet;
     private double _textureThreshold = double.NaN;
 
@@ -112,6 +148,10 @@ public sealed class GlSurfaceRenderer : IDisposable
     /// for the two halves of the height function to be called equal (PLAN.md 3.2 parity).
     /// </summary>
     public double GroundElevationField { get; private set; } = double.NaN;
+
+    /// <summary>Compare the heights on the card with those of <see cref="SurfaceQuery"/> once, and what came of it.</summary>
+    public bool CheckHeights { get; set; }
+    public string? Parity { get; private set; }
     public double GroundOctaveCap { get; private set; }
 
     /// <summary>
@@ -127,9 +167,37 @@ public sealed class GlSurfaceRenderer : IDisposable
         _skyVao = gl.GenVertexArray();
         _sky = new GlProgram(gl, BuildProgram(gl, FullscreenVertexSource, SkyFragmentSource));
         _terrain = new GlProgram(gl, BuildProgram(gl, TerrainVertexSource, TerrainFragmentSource));
+        _terrainDepth = new GlProgram(gl, BuildProgram(gl, TerrainVertexSource, TerrainDepthSource));
         _water = new GlProgram(gl, BuildProgram(gl, FullscreenVertexSource, WaterFragmentSource));
         _foam = new GlProgram(gl, BuildProgram(gl, FullscreenVertexSource, FoamFragmentSource));
-        _props = new GlProgram(gl, BuildProgram(gl, PropVertexSource, PropFragmentSource));
+        string plantStage = Version + NatureRenderer.Defines(gl) + FrameGlsl + NoiseGlsl + PyramidGlsl + ShadeGlsl + SunShadows.Glsl + CaveGlsl.Mouths + RockMaterial.Kinds;
+        _props = new GlProgram(gl, BuildProgram(gl, plantStage + NatureGlsl.NearVertexMain, plantStage + NatureGlsl.NearFragmentMain));
+        _farPlants = new GlProgram(gl, BuildProgram(gl, plantStage + NatureGlsl.FarVertexMain, plantStage + NatureGlsl.FarFragmentMain));
+        _farPlantShadow = new GlProgram(gl, BuildProgram(gl, plantStage + NatureGlsl.FarVertexMain, plantStage + NatureGlsl.FarShadowMain));
+        _inland = new GlProgram(gl, BuildProgram(gl, Version + FrameGlsl + PyramidGlsl + GroundGlsl.Maps + GroundGlsl.InlandVertexMain,
+                                                 Version + FrameGlsl + NoiseGlsl + PyramidGlsl + ShadeGlsl + GroundGlsl.Maps + NatureGlsl.Map + KitRenderer.LidGlsl + GroundGlsl.InlandFragmentMain));
+        _kitProgram = new GlProgram(gl, BuildProgram(gl, Version + FrameGlsl + NoiseGlsl + PyramidGlsl + OceanGlsl + KitRenderer.Placing + KitRenderer.VertexMain,
+                                                     Version + FrameGlsl + PyramidGlsl + ShadeGlsl + SunShadows.Glsl + KitRenderer.FragmentMain));
+        _kitShadow = new GlProgram(gl, BuildProgram(gl, Version + FrameGlsl + NoiseGlsl + PyramidGlsl + OceanGlsl + KitRenderer.Placing + KitRenderer.VertexMain,
+                                                    Version + "\nvoid main() { }\n"));
+        _kitLids = new GlProgram(gl, BuildProgram(gl, Version + FrameGlsl + NoiseGlsl + PyramidGlsl + OceanGlsl + KitRenderer.Placing + KitRenderer.VertexMain,
+                                                  Version + KitRenderer.LidFragmentMain));
+        _vapourProgram = new GlProgram(gl, BuildProgram(gl, Version + FrameGlsl + NoiseGlsl + PyramidGlsl + OceanGlsl + Vapour.VertexMain,
+                                                        Version + FrameGlsl + PyramidGlsl + ShadeGlsl + KitRenderer.LidGlsl + Vapour.FragmentMain));
+        _propShadow = new GlProgram(gl, BuildProgram(gl, plantStage + NatureGlsl.NearVertexMain, plantStage + NatureGlsl.NearShadowMain));
+    }
+
+    /// <summary>How brightly the signal fires burn just now, about 1.</summary>
+    private static float Flicker(double seconds)
+        => (float)(1 + 0.09 * Math.Sin(seconds * 9.1) + 0.07 * Math.Sin(seconds * 15.7 + 1.3) + 0.06 * Math.Sin(seconds * 23.9 + 4.1));
+
+    private void BindRock(GlProgram p, Vec3 eye, RenderOptions options)
+    {
+        // Loaded on the first frame for the same reason as the moon: that is when a context is current.
+        _rock ??= new RockMaterial(_gl);
+        _rock.SetUniforms(p.L, eye);
+        p.SetFloat("uRockSize", (float)Math.Clamp(options.RockTextureSize, 0.25, 4));
+        p.SetFloat("uRockRelief", (float)Math.Max(0, options.RockTextureRelief));
     }
 
     // ---------------------------------------------------------------- shader source
@@ -162,11 +230,19 @@ public sealed class GlSurfaceRenderer : IDisposable
         }
         """;
 
+    /// <summary>A C# constant as a GLSL float literal, so the two languages share one number.</summary>
+    private static string Glsl(double v) => v.ToString("0.0########", CultureInfo.InvariantCulture);
+
+    private static string MacroFrequencies =>
+        string.Join(", ", Enumerable.Range(0, Landforms.MacroCount).Select(i => Glsl(Landforms.MacroFrequency(i))));
+
+    private static string DuneSizes => string.Join(", ", Landforms.Dunes.Select(
+        d => $"vec4({Glsl(d.Cell)}, {Glsl(d.Height)}, {Glsl(d.Slip)}, {Glsl(d.Windward)})"));
+
     private static readonly string NoiseGlsl = $$"""
         uniform sampler2D fields;    // R elevation, G moisture, B temperature
         uniform sampler2D rivers;    // R valley proximity, G flow
         uniform sampler2D archetypes; // R alpine, G dunes, B mesa, A badlands (remainder = rolling)
-        uniform sampler2D shoreDist;  // R: signed distance to the coast, 0.5 = the waterline
 
         uniform float detailFreq;
         uniform float detailAmp;
@@ -178,6 +254,23 @@ public sealed class GlSurfaceRenderer : IDisposable
         uniform vec3 warpCell;       // domain-warp anchor, baked at detailFreq * WARP_FREQ
         uniform vec3 warpFrac;
         uniform int uOctCap;
+
+        // Landforms (see Landforms.cs, which owns every number here).
+        uniform vec3  macroCell[{{Landforms.MacroCount}}];
+        uniform vec3  macroFrac[{{Landforms.MacroCount}}];
+        uniform vec4  octShape[{{MaxOctaves}}];  // x mountains, y scarp wobble (m), z coast wobble, w crags (m)
+        uniform vec4  octCarve[{{MaxOctaves}}];  // gully depth (m) in x mountains, y badlands, z lowland; w cliff notches (m)
+        uniform vec4  octForm[{{MaxOctaves}}];   // x mountains inland, y plateau crown, z coves (m), w hills, stacks (m)
+        uniform int   uCoastOct;     // leading octaves coarse enough to place the coastline
+        uniform float uMountains;
+        uniform float uCliffs;
+        uniform float uErosion;
+        uniform float uLowlands;
+        uniform vec3  duneCell[{{Landforms.Dunes.Length}}];
+        uniform vec3  duneFrac[{{Landforms.Dunes.Length}}];
+        const float DUNE_SQUEEZE = {{Glsl(Landforms.DuneSqueeze)}};
+        const vec4  DUNES[{{Landforms.Dunes.Length}}] = vec4[]({{DuneSizes}});   // wavelength, height, slip and windward share
+        const float MACRO_FREQ[{{Landforms.MacroCount}}] = float[]({{MacroFrequencies}});
 
         const float PERIOD = 1021.0;
         const float WARP_FREQ = 0.35;   // must equal the mask frequency in ComputeAnchors
@@ -296,107 +389,526 @@ public sealed class GlSurfaceRenderer : IDisposable
         }
 
         const int EROSION_OCT = 8;   // derivative damping only meaningfully shapes these
+        const float EARTH_M = 6371000.0;
+        const float REF_UNIT_M = {{Glsl(Landforms.ReferenceUnitMeters)}};
+        const float TABLE_M = {{Glsl(Landforms.TableHeight * Landforms.ReferenceUnitMeters)}};
+        const float TABLE_ONSET = {{Glsl(Landforms.TableOnset)}};
+        const float TABLE_TIER = {{Glsl(Landforms.TableTier)}};
+        const float COAST_BAND = {{Glsl(Landforms.CoastBand)}};
+        const float BEACH_SLOPE = {{Glsl(Landforms.BeachSlope)}};
+        const float COAST_WARP = {{Glsl(Landforms.CoastWarp)}};
+        const float GROUND_WARP = {{Glsl(Landforms.GroundWarp)}};
+        const float UPLAND_BASE = {{Glsl(Landforms.UplandBase)}};
+        const float BROAD_M = {{Glsl(Landforms.BroadCell)}};
+        const float COAST_LIFT = {{Glsl(Landforms.CoastLift)}};
+        const float CREST_ROUND = {{Glsl(Landforms.CrestRound)}};
+        const float RILL_WAVE = {{Glsl(Landforms.RillWave)}};
 
-        float roughOf(float baseElev) { return mix(0.30, 1.35, smoothstep(-0.05, 0.55, baseElev)); }
-
-        // Terrain character for a point, blended from the archetype weights. One fractal
-        // evaluation with blended *parameters* rather than one operator per archetype: the cost
-        // stays flat while alpine, dune, mesa and badland country each get their own behaviour.
-        struct Character {
-            float ridge;      // rounded (0) .. crest-forming (1)
-            float amplitude;  // relief multiplier
-            float terrace;    // mesa stepping
-            float aniso;      // dune elongation along the local wind
-            float warp;       // domain warp strength
-        };
-
-        Character characterAt(vec3 sd, float baseElev) {
-            vec4 w = sampleCube(archetypes, camPos + sd);
-            float rolling = clamp(1.0 - (w.x + w.y + w.z + w.w), 0.0, 1.0);
-
-            Character c;
-            c.ridge = clamp(ridged * (0.35 + 0.55 * rolling) + 0.95 * w.x + 0.85 * w.w - 0.35 * w.y, 0.0, 1.0);
-            c.amplitude = (0.85 * rolling + 1.70 * w.x + 0.40 * w.y + 0.80 * w.z + 1.10 * w.w)
-                        * roughOf(baseElev);
-            c.terrace = w.z;
-            c.aniso = w.y;
-            c.warp = 0.55 * rolling + 0.30 * w.x + 0.15 * w.y + 0.90 * w.w;
-            return c;
+        // A few octaves of plain noise on the detail lattice, starting at octave `first`. For
+        // materials: `sd` goes in unscaled, because scaling it would leave the anchors behind and
+        // the pattern would slide over the ground as the camera moved.
+        // Octaves finer than a few `spacing` metres are left out: noise the pixels cannot hold turns
+        // into grain.
+        float bandNoise(vec3 sd, int first, int count, float spacing) {
+            vec3 dq = sd * detailFreq;
+            float sum = 0.0, amp = 1.0;
+            float cell = EARTH_M / detailFreq;
+            for (int i = 0; i < TERRAIN_OCT; i++) {
+                if (i >= first + count) break;
+                if (i >= first) {
+                    float w = smoothstep(2.5, 6.0, cell / spacing);
+                    if (w <= 0.0) break;
+                    sum += amp * w * gnoiseV(anchorCell[i], anchorFrac[i] + dq);
+                    amp *= 0.6;
+                }
+                cell *= 0.5;
+                dq = OCT_ROT * dq * 2.0;
+            }
+            return sum;
         }
 
-        // Erosion-shaped fBm: the accumulated gradient damps later octaves, so slopes carve smooth
-        // (sediment) while ridge crests stay crisp. This is the single biggest drama upgrade over
-        // plain fBm -- valleys read as valleys instead of noise.
-        float fbm(vec3 sd, float ridge, float lodOct, int cap) {
-            vec3 dq = sd * detailFreq;
-            float sum = 0.0;
+        {{LandmarkGlsl.Source}}
+
+        // What kind of country this is. All slow, so one evaluation serves the point and the
+        // neighbours its coast distance is measured from.
+        struct Country {
+            float base;             // tectonic elevation, field units
+            float coastAmplitude;   // relief of the octaves that place the coast
+            float amplitude, ridge; // relief inland, rounded (0) .. crested (1)
+            float massif;           // 0 plains .. 1 mountain country
+            float mountain, badland, valley;   // what running water has cut here
+            float hills, dunes, strata;
+            float table, tableSlope;     // tableland mask, and its gradient per metre
+            float canyon, canyonSlope;   // canyons run along this one's zero lines
+            float soft;             // sheer escarpments (0) .. gradual ones (1)
+            float broken;           // how much plain noise is left between the gullies
+            float lowland;          // what the plains are like: hills (-) .. valleys (+)
+            float level;            // how much of a tableland this country allows
+        };
+
+        // `up` is what the volcanoes and islands have made of the place.
+        Country countryAt(vec3 sd, Raised up) {
+            Country k;
+            k.base = up.base;
+            vec4 w = sampleCube(archetypes, camPos + sd);
+            float rolling = clamp(1.0 - (w.x + w.y + w.z + w.w), 0.0, 1.0);
+            float rough = mix(0.30, 1.35, smoothstep(-0.05, 0.55, k.base));
+
+            vec3 m = OCT_ROT * sd;
+            vec4 n0 = noised(macroCell[0], macroFrac[0] + m * MACRO_FREQ[0]);
+            m = OCT_ROT * m;
+            vec4 n1 = noised(macroCell[1], macroFrac[1] + m * MACRO_FREQ[1]);
+            m = OCT_ROT * m;
+            vec4 n2 = noised(macroCell[2], macroFrac[2] + m * MACRO_FREQ[2]);
+            m = OCT_ROT * m;
+            float n3 = gnoiseV(macroCell[3], macroFrac[3] + m * MACRO_FREQ[3]);
+
+            float range = smoothstep(-0.05, 0.33, n0.x + 0.45 * max(k.base, 0.0));
+            k.massif = range * (1.0 - 0.92 * w.y) * up.massif;
+
+            // The two noises' gradients live on lattices rotated against each other; their lengths
+            // are enough to turn a mask value into metres.
+            float s1 = length(n1.yzw) * MACRO_FREQ[1] / EARTH_M;
+            float s2 = length(n2.yzw) * MACRO_FREQ[2] / EARTH_M;
+
+            float plains = (1.0 - k.massif) * (1.0 - w.y) * up.amplitude;
+            k.coastAmplitude = 1.10 * rough * mix(0.6, 1.25, range) * up.amplitude;
+            k.amplitude = (0.62 * rolling + 0.62 * w.x + 0.18 * w.y + 0.32 * w.z + 0.55 * w.w)
+                        * rough * mix(0.7, 1.0, k.massif) * up.amplitude;
+            k.ridge = clamp(ridged * 0.2 * rolling + 0.75 * w.x + 0.25 * w.z + 0.5 * w.w, 0.0, 1.0);
+            k.mountain = max(k.massif * (1.0 - w.z - w.w), 0.0) * uErosion;
+            k.badland = w.w * uErosion * up.amplitude;
+            k.valley = plains * (0.25 + 0.95 * smoothstep(0.0, 0.32, n3)) * uLowlands;
+            k.hills = plains * smoothstep(0.06, 0.30, -n3) * uLowlands;
+            k.dunes = w.y * up.amplitude;
+            k.strata = w.z;
+            k.table = n1.x + 0.40 * n2.x + 0.10 * w.z;
+            k.tableSlope = max(sqrt(s1 * s1 + 0.16 * s2 * s2), 2.0e-5);
+            k.canyon = n2.x;
+            k.canyonSlope = max(s2, 5.0e-5);
+            k.soft = smoothstep(0.10, 0.35, abs(n0.x - n1.x));
+            k.broken = mix(1.0, 0.4, min(k.mountain + w.w, 1.0));
+            k.lowland = n3;
+            k.level = (1.0 - w.x) * max(1.0 - 1.1 * w.y, 0.0) * (1.0 - 0.7 * w.w)
+                    * (1.0 - 0.75 * smoothstep(0.5, 1.0, k.massif) * (1.0 - w.z));
+            // All or nothing: a last few per cent of a tableland is a kerb running over the hills.
+            k.level *= smoothstep(0.08, 0.45, k.level) * up.table;
+            return k;
+        }
+
+        // The slow noise whose gradient bends the detail lattices.
+        //
+        // It MUST sample an anchor whose baked frequency matches the multiplier used here. An
+        // earlier version reused octave 0's anchor (baked at detailFreq) while advancing by
+        // detailFreq*0.4: the camera term and the delta term then scaled differently, so the warp
+        // field slid whenever the camera moved and the whole landscape wobbled as you walked --
+        // roughly 300 m of terrain displacement per kilometre travelled.
+        vec3 warpAt(vec3 sd) { return noised(warpCell, warpFrac + sd * (detailFreq * WARP_FREQ)).yzw; }
+
+        // How much of the hills is left near a river. See Landforms.Openness.
+        float opennessOf(float valley) {
+            return 1.0 - {{Glsl(Landforms.CorridorHills)}} * smoothstep(0.10, 0.45, valley)
+                       - {{Glsl(Landforms.CorridorCore)}} * smoothstep(0.35, 0.52, valley);
+        }
+
+        // Elevation from the octaves that place the coastline: tectonic base, detail, mountains.
+        // `damp` is how far their slope has worn down the finer ones, `broad` the same elevation from
+        // the largest of them alone.
+        float coastElev(vec3 sd, float base, Country k, vec3 bend, float lodOct, out float damp, out float broad) {
+            vec3 dq = sd * detailFreq + bend * COAST_WARP;
             vec3 dsum = vec3(0.0);
-            float damp = 1.0;
+            float low = 0.0, peaks = 0.0, crest = 1.0, cell = EARTH_M / detailFreq;
+            vec2 large = vec2(0.0);
+            damp = 1.0;
+            for (int i = 0; i < TERRAIN_OCT; i++) {
+                if (i >= uCoastOct || i >= uOctCap) break;
+                float w = clamp(lodOct - float(i), 0.0, 1.0);
+                if (w <= 0.0) break;
+                // Erosion-shaped: the accumulated gradient damps later octaves, so slopes are smooth
+                // and crests crisp.
+                vec4 n = noised(anchorCell[i], anchorFrac[i] + dq);
+                dsum += n.yzw * ampTab[i] * 0.25;
+                damp = 1.0 / (1.0 + dot(dsum, dsum));
+                float ax = abs(n.x), r = max(1.0 - 1.9 * ax, 0.0);
+                low += ampTab[i] * w * (1.0 - 2.0 * ax) * damp;
+                peaks += octShape[i].x * w * r * r * crest;
+                if (cell >= BROAD_M) large = vec2(low, peaks);
+                cell *= 0.5;
+                crest = clamp(r * r * 2.2, 0.0, 1.0);
+                dq = OCT_ROT * dq * 2.0;
+            }
+            float valley = sampleCube(rivers, camPos + sd).r;
+            float openness = opennessOf(valley);
+            vec2 e = vec2(base - 0.05 * valley)
+                   + vec2(low, large.x) * 0.5 * detailAmp * k.coastAmplitude * openness;
+            // Mountains stand on land. The ramp is steep so ranges can run right down to the sea.
+            e += vec2(peaks, large.y) * uMountains * k.massif * openness * smoothstep(-0.003, 0.012, e);
+            broad = e.y;
+            return e.x;
+        }
+
+        // The octaves too fine to place the coast, as the seabed and the back of the beach see them.
+        // `wobble` is what the coarsest of them do to the waterline.
+        float shoreNoise(vec3 sd, vec3 bend, float lodOct, int cap, out float wobble) {
+            vec3 dq = sd * detailFreq + bend * COAST_WARP;
+            float sum = 0.0;
+            wobble = 0.0;
             for (int i = 0; i < cap; i++) {
                 if (i >= uOctCap) break;
                 float w = clamp(lodOct - float(i), 0.0, 1.0);
                 if (w <= 0.0) break;
-                float nx;
-                if (i < EROSION_OCT) {
-                    // Erosion band: full derivative noise; the gradient feeds the damping.
-                    vec4 n = noised(anchorCell[i], anchorFrac[i] + dq);
-                    dsum += n.yzw * ampTab[i] * 0.25;
-                    damp = 1.0 / (1.0 + dot(dsum, dsum));
-                    nx = n.x;
-                } else {
-                    // Fine octaves inherit the damping but skip the derivative algebra
-                    // (roughly half the cost, and their dsum contribution is negligible).
-                    nx = gnoiseV(anchorCell[i], anchorFrac[i] + dq);
+                if (i >= uCoastOct) {
+                    float n = gnoiseV(anchorCell[i], anchorFrac[i] + dq);
+                    sum += ampTab[i] * w * (1.0 - 2.0 * abs(n));
+                    wobble += octShape[i].z * w * n;
                 }
-                sum += ampTab[i] * w * mix(nx, 1.0 - 2.0 * abs(nx), ridge) * damp;
                 dq = OCT_ROT * dq * 2.0;
             }
             return sum * 0.5 * detailAmp;
         }
 
-        float baseElevAt(vec3 sd) {
-            return sampleCube(fields, camPos + sd).r * 2.0 - 1.0;
+        // Gullies: stripes of waves lying across `side`, which holds the direction along the contour
+        // times the wavenumber. Each lattice corner carries its own wave train and they are blended,
+        // so stripes bend with the slope, join and end. Returns the blended phase as (cos, sin).
+        vec2 rills(vec3 cb, vec3 x, vec3 side) {
+            vec3 i = floor(x);
+            vec3 f = x - i;
+            vec3 u = f * f * f * (f * (f * 6.0 - 15.0) + 10.0);
+            vec2 sum = vec2(0.0);
+            for (int c = 0; c < 8; c++) {
+                vec3 o = vec3(float(c & 1), float((c >> 1) & 1), float(c >> 2));
+                vec3 j = hash3(mod(cb + i + o, PERIOD));
+                float phase = dot(f - o - 0.45 * j, side);
+                vec3 w = mix(1.0 - u, u, o);
+                sum += w.x * w.y * w.z * vec2(cos(phase), sin(phase));
+            }
+            return sum / sqrt(0.9 * dot(sum, sum) + 0.1);
         }
 
-        // Signed terrain elevation: base field, erosion fBm, river carving. This is the ONLY
-        // definition of the surface; the pyramid caches exactly this and nothing else evaluates it.
-        float elevAt(vec3 sd, float lodOct, int cap) {
-            float baseElev = baseElevAt(sd);
-            float valley = sampleCube(rivers, camPos + sd).r;
-            Character c = characterAt(sd, baseElev);
+        // The inland ground and everything its octaves shape besides, all in metres but crown.
+        struct Ground {
+            float height, scarp, notch, crag, crown, bay, stack;
+            float slope;   // rise over run, down to the scale the gullies reach
+            float fine;    // what the octaves too small for `broad` add to the height
+        };
 
-            vec3 q = sd;
+        // The ground inland, away from the coast: broad relief, mountain ridges, isolated hills, and
+        // the gullies running water has cut into all of them.
+        Ground groundAt(vec3 sd, Country k, vec3 bend, float lodOct, int cap) {
+            Ground o = Ground(0.0, 0.0, 0.0, 0.0, 0.0, 0.0, -1000.0, 0.0, 0.0);
+            vec3 dq = sd * detailFreq + bend * GROUND_WARP;
 
-            // Dune seas: compressing the along-wind coordinate elongates the crests across it.
-            if (c.aniso > 0.01) {
-                float along = dot(q, east);
-                q -= east * along * (0.78 * c.aniso);
+            float unit = heightScale * EARTH_M, rel = unit / REF_UNIT_M;
+            float relief = 0.5 * detailAmp * k.amplitude * unit;
+            float peaks = uMountains * k.massif * unit;
+            float perMeter = detailFreq / EARTH_M;   // lattice cells per metre, this octave
+            float cut = max(k.mountain + k.badland + k.valley, 1e-4);
+            float sharp = (k.mountain + 0.5 * k.badland) / cut;
+            float onset = (0.40 * k.mountain + 0.14 * k.badland + 0.035 * k.valley) / cut + 1e-3;
+
+            float damp = 1.0, crest = 1.0, silt = 1.0, crease = 1.0e6, broad = 0.0;
+            vec3 dsum = vec3(0.0);
+            // The slope so far and the vertical, both in the current octave's rotated lattice frame.
+            vec3 g = vec3(0.0), up = camPos + sd;
+
+            for (int i = 0; i < cap; i++) {
+                if (i >= uOctCap) break;
+                float w = clamp(lodOct - float(i), 0.0, 1.0);
+                if (w <= 0.0) break;
+                vec3 x = anchorFrac[i] + dq;
+                vec4 shape = octShape[i], carve = octCarve[i], form = octForm[i];
+
+                float depth = dot(carve.xyz, vec3(k.mountain, k.badland, k.valley)) * rel * w;
+                if (depth > 0.0 && i > 0) {
+                    // Water runs straight down the slope the coarser octaves made, so the stripes lie
+                    // along it; each octave then tilts the ground for the next, and side valleys join
+                    // their trunk at an angle.
+                    vec3 t = g - up * dot(g, up);
+                    float slope = length(t);
+                    vec3 side = cross(up, t) / max(slope, 1e-6);
+                    vec2 cs = rills(anchorCell[i], x, side * RILL_WAVE);
+                    float steep = slope / 1.3, wet = smoothstep(0.0, onset, slope);
+                    // Gullies start some way below a crest. Right on one the slope turns about within a
+                    // few metres, and stripes that followed it round would crack the ground.
+                    depth *= wet / (1.0 + steep * steep * steep * steep) * silt * smoothstep(0.0, 0.32, crease * perMeter);
+                    // Two half-angle curves: one pointed at the crest and round in the valley, one
+                    // the other way about.
+                    float a = sqrt(0.508 - 0.5 * cs.x), b = sqrt(0.508 + 0.5 * cs.x);
+                    float s = sharp * (1.273 - 2.0 * a) + (1.0 - sharp) * (2.0 * b - 1.273);
+                    o.height += depth * s;
+                    g += side * (-0.5 * cs.y * (sharp / a + (1.0 - sharp) / b) * RILL_WAVE * depth * perMeter);
+                    // Valley floors fill with what the slopes shed: no more cutting there.
+                    silt *= mix(1.0, smoothstep(-0.75, 0.1, s), 0.75 * wet);
+                    crease = min(crease, (min(a, b) + 0.6 * (1.0 - wet)) * 2.0 / (RILL_WAVE * perMeter));
+                }
+
+                vec4 n;
+                if (i < EROSION_OCT) {
+                    n = noised(anchorCell[i], x);
+                    dsum += n.yzw * ampTab[i] * 0.25;
+                    damp = 1.0 / (1.0 + dot(dsum, dsum));
+                } else {
+                    // Fine octaves inherit the damping but skip the derivative algebra (roughly half
+                    // the cost, and nothing downstream needs their slope).
+                    n = vec4(gnoiseV(anchorCell[i], x), 0.0, 0.0, 0.0);
+                }
+
+                // Rounded where the noise crosses zero: a perfectly sharp crest there runs for
+                // kilometres as a ruled line, and it is the gullies' place to sharpen it. Rounded further
+                // where this level's texels are too coarse for the crest, which would come out as teeth.
+                float blunt = 0.6 * exp2(float(i) - lodOct);
+                float ax = sqrt(n.x * n.x + CREST_ROUND + blunt * blunt), da = -n.x / ax;
+                float r = max(1.0 - 1.9 * ax, 0.0);
+                float a0 = ampTab[i] * relief * w * damp * (i < 2 ? 1.0 : k.broken);
+                float pk = shape.x * form.x * peaks * w * crest;
+                o.height += a0 * mix(n.x, 1.0 - 2.0 * ax, k.ridge) + pk * r * r;
+                float dv = a0 * mix(1.0, 2.0 * da, k.ridge) + pk * 3.8 * r * da;
+                crest = clamp(r * r * 2.2, 0.0, 1.0);
+                crease = min(crease, (ax + 0.3 * (1.0 - max(k.ridge, k.massif))) / perMeter);
+
+                if (i < uCoastOct) {
+                    float h = clamp((n.x - 0.20) / 0.34, 0.0, 1.0), hill = form.w * w * k.hills * rel;
+                    o.height += hill * h * h * (3.0 - 2.0 * h);
+                    dv += hill * 6.0 * h * (1.0 - h) / 0.34;
+                } else if (form.w > 0.0) {
+                    o.stack = max(o.stack, form.w * w * (n.x - 0.33) - 200.0 * (1.0 - w));
+                }
+                if (i < EROSION_OCT) {
+                    g += n.yzw * (dv * perMeter);
+                    o.slope = length(g - up * dot(g, up));
+                }
+
+                float edge = sqrt(n.x * n.x + 0.012) - 0.25;   // narrow inward, broad outward
+                o.scarp += shape.y * w * edge;
+                o.notch += carve.w * w * edge;
+                o.crag  += shape.w * w * (0.5 - 2.0 * abs(n.x));
+                o.crown += form.y * w * n.x;
+                o.bay   += form.z * w * n.x;
+                if (perMeter * BROAD_M <= 1.0) broad = o.height;
+
+                g = OCT_ROT * g;
+                up = OCT_ROT * up;
+                perMeter *= 2.0;
+                dq = OCT_ROT * dq * 2.0;
+            }
+            o.fine = o.height - broad;
+            return o;
+        }
+
+        // The profile of a cliff `height` metres tall, `inside` metres behind its foot: a face cut
+        // into buttresses and gullies, over a slope of fallen rock that starts `apron` metres back
+        // and stands highest below the gullies that feed it. Never steeper than ground whose smallest
+        // features are `finest` metres can show: from afar a sheerer one breaks up into teeth.
+        float cliffUp(float height, float inside, float apron, Ground g, float soft, float finest, out float face) {
+            face = 0.0;
+            if (height < 0.5 || (inside < -80.0 && apron <= 0.0)) return 0.0;
+            float run = max(height * mix(clamp(0.32 + 0.4 * g.crown, 0.22, 0.45), 1.5, soft), max(6.0, 1.3 * finest));
+            float cut = min(g.notch * min(1.0, height / 60.0), max(apron, 0.0));
+            // Gullies open upwards: a face whose outline is the same at every height looks extruded.
+            float t = smoothstep(0.0, 1.0, (inside + 0.6 * cut) / run);
+            t = smoothstep(0.0, 1.0, (inside + cut * (0.55 + 0.9 * t)) / run);
+            float wall = height * t;
+            face = 4.0 * t * (1.0 - t) * (1.0 - 0.7 * soft);
+            // Strata: the face climbs in ledges.
+            float bed = wall / 13.0;
+            wall = mix(wall, (floor(bed) + smoothstep(0.3, 0.7, fract(bed))) * 13.0,
+                       0.75 * face * clamp(26.0 * run / (height * finest) - 0.3, 0.0, 1.0));
+
+            float scree = min(0.60 * max(min(apron, inside + 40.0) + max(-cut, 0.0), 0.0),
+                              height * clamp(0.22 + 0.5 * soft + 0.012 * max(-cut, 0.0), 0.0, 0.8));
+            scree = min(scree, 0.8 * max(apron, 0.0));
+            if (scree > wall) { face *= 0.2; return scree; }
+            return wall;
+        }
+
+        // Height of the tablelands at a point, metres: two tiers, cut through by canyons.
+        float tablelandUp(Country k, Ground g, float openness, float finest) {
+            float keep = smoothstep(0.35, 1.0, openness) * k.level * (1.0 + 0.6 * k.strata) * uCliffs;
+            if (keep <= 0.0) return 0.0;
+            float lower = (k.table - TABLE_ONSET) / k.tableSlope + g.scarp;
+            float upper = (k.table - TABLE_ONSET - TABLE_TIER) / k.tableSlope + 0.7 * g.scarp;
+            float gorge = abs(k.canyon) / k.canyonSlope - 170.0 + 0.5 * g.scarp;
+            float up = 0.0, face;
+            lower = min(lower, gorge);
+            upper = min(upper, gorge - 260.0);
+            if (lower > -400.0) up += cliffUp(0.6 * TABLE_M * keep, lower, lower, g, k.soft, finest, face);
+            if (upper > -400.0) up += cliffUp(0.4 * TABLE_M * keep, upper, upper, g, k.soft, finest, face);
+            return up;
+        }
+
+        // Beds of rock: benches with cliffs between, every `bedM` metres.
+        float strataUp(float z, float bedM) {
+            float s = z / bedM, bed = floor(s), f = s - bed;
+            // A hard bed over a soft one: the bench, a slope of debris, then the cliff. No two beds
+            // are equally hard, or the hillsides turn into a flight of stairs.
+            float hard = fract(bed * 0.618034);
+            hard = 0.1 + 0.9 * hard * hard;
+            float climb = mix(f, 0.22 * f + 0.28 * smoothstep(0.35, 0.80, f) + 0.50 * smoothstep(0.72, 0.92, f), hard);
+            return (bed + climb) * bedM;
+        }
+
+        float softMax(float a, float b, float k) {
+            float h = clamp(0.5 + 0.5 * (a - b) / k, 0.0, 1.0);
+            return mix(b, a, h) + k * h * (1.0 - h);
+        }
+
+        float duneUp(vec3 sd, float finest) {
+            vec3 p = camPos + sd;
+            vec2 wind = vec2(-p.y, p.x) / max(length(p.xy), 1e-5);
+            // Squeezed along the planet's axis, like the anchors. Along the camera's own east, the
+            // dunes would travel with the camera.
+            vec3 q = vec3(sd.xy, sd.z * DUNE_SQUEEZE);
+            float sum = 0.0;
+            for (int i = 0; i < {{Landforms.Dunes.Length}}; i++) {
+                vec4 dune = DUNES[i];
+                float w = clamp(log2(dune.x / finest), 0.0, 1.0);
+                if (w <= 0.0) break;
+                vec4 n = noised(duneCell[i], duneFrac[i] + q * (EARTH_M / dune.x));
+                // Crests are the noise's zero lines. Which side of one is downwind follows from the
+                // slope along the wind; the slip face there is short, the windward slope long.
+                float along = dot(n.yz, wind) / max(length(n.yzw), 1e-4);
+                float lee = clamp(n.x * along * 40.0, -1.0, 1.0) * min(1.0, 1.6 * abs(along));
+                float width = mix(dune.w, dune.z, 0.5 + 0.5 * lee);
+                sum += w * dune.y * pow(max(1.0 - abs(n.x) / width, 0.0), 1.25);
+            }
+            return sum;
+        }
+
+        // Signed terrain elevation in field units. This is the ONLY definition of the surface; the
+        // pyramid caches exactly this and nothing else evaluates it. Port changes to SurfaceQuery.
+        //
+        // `coast` returns what the coast was shaped from: x = signed metres to the waterline
+        // (+ inland, - at sea), y = how rocky the shore is (0 beach, 1 cliff). The surf is driven by
+        // that same distance, so the water runs up the very profile the ground was given.
+        // `fire`: x = how bare and black with ash the ground is, y = how hot with lava.
+        float elevAt(vec3 sd, float lodOct, int cap, out vec2 coast, out vec2 fire) {
+            float unit = heightScale * EARTH_M;      // rendered metres per field unit
+            float rel = unit / REF_UNIT_M;           // landforms are authored at the default relief
+            float finest = EARTH_M / (detailFreq * exp2(lodOct));   // smallest cell in this level
+            Raised raised = raisedAt(sd, finest);
+            fire = vec2(raised.ash, raised.heat);
+            Country k = countryAt(sd, raised);
+            float valley = sampleCube(rivers, camPos + sd).r, openness = opennessOf(valley);
+            vec3 bend = warpAt(sd);
+
+            // Far enough above the sea the coast has no say, and most land is.
+            float damp = 1.0, broad = 0.0, zc = (k.base - 0.05 * valley) * unit;
+            bool upland = k.base > UPLAND_BASE;
+            if (!upland) zc = coastElev(sd, raised.base, k, bend, lodOct, damp, broad) * unit;
+
+            bool near = abs(zc) < COAST_BAND && finest <= 2000.0;
+            float wobble = 0.0, ripple = 0.0;
+            if (near) ripple = shoreNoise(sd, bend, lodOct, cap, wobble) * damp * k.coastAmplitude * openness * unit;
+            Ground g = Ground(0.0, 0.0, 0.0, 0.0, 0.0, 0.0, -1000.0, 0.0, 0.0);
+            if (zc > 0.0 || near) g = groundAt(sd, k, bend, lodOct, cap);
+
+            // ---- the country inland ----
+            float zl = zc;
+            if (zc > 0.0) {
+                float lift = COAST_LIFT * 0.5 * detailAmp * k.coastAmplitude;
+                float zi = (k.base - 0.05 * valley) * unit + (g.height + lift * unit) * openness;
+                if (k.dunes > 0.01) zi += duneUp(sd, finest) * k.dunes * rel * uLowlands;
+                if (k.strata > 0.01) zi = mix(zi, strataUp(zi, 300.0 * rel), k.strata * clamp(0.6 + 1.6 * g.crown, 0.0, 1.0) * smoothstep(50.0, 400.0, zi));
+                if (upland) {
+                    zl = zi;
+                } else {
+                    // Plains keep clear of the sea, and ranges come down to it over the width of a
+                    // foothill: handing over by the height of the coast alone would build a wall
+                    // along every inlet.
+                    zi = -softMax(-softMax(zi, 12.0 + 0.6 * min(zc, 400.0), 25.0), -60.0 - 2.4 * zc, 25.0);
+                    float own = smoothstep(5.0, 130.0, zc) * smoothstep(0.0, 450.0, broad * unit);
+                    // What stands in front has its own gullies.
+                    float most = 0.4 * zc;
+                    zl = mix(zc + g.fine * most / (most + abs(g.fine) + 1e-3) * smoothstep(10.0, 60.0, zc), zi, own);
+                }
             }
 
-            // Domain warp. The gradient the derivative noise already returns doubles as the warp
-            // vector, so this costs one extra evaluation instead of three.
-            //
-            // It MUST sample an anchor whose baked frequency matches the multiplier used here.
-            // An earlier version reused octave 0's anchor (baked at detailFreq) while advancing by
-            // detailFreq*0.4: the camera term and the delta term then scaled differently, so the
-            // warp field slid whenever the camera moved and the whole landscape wobbled as you
-            // walked -- roughly 300 m of terrain displacement per kilometre travelled.
-            if (c.warp > 0.01) {
-                vec4 wn = noised(warpCell, warpFrac + q * (detailFreq * WARP_FREQ));
-                q += wn.yzw * (c.warp * 0.55 / detailFreq);
+            // ---- tablelands, and the sea cliffs mountain country ends in ----
+            float table = tablelandUp(k, g, openness, finest) * rel;
+            float rocky = smoothstep(18.0, 70.0, table);
+            float steepCoast = 62.0 * rel * uCliffs * smoothstep(0.35, 0.8, k.massif) * smoothstep(-0.06, 0.10, k.lowland);
+
+            // ---- distance to the waterline ----
+            // Height over slope, with the slope measured on the coarse octaves alone. Local, exact
+            // at the waterline and vague far from it, which is the right way round: everything
+            // below fades out before the vagueness matters.
+            float d;
+            if (!near) {
+                d = zc / 0.03;
+            } else {
+                vec3 p = camPos + sd;
+                // World-fixed axes. The camera's own would turn as it travels and take the cliffs
+                // with them.
+                float eq = length(p.xy);
+                vec3 e1 = eq > 1e-5 ? vec3(-p.y, p.x, 0.0) / eq : vec3(0.0, -1.0, 0.0);
+                vec3 n1 = cross(p, e1);
+                const float STEP_M = 60.0;
+                vec3 sE = sd + e1 * (STEP_M / EARTH_M);
+                vec3 sN = sd + n1 * (STEP_M / EARTH_M);
+                float unused, unused2;
+                float zE = coastElev(sE, raisedAt(sE, finest).base, k, warpAt(sE), lodOct, unused, unused2) * unit;
+                float zN = coastElev(sN, raisedAt(sN, finest).base, k, warpAt(sN), lodOct, unused, unused2) * unit;
+                // The higher the ground, the less a steep spot on it says about how near the sea is.
+                float far = abs(zc) / 32.0;
+                rocky = max(rocky, smoothstep(12.0, 45.0, steepCoast));
+                // On a low spit the slope all but vanishes along the crest. Under a cliff that would read
+                // as being far inland, and a fin of rock would stand there.
+                float slope = clamp(length(vec2(zE - zc, zN - zc)) / STEP_M, mix(0.004, 0.022, rocky),
+                                    max(1.4 / (1.0 + far * far * far), 0.03));
+                // Beaches sweep, rocky coasts are all coves and points.
+                d = zc / slope + wobble * mix(14.0, 50.0, rocky) + g.bay * rocky;
+                if (zc < 0.0) d = mix(d, min(d, -raised.offshore), raised.away);
             }
 
-            float d = fbm(q, c.ridge, lodOct, cap) * c.amplitude * (1.0 - 0.75 * valley);
+            float cove = smoothstep(8.0, 45.0, -g.bay) * rocky;
+            float height = max(table, steepCoast * (1.0 - smoothstep(90.0, 380.0, zc)));
+            height *= clamp(1.0 + 0.8 * g.crown, 0.35, 1.5);
 
-            // Mesas: quantise the detail into benches with soft cliff edges.
-            if (c.terrace > 0.01) {
-                const float steps = 6.0;
-                float s = d * steps;
-                float stepped = (floor(s) + smoothstep(0.42, 0.58, fract(s))) / steps;
-                d = mix(d, stepped, c.terrace);
+            // Stacks: pillars the sea has cut off from a rocky coast. They are land, so they enter
+            // the distance itself and the water treats them as it does any other shore.
+            float stack = -1000.0, ashore = d;
+            if (near && rocky > 0.05) {
+                stack = g.stack - 60.0 * (1.0 - rocky) - 0.5 * max(-d - 190.0, 0.0) - 1.5 * max(d + 22.0, 0.0)
+                      - max(-zc - 60.0, 0.0);
+                d = mix(d, max(d, stack), smoothstep(-40.0, -12.0, stack));
             }
+            rocky *= 1.0 - 0.85 * cove;
 
-            return baseElev + d - 0.05 * valley;
+            // ---- coast profile, metres against metres ----
+            float ad = abs(d);
+            float beach = d > 0.0 ? BEACH_SLOPE * min(d, 28.0) + 0.016 * max(d - 28.0, 0.0)
+                                  : -BEACH_SLOPE * min(ad, 22.0) - 0.026 * max(ad - 22.0, 0.0)
+                                    + 0.45 * exp(-(ad - 58.0) * (ad - 58.0) / 225.0);   // the bar
+            float rock = d > 0.0 ? 0.35 * min(d, 8.0) + 0.03 * max(d - 8.0, 0.0)
+                                 : -0.8 * min(ad, 7.0) - 0.09 * max(ad - 7.0, 0.0);
+            float shore = mix(beach, rock, rocky);
+            float inland = smoothstep(70.0, 260.0, ad);
+            float z = mix(shore, zl, inland);
+
+            // The wall. Its foot is set back from the waterline, behind a pocket beach in a cove, and
+            // its face is ragged, but neither moves the waterline: only d does.
+            float face;
+            float up = cliffUp(height, ashore - mix(4.0, 34.0, cove), max(ashore - 3.0, 0.0), g, cove, finest, face);
+            if (stack > 0.0) {
+                // Sheer, ledged, and broken off unevenly at the top.
+                float tall = height * clamp(0.50 + g.crown, 0.2, 0.8), run = 2.0 + 0.15 * tall;
+                float t = clamp((1.2 * stack - 2.0 + clamp(0.3 * g.notch + 1.5 * g.crag, -0.6 * stack, 0.6 * stack)) / run, 0.0, 1.0);
+                float bed = 3.4 * t + 0.3;
+                t = mix(t, min((floor(bed) + smoothstep(0.2, 0.8, fract(bed)) - 0.1) / 3.4, 1.0), 0.4);
+                up = max(up, tall * t * clamp(1.05 - 0.5 * exp(-stack / 35.0) + 0.06 * g.crag + 0.008 * g.notch, 0.4, 1.3));
+                face = max(face, smoothstep(1.5, 5.0, stack));
+            }
+            z += up;
+
+            // Fine relief, held off the waterline, and never enough to flip land into sea or back:
+            // the sign of the height is the sign of the distance, whatever the terms above add up to.
+            float rough = ripple * smoothstep(4.0, 50.0, ad) * (d > 0.0 ? 1.0 - inland : 1.0)
+                        + g.crag * (0.9 * face + k.massif * (0.6 + 1.6 * smoothstep(0.35, 1.1, g.slope)) * smoothstep(20.0, 120.0, ad));
+            float least = 0.35 * clamp(shore, -3.0, 3.0);
+            z = d > 0.0 ? max(z + rough, least) : min(z + rough, least);
+
+            coast = vec2(clamp(d, -2000.0, 2000.0), rocky);
+            return z / unit;
         }
         """;
 
@@ -407,6 +919,7 @@ public sealed class GlSurfaceRenderer : IDisposable
     /// </summary>
     private static readonly string PyramidGlsl = $$"""
         uniform sampler2DArray pyramid;
+        uniform sampler2DArray coastMap;   // R metres to the waterline (+ inland), G rockiness, B ash, A lava
         uniform vec2  pyrCentre[{{HeightPyramid.Levels}}];   // per-level snapped centre, from the anchor
         uniform vec2  pyrAnchorOff;   // (camPos - anchor) . (east, north)
         uniform float pyrExtent0;
@@ -453,6 +966,18 @@ public sealed class GlSurfaceRenderer : IDisposable
             return v < -1e19 ? 0.0 : v;
         }
 
+        // The coast the ground here was shaped by: x metres to the waterline, y rockiness.
+        vec2 pyrCoast(vec2 en, int lvl) {
+            vec2 uv = (en - pyrCentre[lvl]) / (2.0 * pyrExtentOf(lvl)) + 0.5;
+            return textureLod(coastMap, vec3(uv, float(lvl)), 0.0).rg;
+        }
+
+        /// How bare and black with ash the ground is, and how hot with lava.
+        vec2 pyrFire(vec2 en, int lvl) {
+            vec2 uv = (en - pyrCentre[lvl]) / (2.0 * pyrExtentOf(lvl)) + 0.5;
+            return textureLod(coastMap, vec3(uv, float(lvl)), 0.0).ba;
+        }
+
         // The height a coarser level's MESH carries at `en` -- bilinear over that level's vertex
         // grid, not over its texels. This is what the morph has to converge to, and the difference
         // matters: a vertex spans two texels, so sampling the texture directly would land the fine
@@ -476,19 +1001,20 @@ public sealed class GlSurfaceRenderer : IDisposable
         /// Camera altitude above the sphere: the ground it stands on plus the eye height. Both the
         /// mesh and the sky pass derive it the same way from the same texel, so they cannot disagree
         /// about where the horizon is.
+        uniform float uCaveOver;   // the eye's altitude while it is in a cave, where no ground is under it; else 0
         float cameraAltitude() {
+            if (uCaveOver > 0.0) return uCaveOver;
             return max(pyrElev(pyrAnchorOff, pyrLodBase), 0.0) * heightScale + eyeAlt;
         }
         """;
 
     /// <summary>Sky, air mass and the shared depth encoding: everything both passes shade with.</summary>
-    private const string ShadeGlsl = """
+    private const string ShadeGlsl = WeatherGlsl.Air + """
+
         uniform sampler2D lut;       // biome palette by (moisture, temperature)
-        uniform vec3  sunWorld;
         uniform float lapse;
         uniform float ambient;
         uniform float iceTemp;
-        uniform float beachLevel;
         uniform vec4 deepColor;
         uniform vec4 shallowColor;
         uniform vec4 iceColor;
@@ -507,7 +1033,16 @@ public sealed class GlSurfaceRenderer : IDisposable
         // the encoding is not affine in clip space, and a per-vertex approximation of it goes
         // wrong on the coarse rings, whose triangles are kilometres across.
         float depthOf(float dist) {
-            return clamp(log2(1.0 + max(dist, 0.0)) / log2(1.0 + DEPTH_FAR), 0.0, 1.0);
+            // Near the eye, 1 + dist has no digits left for dist: a float steps by 0.8 m there, and
+            // window frames flickered through the walls they are set in. The series keeps them all.
+            float x = max(dist, 0.0);
+            float l = x < 0.01 ? x * (1.0 - x * (0.5 - x * (1.0 / 3.0 - 0.25 * x))) * 1.44269504 : log2(1.0 + x);
+            return clamp(l / log2(1.0 + DEPTH_FAR), 0.0, 1.0);
+        }
+        /// And back.
+        float distOf(float depth) {
+            float y = depth * log2(1.0 + DEPTH_FAR) * 0.69314718;
+            return y < 0.01 ? y * (1.0 + y * (0.5 + y * (1.0 / 6.0 + y / 24.0))) : exp(y) - 1.0;
         }
 
         float airDensity(float a) { return exp(-max(a, 0.0) / AIR_SCALE_H); }
@@ -545,6 +1080,14 @@ public sealed class GlSurfaceRenderer : IDisposable
                 acc += moonCol[i].rgb * (moonCol[i].w * max(dot(n, moonDir[i]), 0.0) * horizon);
             }
             return acc * night;
+        }
+
+        // Light goes in at one side of foam and comes out at all the others, so the shaded front of a
+        // breaker is barely darker than its back.
+        vec3 foamLight(vec3 n, vec3 up, float amb, float shadow) {
+            float high = max(dot(up, sunWorld), 0.0);
+            float lit = mix(max(dot(n, sunWorld), 0.0), 0.85 * high + 0.15 * smoothstep(0.0, 0.1, high), 0.72) * mix(0.5, 1.0, shadow);
+            return vec3(amb + (1.0 - amb) * lit) + moonLight(n, up);
         }
 
         // The discs themselves, drawn over the sky (and into reflections, which is where the
@@ -613,7 +1156,8 @@ public sealed class GlSurfaceRenderer : IDisposable
         // Fades with height above the GROUND, not above the sphere. Relief is exaggerated 2.5x, so
         // altitude above the sphere reads as 11 km while standing on an ordinary ridge, and driving
         // the fade from it would open space overhead wherever the terrain happens to be high.
-        vec3 skyColor(vec3 dir) {
+        // The clear sky's own light, without the discs in it.
+        vec3 clearGlow(vec3 dir) {
             float up = clamp(dot(dir, camPos), -0.1, 1.0);
             vec3 horizon = vec3(0.80, 0.85, 0.93);
             vec3 zenith = vec3(0.22, 0.42, 0.78);
@@ -628,14 +1172,26 @@ public sealed class GlSurfaceRenderer : IDisposable
             // Night: the blue is scattered sunlight, so it goes out with the sun -- except for
             // what the moons put back. Moonlit air is the same scattering with a dimmer source,
             // which is why a full-moon night sky is recognisably blue-grey rather than black.
-            c *= mix(0.012 + 0.10 * moonSkyGlow(), 1.0, day);
+            c *= mix(0.022 + 0.11 * moonSkyGlow(), 1.0, day);
             // The sky is lit air, so it has to go out as the air does. Without this, "space" stays
             // a bright blue wall and the planet has no limb to be seen against from orbit. The sun
             // and the moons survive both fades -- they are not atmospheric.
-            vec3 sun = vec3(1.0, 0.95, 0.88) * pow(s, 1100.0) * 1.6;
-            return mix(vec3(0.015, 0.018, 0.035), c, sqrt(clamp(airDensity(eyeAlt), 0.0, 1.0)))
-                 + sun + moonDiscs(dir);
+            return mix(vec3(0.015, 0.018, 0.035), c, sqrt(clamp(airDensity(eyeAlt), 0.0, 1.0)));
         }
+
+        vec3 skyDiscs(vec3 dir) {
+            return vec3(1.0, 0.95, 0.88) * (pow(max(dot(dir, sunWorld), 0.0), 1100.0) * 1.6) + moonDiscs(dir);
+        }
+
+        // The sky as it is, clouds and all: what lights a slope and what water mirrors.
+        vec3 skyGlow(vec3 dir) {
+            vec3 c = clearGlow(dir);
+            if (uWeatherOn < 0.5) return c;
+            vec4 over = domeOf(dir);
+            return over.rgb + c * over.a;
+        }
+
+        vec3 skyColor(vec3 dir) { return skyGlow(dir) + skyDiscs(dir) * (uWeatherOn < 0.5 ? 1.0 : domeOf(dir).a); }
 
         // Aerial perspective from air mass, not from raw distance.
         //
@@ -655,21 +1211,26 @@ public sealed class GlSurfaceRenderer : IDisposable
             float airMass = abs(da) < 1e-9
                 ? dist * airDensity(alt0)
                 : dist * (AIR_SCALE_H / da) * (airDensity(altHit) - airDensity(alt0));
-            return 1.0 - exp(-max(airMass, 0.0) * 30.0);
+            return 1.0 - exp(-max(airMass, 0.0) * 30.0 - bankOf(dist, alt0, altHit));
         }
 
         vec3 hazeColor(vec3 dir) {
             vec3 c = mix(vec3(0.80, 0.85, 0.93), vec3(1.0, 0.93, 0.80),
                          pow(max(dot(dir, sunWorld), 0.0), 8.0) * 0.5);
+            // Under cloud nothing shines into it from the side.
+            c = mix(c, greyAir(), uAir.x * 0.92);
             // Haze is in-scattered sunlight; at night there is little to in-scatter.
-            return c * mix(0.012, 1.0, daylightAt(camPos));
+            return c * mix(0.022 + 0.08 * moonSkyGlow(), 1.0, daylightAt(camPos)) + vec3(0.40, 0.45, 0.58) * uAir.z;
         }
 
         // Ambient is mostly skylight, so it follows the day out -- but not to zero. The floor is
         // the atmosphere itself: air scatters light around the terminator and back off the night
         // sky (the same diffusion that makes twilight a thing), so the dark side of a planet with
         // an atmosphere is dim, never black.
-        float ambientAt(vec3 up) { return ambient * mix(0.16, 1.0, daylightAt(up)); }
+        // Thin cloud spreads the sun's light about, a thunderhead keeps it.
+        float ambientAt(vec3 up) {
+            return ambient * mix(0.16, 1.0, daylightAt(up)) * mix(1.0, mix(1.14, 0.60, uAir.y), uAir.x) + 0.42 * uAir.z;
+        }
 
 
         // ---- the atmosphere seen from outside: a thin scattering shell ------------------------
@@ -763,15 +1324,12 @@ public sealed class GlSurfaceRenderer : IDisposable
         // per wave, and a lattice offset per noise scale. Same trick the terrain's octave anchors
         // have always used, and exact rather than approximate -- gnoiseV repeats every PERIOD
         // cells, so an offset reduced modulo PERIOD names the identical point.
-        uniform vec2 uNoiseOff[6];   // one per NOISE_SCALE below
+        uniform vec2 uNoiseOff[3];   // one per scale below
         uniform vec2 uFishOff;
 
-        const float NS_WASH_A = 0.045;
-        const float NS_WASH_B = 0.17;
         const float NS_GRAIN  = 0.06;
-        const float NS_LACE_A = 0.09;
-        const float NS_LACE_B = 0.42;
-        const float NS_STRAND = 0.22;
+        const float NS_RIPPLE = 0.42;    // the larger ripples, and the bites out of the water's edge
+        const float NS_FINE   = 0.9;     // the smaller of both
 
         /// Noise lattice coordinate for scale slot `i` at camera-relative metres `xL`.
         vec3 nCoord(int i, float scale, vec2 xL, float t) {
@@ -790,8 +1348,16 @@ public sealed class GlSurfaceRenderer : IDisposable
         uniform float uBreakThreshold;
         uniform float uBreakerStrength;
         uniform float uWashStrength;
-        uniform float uMaxWash;        // m of run-up at full strength
+        uniform float uRunup;          // m of beach a typical wave climbs, along the ground
+        uniform float uSwashPeriod;    // seconds between waves arriving on the sand
+        uniform float uSurfBeat;      // waves that have arrived since the sea began
+        uniform float uSurfHeight;     // m, trough to crest, of a typical wave as it reaches the surf
+        uniform float uSurfOut;        // m off the coast the surf's own waves first show
+        uniform float uSurfPace;       // periods a wave takes over the last metres, see surfTravel
+        uniform float uSurfLead;       // m, how much further out than it is a wave behaves as if it were
+        uniform float uSurfFoam;       // how much white water a broken wave makes, 1 = a fair day's
         uniform float uStorm;
+        uniform float uSwellTop;         // m, the highest crests of the open sea
         uniform float uFoamLife;       // seconds
         uniform float uWetDry;         // seconds
 
@@ -824,65 +1390,62 @@ public sealed class GlSurfaceRenderer : IDisposable
         }
 
         // ================= ShorelineSystem ===================================================
-        // Signed distance to the waterline, first order: the height above (or depth below) sea
-        // level divided by the local slope is how far you would walk to reach zero. Cheap, local,
-        // needs no precomputed distance field, and is accurate exactly where it matters -- close
-        // to the water, where the slope is meaningful.
-
-        /// Signed metres to the coastline: + inland, - at sea. Square-root encoded (see
-        /// FieldTexture.BakeShoreDistance), so squaring here is the decode, not an approximation.
-        float shoreDistanceAt(vec3 dir) {
-            float q = sampleCube(shoreDist, dir).r * 2.0 - 1.0;
-            return sign(q) * q * q * 0.08 * R_METERS;
-        }
+        // Where this point is relative to the water's edge. The terrain generator shaped the coast
+        // from a signed distance and stored it next to the height, so nothing is estimated here:
+        // the surf reads the same distance the beach was graded by. (It used to divide local height
+        // by local slope, which has no answer on flat ground, which is what beaches are.)
 
         /// The one spacing every shore POSITION query uses. Fixed, never distance-derived: the
         /// level a query lands on decides how sharp the coastline is, and letting that follow the
         /// camera made the whole swash zone breathe as you walked towards or away from it.
-        const float SHORE_SPACING = 6.0 / R_METERS;
+        const float SHORE_SPACING = 2.0 / R_METERS;
+        const float SHORE_BROAD = 16.0 / R_METERS;       // and the one for what waves feel as a whole
 
-        /// How well the cache actually resolves the shoreline here, 1 = fully, 0 = not at all.
-        /// The pyramid only holds fine data near the camera, so past a certain range the coast is
-        /// a smeared ramp tens of metres wide and anything keyed to it is fiction -- that is what
-        /// let the wash, and the foam it lays, spill onto dry land in the distance. Inside this
-        /// radius the same level is always chosen, so the answer does not depend on where the
-        /// camera is standing; outside it, the shore effects simply stop rather than lie.
+        /// How well the cache resolves the shoreline here, 1 = fully, 0 = not at all. The finest
+        /// feature of the coastline is 30 m across; past the range where texels can hold that, the
+        /// shore effects stop rather than guess.
         float shoreDetailAt(vec2 en) {
             float sp = pyrSpacingOf(pyrLevelAt(en, SHORE_SPACING)) * R_METERS;
             return 1.0 - smoothstep(10.0, 26.0, sp);
         }
 
         struct Shore {
-            float elevM;      // signed height above still water, metres; + land, - sea floor
-            float distM;      // local metres to the waterline, fine but only valid close in
-            float coastM;     // baked distance to the coast, coarse but true at any range
+            float dist;       // metres to the waterline along the ground; + land, - water
+            float rocky;      // 0 beach .. 1 cliff
             vec2  toShore;    // unit, points up the beach
-            vec2  alongshore; // unit, along the waterline
-            float slope;      // beach gradient, rise/run
+            float sure;       // 0..1; 0 where two shores are equally near and "the" distance folds
+            float bed;        // m of water, over the shape of the coast rather than each rock on it
         };
 
         Shore shoreAt(vec2 en) {
             Shore sh;
+            vec2 c = pyrCoast(en, pyrLevelAt(en, SHORE_SPACING));
+            sh.dist = c.x;
+            sh.rocky = c.y;
+            // Direction over a wider step than position, so waves face the beach and not each dent
+            // in it.
+            int lvl = pyrLevelAt(en, SHORE_BROAD);
+            float sp = pyrSpacingOf(lvl);
+            vec2 g = vec2(pyrCoast(en + vec2(sp, 0.0), lvl).x - pyrCoast(en - vec2(sp, 0.0), lvl).x,
+                          pyrCoast(en + vec2(0.0, sp), lvl).x - pyrCoast(en - vec2(0.0, sp), lvl).x);
+            float gl = length(g);
+            sh.sure = smoothstep(0.45, 0.85, gl / (2.0 * sp * R_METERS));
+            // At this one spacing too. The waves shorten by it, and when it followed the pixel the
+            // swell broke along the line where the next level took over.
+            sh.bed = max(-pyrElev(en, lvl), 0.0) * heightScale * R_METERS;
             float slope;
-            vec2 g = shoreGradient(en, slope);
-            sh.toShore = g;
-            sh.alongshore = vec2(-g.y, g.x);
-            sh.slope = slope;
-            // Elevation from a FINE level, even though the gradient above wants a coarse one. A
-            // 64 m texel smears the coastline over 64 m, so every "how high am I" and "is there
-            // water near me" test answered as though the shore were a 64 m-wide blur -- which let
-            // the swash band, and the foam it writes, leak a hundred metres inland. Direction
-            // wants the coastal scale; position wants the finest level that covers the point.
-            sh.elevM = seaFloorAt(en, SHORE_SPACING) * heightScale * R_METERS;
-            // Two scales, because no single one works. The baked field (PLAN.md 3.4) is true
-            // everywhere but its texels are ~12 km, so it cannot place a swash zone measured in
-            // tens of metres. Elevation over slope resolves metres but is a local estimate that
-            // diverges on flat ground and cannot tell a beach from an inland valley floor. So the
-            // baked field decides WHETHER this is a coast and the local estimate decides WHERE
-            // on it -- coarse global, fine local, which is the same division the terrain uses.
-            sh.distM = sh.elevM / max(slope, 2.0e-3);
-            sh.coastM = shoreDistanceAt(camPos + tangentToSphere(en - pyrAnchorOff));
+            // The stored distance is clamped far out to sea; the sea floor still has a direction.
+            sh.toShore = gl > 1e-3 ? g / gl : shoreGradient(en, slope);
             return sh;
+        }
+
+        /// Where the surf's own waves stand in for the open sea's, 0..1. Not where the distance field
+        /// folds, which put a sharp corner in every crest. Off a cliff the water is deep almost to the
+        /// foot, so the sea's own waves come most of the way.
+        float surfFrom(float rocky) { return 1.4 * uSurfOut * (1.0 - 0.62 * rocky); }   // m off the coast
+        float surfLines(Shore sh) {
+            float from = surfFrom(sh.rocky);
+            return sh.sure * smoothstep(-from, -0.43 * from, sh.dist);
         }
 
         // ================= OceanWaveSystem ===================================================
@@ -927,9 +1490,49 @@ public sealed class GlSurfaceRenderer : IDisposable
             setLevel = wsum > 1e-6 ? clamp((setLevel / wsum - 0.45) / 0.55, 0.0, 1.0) : 0.5;
         }
 
+        /// What the bottom does to the height of the open sea's waves.
+        float swellScale(float depthM, Shore sh) {
+            // Amplitude collapses through the last metre: water cannot carry a two-metre swell in
+            // eighty centimetres of depth, and letting it try is what makes waves march up beaches.
+            // Cubed, not linear. A thin sheet of water over sand is glassy -- it cannot carry a
+            // slope -- and letting it keep one meant the surface normal still swung through a full
+            // fresnel range in 30 cm of water, which banded the bottom wherever a bar came up.
+            float washFade = pow(smoothstep(0.0, uWashDepth, depthM), 3.0);
+            // The surf brings its own waves, timed to land when their swash does. The open sea's
+            // carry on underneath as a swell too low to argue with them.
+            return mix(1.0, uShoalAmp, shallowFactorOf(sh.bed)) * washFade * (1.0 - 0.72 * surfLines(sh));
+        }
+
+        // Refraction swings crests to face the beach as they feel the bottom. It is written as a
+        // phase, L*exp(d/L) in the distance to shore, whose gradient is the bend: one near the
+        // sand, nothing out at sea. Turning each wave's direction instead looks equivalent and is
+        // not. The phase is that direction dotted with metres from the camera, so a kilometre
+        // away a degree of turn was several wavelengths, and the sea wound itself into swirls.
+        const float BEND_M = 130.0;
+        float swellBend(float dist) { return uRefraction * exp(min(dist, 0.0) / BEND_M); }
+
+        // Shed components the pixel cannot resolve, longest-lived first.
+        float swellKept(float wavenumber, float lodFade) { return 1.0 - smoothstep(0.35, 1.0, lodFade * wavenumber); }
+
+        /// The height alone, for finding where a line of sight meets the waves. The envelopes, the
+        /// scale and the shoaling are those of one point on the line; only the phase is followed.
+        float swellHeight(vec2 xM, float dist, float env[MAX_GROUPS], float scale, float shoalPhase, float lodFade) {
+            float h = 0.0, bend = swellBend(dist);
+            for (int i = 0; i < MAX_WAVES; i++) {
+                if (i >= uWaveCount) break;
+                vec4 a = uWaveA[i];
+                vec4 b = uWaveB[i];
+                float kept = swellKept(a.z, lodFade);
+                if (kept <= 0.001) continue;
+                h += a.w * env[int(b.w)] * kept
+                   * sin(a.z * (dot(a.xy, xM) + BEND_M * bend) - b.x * uSeaTime + b.z + shoalPhase);
+            }
+            return h * scale;
+        }
+
         /// Evaluates the whole field at a point. `xM` is metres in the anchor frame -- a fixed
         /// world position, so crests stay where they are as the camera moves past them.
-        Ocean oceanAt(vec2 xM, float depthM, vec2 toShore, float lodFade) {
+        Ocean oceanAt(vec2 xM, float depthM, Shore sh, float lodFade) {
             Ocean o;
             o.height = 0.0;
             o.slope = vec2(0.0);
@@ -939,17 +1542,10 @@ public sealed class GlSurfaceRenderer : IDisposable
             float env[MAX_GROUPS];
             groupEnvelopes(xM, env, o.setLevel);
 
-            float shallow = shallowFactorOf(depthM);
-            // Amplitude collapses through the last metre: water cannot carry a two-metre swell in
-            // eighty centimetres of depth, and letting it try is what makes waves march up beaches.
-            // Cubed, not linear. A thin sheet of water over sand is glassy -- it cannot carry a
-            // slope -- and letting it keep one meant the surface normal still swung through a full
-            // fresnel range in 30 cm of water, which banded the bottom wherever a bar came up.
-            float washFade = pow(smoothstep(0.0, uWashDepth, depthM), 3.0);
-            float ampScale = mix(1.0, uShoalAmp, shallow) * washFade;
+            float shallow = shallowFactorOf(sh.bed);
+            float ampScale = swellScale(depthM, sh);
             float steepScale = mix(1.0, uShoalSteep, shallow);
-            // Refraction swings crests to face the beach as they feel the bottom.
-            float bend = uRefraction * shallow;
+            float bend = swellBend(sh.dist);
             // Shoaling phase: its gradient IS the local increase in wavenumber, which is how the
             // wavelength shortens and the crests slow without the field ever tearing.
             float shoalPhase = uShoalPhase * shallow;
@@ -959,16 +1555,15 @@ public sealed class GlSurfaceRenderer : IDisposable
                 vec4 a = uWaveA[i];
                 vec4 b = uWaveB[i];
 
-                // Shed components the pixel cannot resolve, longest-lived first.
-                float compFade = 1.0 - smoothstep(0.35, 1.0, lodFade * a.z);
+                float compFade = swellKept(a.z, lodFade);
                 if (compFade <= 0.001) continue;
 
-                vec2 d = normalize(mix(a.xy, toShore, bend));
+                vec2 d = normalize(a.xy + sh.toShore * bend + 1e-5);
                 float k = a.z;
                 float amp = a.w * ampScale * env[int(b.w)] * compFade;
                 float q = b.y * steepScale;
 
-                float phase = k * dot(d, xM) - b.x * uSeaTime + b.z + shoalPhase;
+                float phase = k * (dot(a.xy, xM) + BEND_M * bend) - b.x * uSeaTime + b.z + shoalPhase;
                 float sp = sin(phase), cp = cos(phase);
                 float ka = k * amp;
 
@@ -1009,109 +1604,517 @@ public sealed class GlSurfaceRenderer : IDisposable
             // out in open water with clear shallows on both sides -- which reads as a white band
             // sitting in the middle of nowhere. Surf belongs to the shore, so it fades out with
             // distance from it as well.
-            float nearShore = 1.0 - smoothstep(90.0, 260.0, abs(sh.distM));
+            float nearShore = 1.0 - smoothstep(90.0, 260.0, abs(sh.dist));
             float crest = max(o.steepness, 0.0);
             float pitch = clamp((crest - uBreakThreshold) / 0.35, 0.0, 1.0);
-            return band * nearShore * pitch * uBreakerStrength;
+            // Inside the surf the lines below are the breakers.
+            return band * nearShore * pitch * uBreakerStrength * (1.0 - surfLines(sh));
         }
 
-        // ================= ShoreWashSystem ===================================================
-        // The sheet of water that runs up the beach and drains back. It is not the ocean surface
-        // moved inland -- it is its own overlay driven by the shoreline distance field, so it can
-        // run over dry sand without the sea mesh going anywhere near the land.
+        // ================= SwashSystem ========================================================
+        // What the sea does in its last hundred metres: waves stand up as the bottom rises, break,
+        // run in as walls of white water, climb the sand as a thin sheet, stop, and drain back,
+        // leaving foam and wet sand. Against a cliff there is no room to break, so they slap and
+        // drain instead.
+        //
+        // The layering follows Cyanilux's shoreline breakdown
+        // (https://www.cyanilux.com/tutorials/shoreline-shader-breakdown/), with metres to the
+        // waterline standing in for its UV gradient. The idea that carries it is that the incoming
+        // waves and the swash are ONE phase, so each wave that reaches the sand is the one that
+        // then runs up it.
+        //
+        // All of it is a closed-form function of position and time. The sheet, its foam and the
+        // sand it wetted used to be read back from the foam field, whose texels are 2 m -- coarser
+        // than anything here. Asking "when did water last cover this spot" instead has an exact
+        // answer at any zoom, and needs no history to warm up.
 
-        /// Rise fast, hold at the top, drain slowly: the asymmetry is most of why real swash
-        /// reads as water rather than as a sine wave.
-        float washCycle(float ph) {
-            ph = fract(ph);
-            float up = smoothstep(0.0, 0.16, ph);
-            float back = 1.0 - smoothstep(0.34, 0.92, ph);
-            return up * back;
+        /// The ground one pixel covers: the two axes of its ellipse, metres. Along the line of sight
+        /// it is many times longer than across it, and foam seen from standing height needs both.
+        struct Foot { vec2 across; vec2 along; };
+
+        Foot footOf(vec2 look, float across, float along) {
+            float l = length(look);
+            vec2 d = l > 1e-6 ? look / l : vec2(0.0, 1.0);
+            return Foot(vec2(-d.y, d.x) * across, d * along);
         }
 
-        /// How much the wash matters here at all: the swash zone is the last few tens of metres
-        /// before the waterline. Without this the "below the front" test is trivially true out in
-        /// the deep ocean, where the shoreline distance is kilometres negative -- which painted the
-        /// entire sea white.
-        /// Measured in HEIGHT above still water, not distance along the ground: run-up is an
-        /// elevation -- a wave climbs until it runs out of energy -- and expressing it as a
-        /// distance made the swash zone a fixed number of metres wide regardless of the beach. On
-        /// a flat tidal flat a metre of rise is hundreds of metres of ground, so the band and the
-        /// waterline never overlapped and no beach ever got wet. In elevation the same rule gives
-        /// a broad sheet on a flat beach and a narrow collar on a steep one.
-        float washBandAt(vec2 en, Shore sh) {
-            // Is this a coast at all? The baked distance field answers that outright, where
-            // probing the local terrain could only guess: an inland valley floor near sea level
-            // looks exactly like a beach to any local test, and used to get a band of froth drawn
-            // across it. At 12 km texels the field cannot place the swash, but it knows perfectly
-            // well that the valley is 40 km from the sea.
-            // Is this a coast at all? Asked of the PYRAMID, not of the baked shore field, because
-            // the two disagree about where the coastline is and the pyramid is the one that gets
-            // drawn. The baked field knows only the region-level elevation; the visible shore is
-            // where that plus 26 octaves of detail crosses sea level, and near sea level the
-            // detail's amplitude is easily enough to put a beach tens of kilometres from any coast
-            // the baked field has heard of -- measured at 57 km on the vantage this was debugged
-            // against. So the baked field is data for biomes and broad wave energy; the surf has
-            // to read the same surface it breaks on. Four taps on a ring, so no reliance on the
-            // terrain gradient, which degenerates on exactly the flat ground beaches are made of.
-            const float PROBE = 30.0 / R_METERS;
-            float want = SHORE_SPACING;
-            float near = max(max(waterDepthAt(en + vec2(PROBE, 0.0), want),
-                                 waterDepthAt(en - vec2(PROBE, 0.0), want)),
-                             max(waterDepthAt(en + vec2(0.0, PROBE), want),
-                                 waterDepthAt(en - vec2(0.0, PROBE), want)));
-            float connected = smoothstep(0.15, 1.2, max(near, waterDepthAt(en, want)));
-            if (connected <= 0.0) return 0.0;
-            // Elevation decides where the sheet CAN reach; a horizontal cap decides how far it is
-            // worth drawing. Pure elevation is right in principle but on a near-flat tidal flat a
-            // metre of rise is hundreds of metres of ground, and the sheet became an ocean-sized
-            // white expanse. Real swash on ground that flat is a thin film that has spent its
-            // energy long before it runs that far.
-            // BOTH bounds are needed and the horizontal one does most of the work. Run-up really
-            // is an elevation, but on a flat coastal plain half a metre of rise is a hundred metres
-            // of ground, so an elevation bound alone let the swash sheet -- and the foam it lays --
-            // march far inland across country that is merely low, not coastal. A swash zone is a
-            // handful of metres wide; past that the water has spent its energy whatever the
-            // ground is doing.
-            // Asymmetric about the waterline, because the swash zone is. Landward it stops at the
-            // run-up height; seaward it carries on well past it -- that is the surf the wave came
-            // in on. Using |elevM| made it a narrow collar pinned to one contour, which reads as a
-            // line ruled along the shore rather than as water washing over a beach.
-            float byHeight = sh.elevM >= 0.0
-                ? 1.0 - smoothstep(uMaxWash * 0.7, uMaxWash * 1.6, sh.elevM)
-                : 1.0 - smoothstep(uMaxWash * 1.4, uMaxWash * 4.0, -sh.elevM);
-            float byRun = 1.0 - smoothstep(14.0, 42.0, abs(sh.distM));
-            return byHeight * byRun * connected * shoreDetailAt(en);
+        /// How much of direction `u` the pixel spans.
+        float footOn(Foot f, vec2 u) { return length(vec2(dot(f.across, u), dot(f.along, u))); }
+
+        // ---- what varies along a coast ----
+
+        // Everything about a wave that varies along the coast comes from one smooth noise. It is a
+        // small texture because finding a crest along the line of sight asks for it dozens of times
+        // a pixel. Cells wrap every SURF_CELLS, and each wave reads its own shifted copy.
+        uniform sampler2D surfNoise;
+        uniform vec2 uSurfOff[3];        // the camera's place in the cells, one per scale below
+        const float SURF_CELLS = 16.0;   // FoamPattern.SwellCells
+        const float SURF_SCALE[3] = float[](0.011, 0.085, 0.045);
+        const int SURF_SET   = 0;        // stretches of beach a wave reaches together
+        const int SURF_LOBE  = 1;        // the scallops of a swash front
+        const int SURF_CREST = 2;        // how far a wave's crest stays one height
+
+        float surfNoiseAt(int i, vec2 xM, float copy) {
+            vec2 cell = xM * SURF_SCALE[i] + uSurfOff[i];
+            return textureLod(surfNoise, cell / SURF_CELLS + fract(copy * vec2(0.61803, 0.75488)), 0.0).r;
         }
 
-        /// The height the wash currently reaches, metres above still water. Varies along the
-        /// shore so the front arrives as a ragged line of tongues rather than a straight edge.
-        float washFrontAt(Shore sh, vec2 xM, float setLevel, out float phase01) {
-            float along = dot(sh.alongshore, xM);
-            // Two slow alongshore scales: broad cells of stronger run-up, plus tongues inside them.
-            float cell = 0.5 + 0.5 * sin(along * 0.021 + 1.7);
-            float tongue = 0.5 + 0.5 * sin(along * 0.145 + uSeaTime * 0.21);
-            float period = 8.5 + 3.0 * cell;
-            phase01 = uSeaTime / period - along * 0.0035;
-            float strength = uWashStrength * (0.35 + 0.65 * setLevel) * (0.6 + 0.4 * cell);
-            float reach = uMaxWash * strength * (0.55 + 0.45 * tongue);
-            // Roughen the front. Its height is compared against the terrain's elevation, so a
-            // smooth front is exactly an iso-contour of the ground and draws the beach's contour
-            // lines; the noise is what turns it back into a ragged edge of tongues and gaps.
-            float rough = gnoiseV(vec3(0.0), nCoord(0, NS_WASH_A, xM, uSeaTime * 0.06)) * 0.45
-                        + gnoiseV(vec3(0.0), nCoord(1, NS_WASH_B, xM, uSeaTime * 0.11)) * 0.18;
-            // Roughness is applied to the front's HEIGHT, but what the eye reads is how far it
-            // moves the waterline ACROSS the ground -- and that conversion is the beach's slope.
-            // On a near-flat beach a few centimetres of noise drags the front tens of metres, so
-            // the intended tongues stretched into hard radial spikes. Scaling by the slope keeps
-            // the raggedness a roughly fixed width on the ground whatever the beach is doing.
-            rough *= clamp(sh.slope / 0.02, 0.12, 1.0);
-            return max(washCycle(phase01) * reach + rough * uMaxWash, 0.02);
+        // ---- foam ----
+
+        uniform sampler2D foamPattern;   // R net, G bubbles, B cloud, A filaments (see FoamPattern.cs)
+        uniform vec2 uFoamPatOff;        // the camera's place in the tile
+        uniform vec2 uFoamSun;           // which way the sun is, along the ground
+        const float FOAM_TILE = 22.0;    // m, FoamPattern.TileMetres
+        // Each finer layer is the same tile turned 18 degrees and shrunk by sqrt(10), which is enough
+        // to hide the repeat. Whole numbers, so the wrapped offset still names the same point.
+        const mat2 FOAM_FINER = mat2(3.0, -1.0, 1.0, 3.0);
+
+        const float FOAM_FLAT = 1.6;     // how much what lies on sand is squeezed towards the water
+
+        struct Foam { float cover; float tone; };
+
+        /// White in the light, and the sky's colour in its own hollows.
+        vec3 foamColour(float tone) { return mix(vec3(0.62, 0.70, 0.77), vec3(0.985, 0.99, 0.995), smoothstep(0.60, 0.98, tone)); }
+
+        /// Foam that thins the way foam does. Fresh, it is a white raft pricked with small holes; as
+        /// it ages the holes run together into cells metres wide, and in the end only strands are
+        /// left. `cover` is the fraction still white, and does duty as the age.
+        /// `strand` trades the net for long filaments, and `flatten` squeezes the pattern along
+        /// `lay`, so that what lies on sand runs along the beach.
+        Foam foamLace(vec2 pM, float cover, float strand, vec2 lay, float flatten, Foot f) {
+            Foam r = Foam(0.0, 1.0);
+            if (cover <= 0.01) return r;
+            f.across += lay * (dot(f.across, lay) * flatten);
+            f.along  += lay * (dot(f.along, lay) * flatten);
+
+            // No raft is stirred evenly. Drawn out here and bunched up there, the tile also stops
+            // repeating in step with itself, which from the air made it look printed.
+            vec2 stir = vec2(surfNoiseAt(SURF_LOBE, pM, 3.7), surfNoiseAt(SURF_LOBE, pM, 8.3));
+            pM += 1.3 * stir + 9.0 * vec2(surfNoiseAt(SURF_SET, pM, 5.1), surfNoiseAt(SURF_SET, pM, 9.9));
+
+            vec2 uv = pM / FOAM_TILE + uFoamPatOff;
+            vec2 gx = f.across / FOAM_TILE, gy = f.along / FOAM_TILE;
+            vec4 a = textureGrad(foamPattern, uv, gx, gy);
+            uv = FOAM_FINER * uv; gx = FOAM_FINER * gx; gy = FOAM_FINER * gy;
+            vec4 b = textureGrad(foamPattern, uv, gx, gy);
+            // Piled up it is as lumpy as snow. One more look, a hand's breadth towards the light,
+            // says which side of a lump this is.
+            float b2 = textureGrad(foamPattern, uv + FOAM_FINER * uFoamSun * 0.0026, gx, gy).b;
+            uv = FOAM_FINER * uv; gx = FOAM_FINER * gx; gy = FOAM_FINER * gy;
+            vec4 c = textureGrad(foamPattern, uv, gx, gy);
+            float c2 = textureGrad(foamPattern, uv + FOAM_FINER * (FOAM_FINER * uFoamSun) * 0.0010, gx, gy).b;
+            uv = FOAM_FINER * uv; gx = FOAM_FINER * gx; gy = FOAM_FINER * gy;
+            vec4 d = textureGrad(foamPattern, uv, gx, gy);
+
+            // Patchy: some of a raft is always thinner than the rest, and it shows more as it goes.
+            float left = min(cover * (1.0 + mix(1.0, 0.5, min(cover, 1.0)) * (a.b - 0.5 + 0.9 * stir.x)), 1.0);
+            left = max(left, 0.0);
+            left -= 0.30 * left * (1.0 - left);           // the thinner, the sooner it lets go
+
+            // Cells of 2 m, 60 cm, 20 cm and 6 cm, the last two with bubbles in them. Each is cut on
+            // its own, and white is where none of them has a hole. Adding them up and cutting once
+            // opens the small holes in rings around the middles of the large ones, like paw prints.
+            vec4 net = vec4(mix(a.r, a.a, strand), mix(b.r, b.a, 0.6 * strand),
+                            0.5 + 1.15 * (0.85 * c.r + 0.15 * c.g - 0.5), 0.5 + 1.4 * (0.45 * d.r + 0.55 * d.g - 0.5));
+            // The finer ones fray the edges of the coarser.
+            net.xyz += 0.16 * (net.yzw - 0.5) + vec3(0.10 * (net.zw - 0.5), 0.0);
+
+            // Each leaves its own share, and the shares multiply up to `left`. What takes the white
+            // away moves from the small holes to the large with age.
+            float old = 1.0 - smoothstep(0.20, 0.92, left);
+            vec4 keep = pow(vec4(max(left, 1e-3)), mix(vec4(0.10, 0.32, 0.36, 0.22), vec4(0.64, 0.22, 0.09, 0.05), old));
+
+            // The mipmaps take each layer to its average as the pixel outgrows it; the cut has to
+            // soften in step, or the whole surface would flip from white to clear at once.
+            float px = max(length(f.across), length(f.along) / 2.2);
+            vec4 soft = 0.05 + 0.45 * smoothstep(vec4(0.36, 0.115, 0.036, 0.011), vec4(1.6, 0.50, 0.16, 0.05), vec4(px));
+            vec4 above = net - (1.0 - keep);
+            vec4 cut = smoothstep(-soft, soft, above);
+            cut.zw = mix(vec2(0.35, 0.60), vec2(1.0), cut.zw);     // bubbles, not holes: they show the water dimly
+            float thick = min(min(above.x, above.y), min(above.z, above.w) + 0.1);
+            r.cover = cut.x * cut.y * cut.z * cut.w * smoothstep(0.0, 0.10, cover)
+                    * mix(0.72, 1.0, smoothstep(-0.05, 0.25, thick));
+            r.tone = clamp(0.93 + 0.55 * (b.b - b2) + 0.45 * (c.b - c2) + 0.08 * (b.b - 0.5) + 0.06 * (d.g - 0.5), 0.68, 1.06);
+            return r;
+        }
+
+        // ---- the waves ----
+
+        /// Phase of the surf in wave periods: the integer names a wave, the fraction runs from its
+        /// arrival at the waterline to the next one's. Staggered along the coast, so a beach is
+        /// never all at the same moment.
+        float surfPhase(vec2 xM) {
+            return uSurfBeat + 0.9 * surfNoiseAt(SURF_SET, xM, 0.0);
+        }
+
+        /// How big wave `k` is here. The same number sizes it at sea and sets how far it climbs the
+        /// sand, so it is the big one you saw coming that wets your feet.
+        float surfSize(vec2 xM, float k) {
+            return clamp(0.88 + 1.15 * surfNoiseAt(SURF_SET, xM, mod(k, 512.0) + 1.0), 0.35, 1.7);
+        }
+
+        // Shallow water runs at sqrt(g * depth), so on an even slope the time to the sand goes with
+        // the root of the distance and the crests close up as they come in. uSurfLead stands for the
+        // bore's own depth, which keeps it moving when the still water under it has run out.
+
+        /// Wave periods a crest `off` metres out still needs to reach the sand, and its inverse. A
+        /// negative answer is a wave that has landed.
+        float surfTravel(float off) { return (sqrt(off + uSurfLead) - sqrt(uSurfLead)) * uSurfPace; }
+        float surfPlace(float waves) {
+            float s = waves / uSurfPace;
+            return s > 0.0 ? s * (s + 2.0 * sqrt(uSurfLead)) : 2.0 * sqrt(uSurfLead) * s;
+        }
+
+        /// Still-water depth `off` metres out, from the profile elevAt grades the coast to. The waves
+        /// read it from their distance, not from the seabed under each pixel, which has bumps.
+        float surfDepth(float off, float rocky) {
+            float bar = (off - 58.0) / 15.0;
+            float beach = BEACH_SLOPE * min(off, 22.0) + 0.026 * max(off - 22.0, 0.0) - 0.45 * exp(-bar * bar);
+            return mix(beach, 0.8 * min(off, 7.0) + 0.09 * max(off - 7.0, 0.0), rocky);
+        }
+
+        struct Breaker {
+            float phase;    // of the surf here
+            float n;        // the wave that passed last
+            float age;      // 0..1, periods since it did
+            float line;     // m off the sand its foot is; negative once landed
+            float back;     // m behind its foot
+            float tall;     // m, foot to crest, here
+            float rise;     // 0..1 of that at this point
+            float slope;    // of the surface, rise over run towards the shore
+            float front;    // m from foot to crest
+            float strain;   // height against what the depth can carry; breaks around 1
+            float ragged;   // how much bigger or smaller the crest is just here
+        };
+
+        Breaker breakerNear(vec2 xM, float dist, float rocky, float here) {
+            Breaker w;
+            float off = max(-dist, 0.0);
+            w.phase = surfPhase(xM);
+            // Crests are not ruled lines. The wander dies out at the sand, where each has to arrive
+            // exactly when its swash sets off.
+            float at = off + 3.2 * surfNoiseAt(SURF_LOBE, xM, 0.0) * smoothstep(0.0, 18.0, off);
+            float q = w.phase + surfTravel(max(at, 0.0));
+            w.n = floor(q);
+            w.age = q - w.n;
+            w.line = surfPlace(w.n - w.phase);
+            w.back = at - w.line;
+
+            // No crest is one height from end to end. The tall parts break first, and that is what
+            // leaves a wave part white and part still green.
+            w.ragged = surfNoiseAt(SURF_CREST, xM, mod(w.n, 512.0));
+            float full = uSurfHeight * surfSize(xM, w.n) * (1.0 + 0.7 * w.ragged);
+            float room = 0.72 * surfDepth(off, rocky) + 0.01;
+            w.strain = full / room;
+            w.tall = here * full / sqrt(1.0 + w.strain * w.strain);
+            // Offshore a long low swell; as the bottom comes up it stands, pitches forward, and once
+            // broken is a step with a slope behind it. Off a cliff it never feels the bottom, and
+            // stays the long back of a wave right up to the rock.
+            float pitched = smoothstep(0.30, 1.0, w.strain);
+            w.front = mix(2.5 + 3.2 * w.tall + rocky * (3.0 + 3.0 * w.tall), 0.8 + 1.7 * w.tall, pitched);
+            float tail = mix(3.5 + 4.0 * w.tall + 5.0 * rocky, 2.0 + 3.0 * w.tall, pitched);
+            float x = clamp(w.back / w.front, 0.0, 1.0);
+            float y = max(w.back - w.front, 0.0) / tail;
+            float fall = 1.0 / (1.0 + y * y);
+            float level = 1.0 - smoothstep(0.65, 1.0, w.age);
+            w.rise = x * x * (3.0 - 2.0 * x) * fall * level;
+            w.slope = w.tall * level * (2.0 * y * fall * fall / tail - 6.0 * x * (1.0 - x) / w.front);
+            return w;
+        }
+
+        // ---- the sheet on the sand ----
+
+        /// How far up the sheet is through a wave's life, 0..1. Fast up, slow back: the rush spends
+        /// the wave's momentum, the drain has only gravity. The climb is the gentlest curve that slows
+        /// all the way, so the front leaves the waterline as little faster than the bore came in as the
+        /// reach allows (see uRunup). A bigger step there looks as if the water were fired up the beach.
+        const float SWASH_TOP = 0.40;    // the moment it is highest
+        float swashRise(float p) {
+            float up = clamp(p / SWASH_TOP, 0.0, 1.0);
+            float back = clamp((p - SWASH_TOP) / (1.0 - SWASH_TOP), 0.0, 1.0);
+            return p < SWASH_TOP ? up * (1.5 - 0.5 * up * up) : cos(1.57079633 * back);
+        }
+
+        /// The moment, 0..1, at which the draining sheet uncovers ground at fraction `f` of the reach.
+        float swashUncovers(float f) {
+            return SWASH_TOP + (1.0 - SWASH_TOP) * acos(clamp(f, 0.0, 1.0)) / 1.57079633;
+        }
+
+        /// The point of the waterline that ground at xM belongs to. Whatever differs from wave to wave
+        /// is asked for there and not at the ground itself: a front may then vary along the beach, but
+        /// no patch of it can run ahead of the water it came from.
+        vec2 shoreFoot(vec2 xM, Shore sh) { return xM - sh.toShore * (max(sh.dist, 0.0) * sh.sure); }
+
+        /// Metres of beach wave `k` climbs from a point on the waterline. Its front is scalloped:
+        /// |noise| makes rounded lobes meeting in points that face the sea, which is the shape
+        /// overlapping tongues of water leave. A long run-up gets wider lobes, not taller ones, or they
+        /// would be fingers.
+        float swashReach(vec2 foot, float k) {
+            float copy = mod(k, 512.0) + 1.0;
+            float lobes = min(0.9 * uRunup, 5.0) * (abs(surfNoiseAt(SURF_LOBE, foot, copy)) - 0.2)
+                        + clamp(0.9 * uRunup - 5.0, 0.0, 8.0) * (abs(surfNoiseAt(SURF_CREST, foot, copy)) - 0.2);
+            return max(uRunup * (0.5 + 0.5 * surfSize(foot, k)) + lobes, 0.4);
+        }
+
+        struct Swash {
+            float film;    // 0..1, water standing over this point
+            float depth;   // metres of it
+            float foam;    // 0..1, already laced
+            float tone;    // how brightly that foam is lit
+            float wet;     // 0..1, how dark the sand still is with water
+            float sheen;   // 0..1, water still lying on the grains
+            float litter;  // 0..1, weed and shell at the top of the beach
+            float spray;   // 0..1, water in the air against a cliff
+        };
+
+        const Swash NO_SWASH = Swash(0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0);
+
+        /// `z` is the height in metres of the ground, or of the sea's surface. `w` is the breaker at
+        /// this point's place on the waterline (shoreFoot), or on the sea at the point itself. Without
+        /// `laced` no foam is drawn: it is the dearest part, and wasted on a bottom under water.
+        Swash swashAt(vec2 xM, Shore sh, float z, Foot f, Breaker w, bool laced) {
+            Swash o = NO_SWASH;
+            float k = floor(w.phase), p = w.phase - k;
+            float off = max(-sh.dist, 0.0);
+            vec2 foot = shoreFoot(xM, sh);
+            float beach = 1.0 - smoothstep(0.25, 0.65, sh.rocky);
+            float cover = 0.0, strand = 0.0;
+            vec2 carried = xM;
+            // Each wave brings its own foam.
+            float mark = mod(k, 64.0);
+            // Foam no longer afloat: how much of it, how far it is what shows here, and where it lies.
+            float left = 0.0, settled = 0.0;
+            vec2 lain = xM;
+
+            float rise = swashRise(p);
+            float rush = 1.0 - smoothstep(0.75 * SWASH_TOP, 1.5 * SWASH_TOP, p);   // 1 while the front is still climbing
+            // Foam rides the water, up and then back down again, lagging the edge. Seaward the slosh
+            // dies away, over several times its own length: faster, and it stretches the foam it
+            // moves into drips. It leaves out the scallops and starts gently: neighbouring stretches of
+            // beach are a moment apart, and whatever moves faster than that moment combs the foam into
+            // streaks.
+            float surge = sin(3.14159265 * pow(p, 0.8));
+            float ride = min(0.40 * uRunup * surfSize(foot, k), 6.0);
+            float gone = off / (4.0 * ride + 4.0);
+            float slosh = ride * surge * surge / (1.0 + gone * gone) * beach;
+
+            if (beach > 0.0) {
+                // A wave spends its speed on height as well as on distance. Where the country behind
+                // the beach rears up, the sheet stops at about the level it would have reached on sand.
+                float steepest = 1.6 * BEACH_SLOPE;
+                float inland = sh.dist > 0.0 ? max(sh.dist, (z - 0.25) / steepest) : sh.dist;
+                float wall = (inland - sh.dist) * steepest;      // m of climb the beach does not account for
+                float steep = smoothstep(0.0, 0.2, wall);
+                float across = footOn(f, sh.toShore) * mix(1.0, 0.8 / steepest, steep);
+                xM += sh.toShore * wall;                         // on a wall, patterns go by height
+                carried = xM;
+
+                // The water's edge is uneven at every scale it can be seen at.
+                float close = 1.0 - smoothstep(0.3, 1.5, across);
+                float nibble = close > 0.0 ? close * (0.42 * gnoiseV(vec3(0.0), nCoord(1, NS_RIPPLE, xM, 3.1))
+                                                    + 0.20 * gnoiseV(vec3(0.0), nCoord(2, NS_FINE, xM, 5.7))) : 0.0;
+                float d = inland + nibble * smoothstep(-0.6, 0.8, sh.dist);
+
+                float reach = swashReach(foot, k);
+                float front = 0.25 + reach * rise;
+                float behind = front - d;                 // metres of sheet between here and its edge
+                float aa = 0.08 + across;
+                float under = smoothstep(-0.5 * aa, 0.5 * aa, behind);
+                o.film = under * beach;
+                o.depth = clamp(behind * 0.022, 0.0, 0.30);
+
+                // A lip of bubbles at the edge, narrower than a distant pixel, so it has to share
+                // its white with the sand around it.
+                float wide = mix(0.13, 0.36, rush) * (0.6 + 0.5 * uSurfFoam);
+                float blurred = wide + 0.35 * across;
+                float lip = exp(-max(behind, 0.0) / blurred) * (wide / blurred) * mix(0.62, 1.2, rush);
+                float sheet = exp(-max(behind, 0.0) / mix(5.0, 10.0, rush)) * uSurfFoam
+                            * mix(mix(0.56, 0.24, smoothstep(0.45, 1.0, p)), 0.85, rush);
+                cover = max(lip, sheet) * beach;
+                carried -= sh.toShore * slosh;
+
+                // ---- what the last waves left ----
+                // Foam that has settled is not carried any more. It lies in lines along the beach,
+                // one for each place the edge paused, so its pattern is fixed to the sand and
+                // flattened towards the waterline.
+                // Under the sheet none of it shows.
+                float touching = (1.0 - rush) * (1.0 - smoothstep(0.0, 1.4, behind)) * smoothstep(0.0, 0.6, sh.dist);
+                settled = max(1.0 - under, touching);         // which is also what keeps the sheet's own foam on it
+                float swept = p > SWASH_TOP ? 0.25 + reach : front;   // the furthest any later wave got
+                for (int j = 0; j < 4 && settled > 0.0; j++) {
+                    float r = j == 0 ? reach : swashReach(foot, k - float(j));
+                    float edge = 0.25 + r;
+
+                    // The line at the top of a run, until a later wave takes it away.
+                    float since = (float(j) + p - SWASH_TOP) * uSwashPeriod;
+                    float scumWide = 0.10 + 0.5 * across;
+                    float at = (d - edge + 0.10) / scumWide;
+                    if (since > 0.0 && abs(at) < 4.0) {
+                        float kept = j == 0 ? 1.0 : smoothstep(-0.1, 0.3, edge - swept);
+                        left = max(left, kept * exp(-at * at) * (0.10 / scumWide)
+                                         * 0.78 * exp(-since / (0.9 * uWetDry)) * (1.0 - smoothstep(2.6, 3.7, float(j) + p)));
+                    }
+                    if (j > 0) swept = max(swept, edge);
+                    if (d > edge) continue;
+
+                    // The top of the run is a film a few grains deep: it soaks least and dries first.
+                    float soak = smoothstep(0.0, 0.22 * r + 0.25, edge - d);
+                    float laid = min(0.50 * uSurfFoam, 0.52) * mix(1.0, 0.65, soak);
+                    float dry = (float(j) + p - swashUncovers((d - 0.25) / r)) * uSwashPeriod;
+                    if (dry < 0.0) {                            // that wave has not left yet
+                        // Just inside the draining edge the foam is already touching down, so that
+                        // the strands are set on the sand and not cut off at the water.
+                        if (j == 0 && p > SWASH_TOP) {
+                            left = max(left, laid);
+                            o.wet = o.sheen = beach;
+                        }
+                        continue;
+                    }
+                    float life = max(uWetDry, 0.5) * mix(0.55, 1.0, soak);
+                    float dark = 0.35 * exp(-dry / (0.22 * life)) + 0.65 * exp(-dry / life);
+                    // Only so many waves are remembered; none may still matter when it is forgotten.
+                    dark *= 1.0 - smoothstep(2.4, 3.0, dry / uSwashPeriod);
+                    // Everywhere starts as dark and as shiny as it was under water: the edge of the
+                    // sheet is where the water runs out, not where the sand changes.
+                    o.wet = max(o.wet, dark * mix(mix(0.35, 1.0, soak), 1.0, exp(-dry / 0.8)));
+                    o.sheen = max(o.sheen, exp(-dry / mix(0.8, 3.0, soak)));
+                    // The strands lie there until the next wave gets to them, not just until it lands.
+                    if (j < 2) left = max(left, laid * exp(-dry / 2.8));
+                }
+                left *= beach;
+                lain = xM + sh.toShore * (d * FOAM_FLAT);
+                o.wet = max(o.wet, o.film);
+
+                // Weed and broken shell lie where no ordinary wave reaches.
+                float tide = 1.0 + uRunup * (1.65 + 0.7 * surfNoiseAt(SURF_SET, foot, 0.5));
+                float far = (d - tide) / (0.25 + 0.05 * uRunup);
+                if (abs(far) < 2.5 && across < 1.5) {
+                    vec2 lay = xM + sh.toShore * (d * 1.5);
+                    float bits = textureGrad(foamPattern, FOAM_FINER * (lay / FOAM_TILE + uFoamPatOff),
+                                             FOAM_FINER * f.across / 6.0, FOAM_FINER * f.along / 6.0).a;
+                    o.litter = beach * (1.0 - steep) * exp(-far * far) * smoothstep(0.78, 0.96, bits) * (1.0 - smoothstep(0.3, 1.5, across));
+                }
+            }
+
+            // ---- white water on its way in, and just landed ----
+            float pixel = footOn(f, sh.toShore);
+            if (off > 0.0 || o.film > 0.0) {
+                // It breaks where it has grown taller than the depth can carry.
+                float broken = smoothstep(0.62, 1.10, w.strain * (1.0 + 0.5 * w.ragged)) * surfLines(sh)
+                             * (1.0 - 0.85 * sh.rocky);
+                float crest = w.front + 0.8 + 2.2 * w.tall;
+                float blurred = crest + 0.35 * pixel;
+                float roll = broken * 1.12 * (crest / blurred)
+                           * (1.0 - smoothstep(0.55 * blurred, 1.25 * blurred, w.back))
+                           * smoothstep(0.0, 0.04 + 0.6 * pixel, w.back);
+                // What it leaves behind thins until the next one comes.
+                float life = uFoamLife * 0.62 * (1.0 + 1.4 * uStorm);
+                float trail = broken * 0.80 * min(uSurfFoam, 1.15) * exp(-w.age * uSwashPeriod / life)
+                            * smoothstep(0.0, 0.3 + 0.5 * pixel, w.back);
+                float white = max(roll * min(0.55 + 0.6 * uSurfFoam, 1.0), trail);
+                // The sheet starts out as the same water, so its foam goes on across the waterline.
+                if (off <= 0.0) white *= exp(-sh.dist * sh.dist / 45.0);
+                if (white > cover) {
+                    cover = white;
+                    // The water a wave has broken over is dragged some way after it, all of it
+                    // together, and joins the slosh of the swash once the wave has landed. Never far:
+                    // the way to the shore turns around a point, and a long drag folds the foam there.
+                    carried = w.n > k + 0.5 ? xM + sh.toShore * (0.35 * w.line / (1.0 + max(w.line, 0.0) / 12.0))
+                                            : xM - sh.toShore * slosh;
+                    // Measured over the wave rather than under it, or its front would smear.
+                    carried -= sh.toShore * (w.tall * w.rise);
+                    mark = mod(w.n, 64.0);
+                }
+            }
+
+            // ---- a cliff ----
+            // Deep water to the foot: the wave arrives whole, stops dead, and goes up instead. The last
+            // wave is asked about as well as this one, by the same rules, so that nothing it left on the
+            // rock or the water changes at the moment the next arrives.
+            if (sh.rocky > 0.05) {
+                float slap = sin(3.14159265 * pow(p, 0.36));
+                float burst = smoothstep(0.0, 0.04, p) * (1.0 - smoothstep(0.10, 0.42, p));
+                for (int j = 0; j < 2; j++) {
+                    float age = p + float(j);
+                    float whose = mod(k - float(j), 64.0);
+                    float size = surfSize(foot, k - float(j));
+                    float tall = 0.5 + 1.5 * uSurfHeight * size;     // m up the rock
+                    float climbed = j == 0 ? tall * slap : 0.0;
+                    float lumps = 0.6 * gnoiseV(vec3(0.0), nCoord(1, NS_RIPPLE, xM, 1.3 + 0.21 * whose))
+                                + 1.2 * surfNoiseAt(SURF_LOBE, foot, whose + 1.5);
+
+                    // Thrown back, it spreads out over the water and thins, and is still there, on its
+                    // way out, when the next one arrives.
+                    float spread = 2.0 + 1.5 * uSurfHeight + (2.5 + 4.0 * uSurfHeight) * smoothstep(0.0, 0.6, age) * (0.6 + 0.5 * size);
+                    float afloat = smoothstep(0.0, 0.04, age) * mix(1.08, 0.42, smoothstep(0.05, 0.75, age))
+                                 * exp(-max(age - 0.75, 0.0) * uSwashPeriod / 11.0)
+                                 * (1.0 - smoothstep(0.35 * spread, spread, off + 3.0 * lumps * smoothstep(0.0, 3.0, off)));
+                    float white = afloat;
+                    // On a wall the pattern has to be laid out by height, and it moves with the water,
+                    // on the rock and off it alike.
+                    float drift = 0.9 * age - 0.6 * climbed / (1.0 + off * off / 36.0);
+                    if (sh.dist > 0.0) {
+                        drift += 0.6 * z;
+                        float rim = 0.55 * tall * lumps;
+                        float over = climbed + rim * smoothstep(0.0, 0.35, climbed / tall) - z;
+                        float skin = j == 0 ? smoothstep(-0.15, 0.15 + 0.3 * pixel, over) : 0.0;
+                        o.film = max(o.film, skin * 0.8 * sh.rocky);
+                        o.depth = max(o.depth, 0.10 * skin * sh.rocky);
+                        // Torn at the top, where there is least of it.
+                        float sheet = skin * mix(0.42, 1.02, burst) * smoothstep(-0.25, 0.55, over / tall);
+                        // Running off, it hangs in the clefts a while.
+                        float hung = smoothstep(tall * 1.15, 0.2, z - rim) * 0.62 * exp(-age * uSwashPeriod / 3.5)
+                                   * smoothstep(0.08, 0.16, age);
+                        // At the foot it is the same water that floats there.
+                        white = mix(afloat, max(sheet, hung), smoothstep(0.0, 1.0, z));
+
+                        float soaked = smoothstep(tall * 1.5 + 0.6, tall * 0.6, z - rim)
+                                     * smoothstep(0.0, 0.20, age) * (1.0 - smoothstep(1.2, 1.9, age));
+                        o.wet = max(o.wet, sh.rocky * soaked);
+                        o.sheen = max(o.sheen, o.wet * 0.5);
+                        // Some is blown clear of the rock, higher than the water itself goes, in plumes
+                        // that rise, slow and fall apart.
+                        if (j == 0 && burst > 0.0) {
+                            float t = p * uSwashPeriod;
+                            float pix = length(f.across) / FOAM_TILE;
+                            vec2 at = (xM + sh.toShore * (0.45 * z - 5.0 * t / (1.0 + 0.8 * t))) / FOAM_TILE + uFoamPatOff;
+                            float puff = 0.45 * textureGrad(foamPattern, at, vec2(pix, 0.0), vec2(0.0, pix)).b
+                                       + 0.33 * textureGrad(foamPattern, FOAM_FINER * at, vec2(3.2 * pix, 0.0), vec2(0.0, 3.2 * pix)).b
+                                       + 0.22 * textureGrad(foamPattern, FOAM_FINER * (FOAM_FINER * at), vec2(10.0 * pix, 0.0), vec2(0.0, 10.0 * pix)).g;
+                            float crown = tall * (0.5 + 2.6 * smoothstep(0.0, 0.16, p)) * (1.0 + 0.9 * lumps);
+                            // It thins by coming apart, not by turning to glass.
+                            o.spray = sh.rocky * smoothstep(0.0, 0.40, puff * 1.2 - z / max(crown, 0.3) - 0.95 * (1.0 - burst));
+                        }
+                    } else {
+                        // Measured up the swell as well as in, or it would smear down the faces seen from sea.
+                        drift += 0.7 * z;
+                    }
+                    white *= sh.rocky * (0.5 + 0.5 * min(uSurfFoam, 1.2));
+                    if (white > max(cover, left * settled)) {
+                        cover = white;
+                        settled = 0.0;
+                        strand = 0.35;
+                        carried = xM + sh.toShore * drift;
+                        mark = whose;
+                    }
+                }
+            }
+
+            if (!laced) return o;
+            Foam lace = Foam(0.0, 1.0), strands = lace;
+            if (settled < 0.99)
+                lace = foamLace(carried + fract(mark * vec2(0.618, 0.382)) * FOAM_TILE, min(cover, 1.15), strand, sh.toShore, 0.0, f);
+            // What has settled outlasts the wave that brought it, so it has no mark.
+            if (settled > 0.01) strands = foamLace(lain, left, 0.85, sh.toShore, FOAM_FLAT, f);
+            // Side by side and not half of each, which would be a blur.
+            o.foam = max(lace.cover * smoothstep(1.0, 0.5, settled), strands.cover * smoothstep(0.0, 0.5, settled));
+            o.tone = mix(lace.tone, strands.tone, settled);
+            return o;
         }
         """;
 
     /// <summary>
-    /// Reading the persistent foam/wetness field. Tiny on purpose: everything that *writes* it
+    /// Reading the persistent foam field. Tiny on purpose: everything that *writes* it
     /// lives in the update pass, and everything else only ever asks "how much foam is here".
     /// </summary>
     private const string FoamGlsl = """
@@ -1120,18 +2123,18 @@ public sealed class GlSurfaceRenderer : IDisposable
         uniform float uFoamExtent;   // half-extent, radians
         uniform float uFoamOn;
 
-        /// R = foam coverage, G = beach wetness. Zero outside the field's square, where the water
-        /// falls back to procedural whitecaps only -- persistence is not readable at that range.
-        vec2 foamAt(vec2 en) {
-            if (uFoamOn < 0.5) return vec2(0.0);
+        /// Foam coverage. Zero outside the field's square, where the water falls back to procedural
+        /// whitecaps only -- persistence is not readable at that range.
+        float foamAt(vec2 en) {
+            if (uFoamOn < 0.5) return 0.0;
             vec2 uv = (en - uFoamCentre) / (2.0 * uFoamExtent) + 0.5;
             vec2 edge = min(uv, 1.0 - uv);
-            if (min(edge.x, edge.y) <= 0.0) return vec2(0.0);
+            if (min(edge.x, edge.y) <= 0.0) return 0.0;
             // Fade at the border so the field's square never prints an edge on the water.
             float k = smoothstep(0.0, 0.04, min(edge.x, edge.y));
             // Explicit level: the two early returns above make this divergent flow, where an
             // implicit-LOD fetch has undefined derivatives. Same trap that blacked out the moon.
-            return textureLod(foamTex, uv, 0.0).rg * k;
+            return textureLod(foamTex, uv, 0.0).r * k;
         }
         """;
 
@@ -1156,57 +2159,36 @@ public sealed class GlSurfaceRenderer : IDisposable
             float want = 2.0 * uFoamExtent / uFoamRes;
             float depthM = waterDepthAt(en, want);
             Shore sh = shoreAt(en);
-            Ocean o = oceanAt(xM, depthM, sh.toShore, want * R_METERS * 0.5);
+            Ocean o = oceanAt(xM, depthM, sh, want * R_METERS * 0.5);
 
             // --- advection: where was this water a moment ago? -------------------------------
             vec2 backEn = en - o.velocity * uDt / R_METERS;
             vec2 prevUv = (backEn - uFoamPrevCentre) / (2.0 * uFoamExtent) + 0.5;
-            vec2 prev = vec2(0.0);
+            float prev = 0.0;
             if (all(greaterThan(prevUv, vec2(0.0))) && all(lessThan(prevUv, vec2(1.0))))
-                prev = textureLod(foamTex, prevUv, 0.0).rg * uFoamCarry;   // guarded read: explicit level
+                prev = textureLod(foamTex, prevUv, 0.0).r * uFoamCarry;   // guarded read: explicit level
 
             // --- decay ------------------------------------------------------------------------
             float life = max(uFoamLife * mix(1.0, 2.2, uStorm), 0.25);
             float keep = exp(-uDt / life);
-            float foam = prev.r * keep;
-            float wet = prev.g * exp(-uDt / max(uWetDry, 0.5));
+            float foam = prev * keep;
 
             // --- generation -------------------------------------------------------------------
-            // Whitecaps in open water, breakers in the shallows, and the wash at the beach. All
-            // three are conditions of the wave field, never free-running randomness.
+            // Whitecaps in open water and breakers in the shallows. Both are conditions of the wave
+            // field, never free-running randomness. The beach is not here: the swash knows its own
+            // history in closed form, at a resolution this field does not have.
             float gen = whitecapAt(o) * 0.9 + breakerAt(o, depthM, sh) * 1.6;
-
-            float phase01;
-            float band = washBandAt(en, sh);
-            if (band > 0.002) {
-                float front = washFrontAt(sh, xM, o.setLevel, phase01);
-                float soft = max(uMaxWash * 0.55, 0.18) * clamp(sh.slope / 0.02, 0.12, 1.0);
-                // Everything below the front is under the sheet. Foam is laid across the whole
-                // sheet and merely concentrated at the leading lip -- generating it at the lip
-                // alone stranded a line of foam at each wave's furthest reach, which outlived the
-                // wave and sat on dry sand well inland of the water.
-                float cover = smoothstep(front + soft, front - soft, sh.elevM) * band;
-                float lip = smoothstep(front - uMaxWash * 2.5, front - soft, sh.elevM);
-                // Mostly lip. The sheet behind the front is thin clear water with streaks in it,
-                // not a field of white -- a high floor here turns the whole swash zone into a
-                // blanket the moment the foam field reaches equilibrium.
-                gen += cover * (0.10 + 0.85 * lip) * uWashStrength;
-                // Wetter at the bottom of the swash than at the top of it: the highest ground the
-                // wash reaches is barely dampened and dries first, so a flat "everything the sheet
-                // touched is equally soaked" left a broad slab of dark sand with a hard top edge.
-                wet = max(wet, cover * (1.0 - 0.55 * smoothstep(0.0, uMaxWash, sh.elevM)));
-            }
 
             // Break the generation up so foam arrives as patches, never as a clean band.
             float grain = 0.55 + 0.45 * (0.5 + 0.5 * gnoiseV(vec3(0.0),
-                          nCoord(2, NS_GRAIN, xM, uSeaTime * 0.05)));
+                          nCoord(0, NS_GRAIN, xM, uSeaTime * 0.05)));
             // A leaky integrator, so `gen` IS the equilibrium coverage. Adding a rate on top of an
             // exponential decay instead made the steady state gen*3*lifetime -- about sixteen times
             // over -- so any generation at all saturated to solid white within a few seconds and
             // every shallow bay turned into a blanket of foam.
             foam += (gen * grain - foam) * (1.0 - keep);
 
-            fragColor = vec4(clamp(foam, 0.0, 1.6), clamp(wet, 0.0, 1.0), 0.0, 1.0);
+            fragColor = vec4(clamp(foam, 0.0, 1.6), 0.0, 0.0, 1.0);
         }
         """;
 
@@ -1228,6 +2210,33 @@ public sealed class GlSurfaceRenderer : IDisposable
         uniform vec3  camUp;
         uniform float tanHalfFov;
 
+        /// Stars, and the band of the ones too faint to tell apart. They turn with the sun.
+        vec3 starsAt(vec3 dir) {
+            float space = 1.0 - sqrt(clamp(airDensity(eyeAlt), 0.0, 1.0));
+            float seen = max(1.0 - smoothstep(0.02, 0.30, daylightAt(camPos)), smoothstep(0.80, 0.99, space));
+            seen *= mix(smoothstep(-0.01, 0.22, dot(dir, camPos)), 1.0, space);
+            if (seen < 0.01) return vec3(0.0);
+            vec2 turn = normalize(sunWorld.xy + 1e-6);
+            vec3 d = vec3(dir.x * turn.x + dir.y * turn.y, dir.y * turn.x - dir.x * turn.y, dir.z);
+            float pixel = tanHalfFov * 2.0 / screen.y;
+            vec3 sum = vec3(0.0);
+            for (int k = 0; k < 2; k++) {
+                float cells = k == 0 ? 34.0 : 95.0;
+                vec3 i = floor(d * cells);
+                uvec3 q = uvec3(ivec3(i) + 512) * uvec3(1597334673u, 3812015801u, 2798796415u) + uint(k) * 747796405u;
+                uint n = (q.x ^ q.y ^ q.z) * 1597334673u;
+                n ^= n >> 15u; n *= 2246822519u; n ^= n >> 13u;
+                vec3 h = vec3(uvec3(n, n * 16807u, n * 48271u) >> 12u) / 1048575.0;
+                vec3 at = normalize(i + 0.25 + 0.5 * h);
+                float bright = pow(fract(h.x * 17.0 + h.y * 31.0), k == 0 ? 5.0 : 3.0) * (k == 0 ? 1.0 : 0.38);
+                float off = length(d - at) / (pixel * (0.8 + 0.6 * bright));
+                sum += mix(vec3(0.70, 0.80, 1.0), vec3(1.0, 0.86, 0.68), fract(h.z * 23.0)) * (bright * exp(-off * off));
+            }
+            float band = dot(d, normalize(vec3(0.42, 0.55, 0.72)));
+            float veil = exp(-band * band * 18.0) * (0.55 + 0.45 * sin(d.x * 9.0 + 2.0 * sin(d.y * 7.0 + d.z * 5.0))) * (1.0 - 0.6 * exp(-band * band * 260.0));
+            return (sum + vec3(0.030, 0.033, 0.045) * veil) * seen * (1.0 - 0.65 * moonSkyGlow());
+        }
+
         void main() {
             vec2 ndc = (gl_FragCoord.xy - screen * 0.5) / (screen.y * 0.5);
             // gl_FragCoord has y up; camUp is screen-up, so no flip here.
@@ -1245,7 +2254,11 @@ public sealed class GlSurfaceRenderer : IDisposable
             // skies that the flat model had already accounted for.
             float space = 1.0 - sqrt(clamp(airDensity(eyeAlt), 0.0, 1.0));
             space = space * space * space;
-            fragColor = vec4(skyColor(dir) + atmosphereLimb(alt0, b, dir) * space, 1.0);
+            // The clouds are laid over it when everything else is drawn.
+            vec3 discs = skyDiscs(dir);
+            vec3 sky = clearGlow(dir) + discs + atmosphereLimb(alt0, b, dir) * space;
+            sky += starsAt(dir) * (1.0 - clamp(dot(discs, vec3(12.0)), 0.0, 1.0));
+            fragColor = vec4(mix(hazeColor(dir), sky, exp(-bankToSky(dir, alt0))), 1.0);
         }
         """;
 
@@ -1293,30 +2306,167 @@ public sealed class GlSurfaceRenderer : IDisposable
             float pixAngW = 2.0 * tanHalfFov / screen.y;
 
             // ---- find where the ray meets the DISPLACED surface ----------------------------
-            // Still water is the unit sphere, but the waves stand above it, so a crest between
-            // here and the still-water hit is what the ray actually strikes. Re-intersecting the
-            // sphere of radius 1+h is exact for a given height, so one pass of it converges fast
-            // and costs a sphere root -- and it is what makes crests occlude troughs behind them
-            // instead of the sea looking like a flat sheet with a normal map on it.
+            // Still water is the unit sphere, but the waves stand above and below it, so a crest
+            // between here and the still-water hit is what the ray actually strikes. That is what
+            // makes crests occlude the troughs behind them instead of the sea looking like a flat
+            // sheet with a normal map on it.
             vec3 hitDir = normalize(camPos * (1.0 + alt0) + dir * tSea);
-            vec2 enRad = vec2(dot(hitDir - camPos, east), dot(hitDir - camPos, north)) + pyrAnchorOff;
+            // Tangential position straight from the ray. `hitDir - camPos` is the difference of two
+            // unit vectors, which float32 rounds to 0.4 m on the ground: fine for a 2 m foam texel,
+            // but it cut the foam's cells into staircases. camPos is perpendicular to both axes, so
+            // the ray's own components are the whole answer.
+            vec2 rayEn = vec2(dot(dir, east), dot(dir, north));
+            vec2 enM = rayEn * tSea * R_METERS;             // camera-relative metres
+            vec2 enRad = rayEn * tSea + pyrAnchorOff;
             float grazing = max(dot(-dir, hitDir), 0.02);
             float footprint = tSea * pixAngW * R_METERS / grazing;
 
             float depthM = waterDepthAt(enRad, tSea * pixAngW / grazing);
             Shore sh0 = shoreAt(enRad);
-            Ocean probe = oceanAt(enRad * R_METERS, depthM, sh0.toShore, footprint);
-            // The surface may not dip below the bottom. Over a sandbar a wave trough would
-            // otherwise drop the water beneath the sea floor, the occlusion test would cut it
-            // away, and the hole it left was shaped by the mesh's triangles -- a comb of dry
-            // notches across the bar. Shallow water gets thin, not absent.
-            float waveH = max(probe.height, -depthM + 0.04);
-            float t1 = sphereEntry(alt0, b, waveH / R_METERS);
-            if (t1 > 0.0) tSea = t1;
+            vec4 fSample = sampleCube(fields, hitDir);
+            float baseElev = fSample.r * 2.0 - 1.0;
+            float temp = clamp(fSample.b, 0.0, 1.0);
+            float pack = smoothstep(iceTemp, iceTemp - 0.018, temp);
+
+            // Walked, not guessed. Moving the still-water hit once by the height found there only works
+            // while the waves are flatter than the line of sight. Past that it lands anywhere, and a
+            // storm seen from a boat came out as marbling. Far away the walk would be too long to
+            // take in steps, and there the height is let go: it is under a pixel or two by then.
+            // Close in, the bottom is read again at every step: under a cliff the still-water point is
+            // up on the rock, where there is no wave at all.
+            bool inshore = sh0.dist > -surfFrom(sh0.rocky) - 60.0;
+            float swell = swellScale(depthM, sh0);
+            if (inshore) {
+                // The tallest swell the ray can meet on its way down: here, or as far back as it could
+                // first touch one. The tighter this is, the finer the steps.
+                float back = min(uSwellTop * uShoalAmp / grazing, 0.95 * tSea * R_METERS);
+                vec2 en = rayEn * (tSea - back / R_METERS) + pyrAnchorOff;
+                Shore far = shoreAt(en);
+                swell = 1.1 * max(swellScale(1000.0, sh0), swellScale(1000.0, far));
+            }
+            float top = uSwellTop * swell;
+            float span = top / grazing;                     // m along the ray, still water to the highest crest
+            // Pack ice lies on the swell like a lid. And from inside a cave the eye is so low that a
+            // far crest would pass for a near one.
+            float stands = uCaveOver > 0.0 ? 0.0 : (1.0 - smoothstep(60.0, 160.0, span)) * (1.0 - pack);
+            float waveDepth = depthM;                       // under the wave, where depthM is under the ray
+            float metAt = 0.0;                            // m above still water at which the ray met it
+            if (top > 0.05 && stands > 0.0) {
+                float env[MAX_GROUPS];
+                float setLevel;
+                groupEnvelopes(enM, env, setLevel);
+                float tM = tSea * R_METERS;
+                float ahead = min(span, 0.95 * tM);
+                // Looking down on it the walk is short, and a step of a metre and a half is fine enough.
+                int steps = inshore ? int(clamp((ahead + span) / 1.5, 6.0, 16.0)) : 12;
+                float pace = (ahead + span) / float(steps);
+                // A wave shorter than two steps would be hit or missed by luck.
+                float fade = max(footprint, 0.5 * pace);
+                float along = dot(sh0.toShore, rayEn);
+                int lvl = pyrLevelAt(enRad, SHORE_SPACING);
+                int broad = pyrLevelAt(enRad, SHORE_BROAD);
+                Shore under = sh0;
+                float bottom = depthM;
+                float b0 = ahead, gap0 = top, b1 = -span, gap1 = -1.0;
+                // Down through the layer until the ray is under water, then a few more looks to close in.
+                // Under a cliff the swell ends within a step or two, and a loose hit there smears the
+                // foam up its face in bars.
+                int looks = inshore ? 5 : 2;
+                bool wasOver = true;
+                for (int i = 1; i <= steps + looks; i++) {
+                    bool closing = gap1 >= 0.0;
+                    float at = closing ? mix(b0, b1, gap0 / (gap0 + gap1)) : ahead - pace * float(i);
+                    if (!closing && i > steps) break;
+                    vec2 point = rayEn * (tM - at);
+                    under.dist = sh0.dist - along * at;
+                    if (inshore) {
+                        vec2 en = point / R_METERS + pyrAnchorOff;
+                        under.dist = pyrCoast(en, lvl).x;
+                        bottom = max(-pyrElev(en, lvl), 0.0) * heightScale * R_METERS;
+                        under.bed = max(-pyrElev(en, broad), 0.0) * heightScale * R_METERS;
+                        swell = swellScale(bottom, under);
+                    }
+                    float h = swellHeight(point, under.dist, env, swell * stands,
+                                          uShoalPhase * shallowFactorOf(under.bed), fade);
+                    // The surface may not dip below the bottom. Over a sandbar a wave trough would
+                    // otherwise drop the water beneath the sea floor, the occlusion test would cut it
+                    // away, and the hole it left was shaped by the mesh's triangles -- a comb of dry
+                    // notches across the bar. Shallow water gets thin, not absent.
+                    float gap = at * grazing - max(h, -bottom + 0.04);
+                    // The end that stays put counts for half as much each time, or on a curved face the
+                    // other would creep towards it for ever.
+                    if (gap > 0.0) { b0 = at; gap0 = gap; if (closing && wasOver) gap1 *= 0.5; }
+                    else { b1 = at; gap1 = -gap; if (closing && !wasOver) gap0 *= 0.5; if (!closing) i = steps; }
+                    wasOver = gap > 0.0;
+                    if (closing && abs(gap) < 0.5 * tM * pixAngW) break;      // less than anyone can see
+                }
+                float met = gap1 >= 0.0 ? mix(b0, b1, gap0 / (gap0 + gap1)) : b1;
+                tSea = (tM - met) / R_METERS;
+                metAt = met * grazing;
+                // The crest found can be a good way from where still water would have been.
+                enRad = rayEn * tSea + pyrAnchorOff;
+                sh0 = shoreAt(enRad);
+                if (inshore) {
+                    waveDepth = waterDepthAt(enRad, tSea * pixAngW / grazing);
+                    depthM = mix(depthM, waveDepth, sh0.rocky);
+                }
+            }
+
+            float shoreDetail = temp >= iceTemp ? shoreDetailAt(enRad) : 0.0;
+
+            // ---- the surf's waves, which a single step cannot find -------------------------
+            // Their fronts are steep and stand well apart, so the height where the ray meets still
+            // water says nothing about the crest it passed through on the way. Walk down through the
+            // layer they fill instead. This is what gives them a face that hides the water behind.
+            Shore sh = sh0;
+            bool surfing = shoreDetail > 0.01 && sh0.dist > -surfFrom(sh0.rocky) - 60.0;
+            float seen = shoreDetail * (1.0 - smoothstep(0.12, 0.45, tSea * pixAngW * R_METERS / uSurfHeight));
+            if (surfing && seen > 0.01 && uCaveOver == 0.0) {
+                float tM = tSea * R_METERS;
+                float nearer = max(dot(normalize(rayEn + 1e-9), sh0.toShore), 0.0);   // seaward, back along the ray
+                float layer = min(1.7 * uSurfHeight, 0.72 * surfDepth(max(-sh0.dist, 0.0) + 40.0 * nearer, sh0.rocky) + 0.05);
+                float run = min(min(layer / grazing, 70.0), tM * 0.9);
+                if (sh0.dist < run && sh0.dist > -surfFrom(sh0.rocky) - run && sh0.sure > 0.01) {
+                    int lvl = pyrLevelAt(enRad, SHORE_SPACING);
+                    int steps = int(clamp(run / 1.3, 3.0, 18.0));
+                    float t0 = run, tHit = 0.0, clear0 = run * grazing;
+                    for (int i = steps - 1; i >= 0; i--) {
+                        float back = run * float(i) / float(steps);
+                        vec2 at = rayEn * (tM - back);
+                        float dist = pyrCoast(at / R_METERS + pyrAnchorOff, lvl).x;
+                        Breaker w = breakerNear(at, dist, sh0.rocky, surfLines(Shore(dist, sh0.rocky, sh0.toShore, sh0.sure, sh0.bed)));
+                        float above = back * grazing - w.tall * w.rise * seen;
+                        if (above <= 0.0) {
+                            tHit = back;
+                            float under = -above;
+                            for (int j = 0; j < 4; j++) {
+                                float mid = 0.5 * (t0 + tHit);
+                                at = rayEn * (tM - mid);
+                                dist = pyrCoast(at / R_METERS + pyrAnchorOff, lvl).x;
+                                w = breakerNear(at, dist, sh0.rocky, surfLines(Shore(dist, sh0.rocky, sh0.toShore, sh0.sure, sh0.bed)));
+                                above = mid * grazing - w.tall * w.rise * seen;
+                                if (above <= 0.0) { tHit = mid; under = -above; } else { t0 = mid; clear0 = above; }
+                            }
+                            // Halving alone leaves the hit in steps, which draw lines across the foam.
+                            tHit = mix(t0, tHit, clear0 / max(clear0 + under, 1e-6));
+                            break;
+                        }
+                        t0 = back; clear0 = above;
+                    }
+                    if (tHit > 0.0) {
+                        tSea = (tM - tHit) / R_METERS;
+                        metAt += tHit * grazing;
+                        enRad = rayEn * tSea + pyrAnchorOff;
+                        sh = shoreAt(enRad);
+                        depthM = waterDepthAt(enRad, tSea * pixAngW / grazing);
+                        waveDepth = depthM;
+                    }
+                }
+            }
+            if (underLid(tSea)) discard;
 
             // ---- occlusion against the scene ------------------------------------------------
-            float dScene = exp2(texelFetch(depthTex, ivec2(gl_FragCoord.xy), 0).r
-                                * log2(1.0 + DEPTH_FAR)) - 1.0;
+            float dScene = distOf(texelFetch(depthTex, ivec2(gl_FragCoord.xy), 0).r);
             // Occlusion has to tolerate the mesh, because the mesh is a coarser rendition of the
             // same height field the water reads: between vertices it is off by the sub-vertex
             // octave, so near the waterline its triangles alternate either side of sea level.
@@ -1334,11 +2484,19 @@ public sealed class GlSurfaceRenderer : IDisposable
             // of teeth. One coastline, one source.
             if (depthM <= 0.02) discard;
 
-            // The depth buffer is still what hides genuine occluders: a headland or a dune
-            // between the camera and this water. Anything within the expected distance to the
-            // sea floor is just the seabed under the water, not something standing in front of it.
-            float seabedAhead = (depthM / R_METERS) / grazing;
-            if (dScene < tSea - seabedAhead * 2.0 - 1.0 / R_METERS) discard;
+            // The depth buffer is still what hides genuine occluders: a headland or a dune between
+            // the camera and this water. What stands in front is told from the seabed by its HEIGHT.
+            // Distance alone cannot tell them apart: near the horizon a ray runs tens of kilometres
+            // between the surface and the bottom, and a tolerance that long let the sea show
+            // through whole cliffs.
+            float sceneAlt = (alt0 * (2.0 + alt0) + dScene * (2.0 * b + dScene))
+                           / (1.0 + sqrt(max(1.0 + alt0 * (2.0 + alt0) + dScene * (2.0 * b + dScene), 0.0)));
+            float inFront = tSea - dScene;
+            // The mesh and the height texture differ by a sub-vertex sliver, so close to the
+            // waterline ground has to be clearly above it, or clearly nearer, to count.
+            float sliver = 0.3 / R_METERS + 8.0e-4 * dScene;
+            if (inFront > 0.0 && (sceneAlt > sliver
+                               || (sceneAlt > 0.0 && inFront > 0.05 * dScene + 3.0 / R_METERS))) discard;
 
             // ---- re-evaluate at the refined hit ---------------------------------------------
             // The WAVE is read at the refined point (that parallax is the whole reason for
@@ -1347,41 +2505,99 @@ public sealed class GlSurfaceRenderer : IDisposable
             // drag the sandbar's edge back and forth along the ray, which at grazing angles is
             // tens of metres and printed the bar as a stack of tan bands.
             hitDir = normalize(camPos * (1.0 + alt0) + dir * tSea);
-            enRad = vec2(dot(hitDir - camPos, east), dot(hitDir - camPos, north)) + pyrAnchorOff;
-            vec2 enM = (enRad - pyrAnchorOff) * R_METERS;   // camera-relative metres
+            enM = rayEn * tSea * R_METERS;
+            enRad = rayEn * tSea + pyrAnchorOff;
             grazing = max(dot(-dir, hitDir), 0.02);
             footprint = tSea * pixAngW * R_METERS / grazing;
 
-            vec4 fSample = sampleCube(fields, hitDir);
-            float baseElev = fSample.r * 2.0 - 1.0;
-            float temp = clamp(fSample.b, 0.0, 1.0);
-
-            Shore sh = sh0;
-            Ocean o = oceanAt(enM, depthM, sh.toShore, footprint);
+            Ocean o = oceanAt(enM, waveDepth, sh, footprint);
 
             vec3 e2 = normalize(east - hitDir * dot(hitDir, east));
             vec3 n2 = cross(hitDir, e2);
-            vec3 n = (temp >= iceTemp) ? oceanNormal(o, hitDir, e2, n2) : hitDir;
+            float pixM = tSea * pixAngW * R_METERS;
+            Foot foot = footOf(rayEn, pixM, footprint);
+            Swash surf = NO_SWASH;
+            float crest = 0.0, face = 0.0, lift = 0.0;
+            if (surfing) {
+                Breaker w = breakerNear(enM, sh.dist, sh.rocky, surfLines(sh));
+                // A face turned towards the eye is seen squarely, however flat the sea around it.
+                float leans = dot(sh.toShore, normalize(rayEn + 1e-9)) * w.slope * seen;
+                foot = footOf(rayEn, pixM, pixM / clamp(grazing + leans, 0.5 * grazing, 1.0));
+                surf = swashAt(enM, sh, metAt, foot, w, true);
+                float held = shoreDetail * (1.0 - smoothstep(0.4, 1.6, footOn(foot, sh.toShore) / w.front));
+                // Close to, the steps the coast is stored in would show in a slope this steep.
+                w.slope = clamp(w.slope, -1.0, 1.0) * held;
+                o.slope += sh.toShore * w.slope;
+                lift = w.tall * w.rise * seen;
+                face = smoothstep(0.05, 0.55, -w.slope);
+                crest = smoothstep(0.40, 1.0, w.rise) * smoothstep(0.06, 0.45, w.tall) * held;
+            }
+            // Wind ripple over the shallows. The swell has shed its height by here, and without
+            // something on it the last hundred metres of sea is a mirror. A gale roughens the deep
+            // water as well.
+            float ripple = (1.0 - smoothstep(0.3, 1.2, footprint)) * smoothstep(0.0, 0.5, depthM)
+                         * max(1.0 - smoothstep(4.0, 9.0, depthM), 1.3 * uStorm);
+            if (ripple > 0.01) {
+                vec4 r1 = noised(vec3(0.0), nCoord(1, NS_RIPPLE, enM, uSeaTime * 0.55));
+                vec4 r2 = noised(vec3(0.0), nCoord(2, NS_FINE, enM, uSeaTime * 0.90));
+                o.slope += (r1.yz * 0.055 + r2.yz * 0.035) * ripple;
+            }
+            if (uAir.w > 0.0) o.slope += dropRings(enM + uFishOff, uSeaTime, footprint);
+            vec3 n = normalize(mix(oceanNormal(o, hitDir, e2, n2), hitDir, pack));
 
             // ---- water body ------------------------------------------------------------------
             float depth = clamp(-baseElev, 0.0, 1.0);
             vec3 waterBody = mix(shallowColor.rgb, deepColor.rgb, depth);
+            // Over a pale bottom the water shows the light coming back up through it: turquoise a
+            // few metres deep, the sea's own blue by twenty. Colder water carries more in it and
+            // stays green-grey.
+            vec3 shoal = mix(vec3(0.20, 0.42, 0.42), vec3(0.16, 0.60, 0.62), smoothstep(0.35, 0.75, temp));
+            waterBody = mix(mix(shoal, shallowColor.rgb, 0.45 * sh.rocky), waterBody, smoothstep(1.0, 22.0, depthM));
 
-            vec3 r = reflect(dir, n);
+            // A wave about to break is a window: near the top there is so little water that the light
+            // comes through it, green, most of all with the sun behind. Lower down the front faces
+            // away from the sky and goes dark.
+            vec2 sunEn = vec2(dot(sunWorld, e2), dot(sunWorld, n2));
+            float through = 0.45 + 0.55 * max(dot(normalize(rayEn + 1e-9), sunEn), 0.0);
+            waterBody *= 1.0 - 0.24 * face * (1.0 - crest);
+            waterBody = mix(waterBody, mix(vec3(0.42, 0.62, 0.56), vec3(0.36, 0.76, 0.66), smoothstep(0.35, 0.75, temp)),
+                            crest * (0.12 + 0.88 * face) * through);
+            // Storm surf is half sand.
+            float stirred = uStorm * smoothstep(9.0, 1.0, depthM) * (1.0 - sh.rocky);
+            waterBody = mix(waterBody, vec3(0.45, 0.50, 0.45), 0.55 * stirred);
+
+            // Where the ripple is too fine to draw, it still spreads the reflection over a patch of
+            // sky. Mirrored sharply, a storm sea looks like oil.
+            float rough = (0.15 + 0.45 * uStorm) * smoothstep(0.2, 1.5, footprint);
+            vec3 facet = normalize(mix(n, hitDir, rough));
+            // One turned away from the eye would mirror the top of the sky, in patches of hard blue.
+            // It is really hidden; what shows there is the crest in front, seen edge on.
+            facet = normalize(facet - dir * max(0.06 + dot(dir, facet), 0.0));
+            vec3 r = reflect(dir, facet);
             // A wave slope can tip the reflection below the surface; lift it back above, or the
             // fresnel band at the horizon fills with ground-coloured pixels.
             r -= hitDir * min(dot(r, hitDir), 0.0) * 2.0;
             float fresnel = pow(1.0 - max(dot(-dir, n), 0.0), 5.0);
-            float mirror = 0.15 + 0.65 * fresnel;
-            vec3 color = mix(waterBody, skyColor(r), mirror);
+            // Beer's law on the underwater path, from the height field rather than the depth
+            // buffer: the mesh bands per vertex row and painted that as rings of opacity. Light bends
+            // down as it enters, so however flat the view, the path is never much longer than the
+            // water is deep. That is why you can see the bottom in the shallows at your feet and also
+            // twenty metres along the beach.
+            float steepness = sqrt(1.0 - (1.0 - grazing * grazing) / 1.77);
+            float pathM = (depthM + lift * (0.5 + 2.5 * face)) / steepness;
+            float clear = exp(-pathM / mix(mix(3.0, 5.0, smoothstep(6.0, 20.0, depthM)), 1.1, stirred));
+            // Clear shallows show their bottom, not the sky, and water with no depth shows nothing:
+            // without the second, the last centimetres carried a sky floor that printed the mesh's
+            // zigzag along every shoreline.
+            float mirror = (mix(0.05, 0.15, smoothstep(0.5, 12.0, depthM)) + 0.65 * fresnel)
+                         * (1.0 - exp(-(depthM + lift) / 0.12));
+            float alpha = 1.0 - (1.0 - mirror) * clear;
+            vec3 color = (waterBody * ((1.0 - mirror) * (1.0 - clear)) + skyColor(r) * mirror) / max(alpha, 1e-3);
             // Softer lobe than a mirror sun: the sharpened crests otherwise catch it in sub-pixel
             // points that alias into hard-edged sparkle blocks.
-            color += vec3(1.0, 0.97, 0.9) * pow(max(dot(r, sunWorld), 0.0), 140.0) * 0.55;
-
-            // Beer's law on the underwater path, from the height field rather than the depth
-            // buffer: the mesh bands per vertex row and painted that as rings of opacity.
-            float pathM = depthM / grazing;
-            float alpha = 1.0 - exp(-pathM / 9.0);
+            float sunny = cloudSun(dir * (tSea * R_METERS));
+            color += vec3(1.0, 0.97, 0.9) * (pow(max(dot(r, sunWorld), 0.0), 140.0) * 0.55 * sunny * sunny);
+            color += lampGlitter(dir * tSea, r, hitDir, 60.0);
 
             // ---- fish -------------------------------------------------------------------------
             float fishVis = (1.0 - smoothstep(0.04, 0.12, footprint)) * smoothstep(1.8, 3.0, pathM);
@@ -1396,51 +2612,48 @@ public sealed class GlSurfaceRenderer : IDisposable
             // ---- foam ------------------------------------------------------------------------
             // Three sources, one surface. The stored field carries everything that was made
             // earlier and has drifted since; the live terms are what is breaking right now.
-            float stored = foamAt(enRad).r;
-            float live = whitecapAt(o) + breakerAt(o, depthM, sh) * 1.4;
-
-            float phase01;
-            float band = washBandAt(enRad, sh);
-            if (band > 0.002) {
-                float front = washFrontAt(sh, enM, o.setLevel, phase01);
-                float soft = max(uMaxWash * 0.55, 0.18) * clamp(sh.slope / 0.02, 0.12, 1.0);
-                float cover = smoothstep(front + soft, front - soft, sh.elevM) * band;
-                live += cover * (0.10 + 0.55 * smoothstep(front - uMaxWash * 2.5, front - soft, sh.elevM))
-                      * uWashStrength;
-            }
+            float stored = foamAt(enRad) * (1.0 - pack);
+            float live = (whitecapAt(o) + breakerAt(o, depthM, sh) * 1.4) * (1.0 - pack);
 
             float foam = clamp(max(stored, live * 0.85), 0.0, 1.0);
             if (oceanDebug == 1) {
-                fragColor = vec4(mix(vec3(0.12, 0.16, 0.30), vec3(1.0, 0.0, 0.0), foam), 1.0);
+                fragColor = vec4(mix(vec3(0.12, 0.16, 0.30), vec3(1.0, 0.0, 0.0), max(foam, surf.foam)), 1.0);
                 return;
             }
+            float lace = 0.0, laceTone = 1.0;
             if (foam > 0.002 && footprint < 400.0) {
-                // Two octaves of noise break the foam into cells and lace. Without this the
-                // breaker is one clean white band and reads as a decal.
-                // Each octave retires once the pixel can no longer resolve it; an 11 m cell and a
-                // 2.4 m lace both beat against the pixel grid into streaks otherwise.
-                float f1 = 1.0 - smoothstep(3.0, 9.0, footprint);
-                float f2 = 1.0 - smoothstep(0.7, 2.2, footprint);
-                float n1 = 0.5 + 0.5 * gnoiseV(vec3(0.0), nCoord(3, NS_LACE_A, enM, uSeaTime * 0.11));
-                float n2 = 0.5 + 0.5 * gnoiseV(vec3(0.0), nCoord(4, NS_LACE_B, enM, uSeaTime * 0.3));
-                float lace = clamp(foam * mix(1.0, 0.45 + 0.85 * n1, f1)
-                                        * mix(1.0, 0.55 + 0.75 * n2, f2), 0.0, 1.0);
-                lace *= 1.0 - smoothstep(150.0, 400.0, footprint);   // dissolve with distance
-                vec3 foamCol = vec3(0.93, 0.96, 0.98);
-                color = mix(color, foamCol, lace);
-                alpha = max(alpha, lace);
+                // Cut from the same pattern as the surf's. As a clean band it reads as a decal.
+                Foam caps = foamLace(enM, foam * mix(0.45, 0.72, foam), 0.35, vec2(0.0), 0.0, foot);
+                lace = caps.cover * (1.0 - smoothstep(150.0, 400.0, footprint));   // dissolve with distance
+                laceTone = caps.tone;
             }
 
-            if (temp < iceTemp) { color = iceColor.rgb; alpha = 1.0; }
+            float white = surf.foam * shoreDetail;
 
-            float amb = ambientAt(n);
-            float shade = amb + (1.0 - amb) * max(dot(n, sunWorld), 0.0);
-            color *= vec3(shade) + moonLight(n, n);
-            // Reflected light is the surface's own -- it does not fade with the water's clarity --
-            // but it needs water to reflect off: without the presence ramp, zero-depth water still
-            // carried the sky floor and printed the mesh's zigzag along every shoreline.
-            float presence = 1.0 - exp(-pathM / 0.5);
-            alpha = clamp(max(alpha, mirror * presence), 0.0, 1.0);
+            if (pack > 0.0) {
+                float frozen = seaIce(enM + uFishOff, footprint, pack, hitDir, e2, n2, color, n);
+                alpha = mix(alpha, 1.0, frozen);
+                lace *= 1.0 - frozen;
+            }
+
+            // How far into the night it is depends on where on the planet this is, not on which way the
+            // wave leans: asked with the normal, every slope facing away from a low sun went black.
+            float amb = ambientAt(hitDir);
+            // What the clouds, or the rock of a cave, let through of the sun.
+            float lit = mix(0.24, 1.0, sunny) * (uCaveCount > 0 ? caveShade(dir * tSea) : 1.0);
+            // Light gets into a wave from all round, so its face is never as dark as rock would be.
+            float shade = amb + (1.0 - amb) * max(dot(normalize(mix(n, hitDir, 0.55 * face)), sunWorld), 0.0) * lit;
+            color *= vec3(shade) + moonLight(n, hitDir);
+            vec3 airy = foamLight(n, hitDir, amb, lit);
+            // A whitecap has beaten air into the water under it, which shows pale through the holes.
+            if (lace > 0.0) color = mix(color, vec3(0.38, 0.62, 0.66) * airy, 0.65 * smoothstep(0.05, 0.6, foam));
+            // Foam lies on the water and the water on the ground, each covering its own share. Raising
+            // the water's share along with the foam's put a blue rim round every strand in the shallows.
+            vec3 raft = mix(foamColour(laceTone), foamColour(surf.tone), white / max(lace + white, 1e-3)) * airy;
+            float rafted = 1.0 - (1.0 - lace) * (1.0 - white);
+            float whole = 1.0 - (1.0 - alpha) * (1.0 - rafted);
+            color = mix(color * (alpha / max(whole, 1e-3)), raft * (1.0 / max(whole, 1e-3)), rafted);
+            alpha = whole;
             fragColor = vec4(mix(color, hazeColor(dir), fogOf(tSea, alt0, 0.0)), alpha);
         }
         """;
@@ -1498,6 +2711,23 @@ public sealed class GlSurfaceRenderer : IDisposable
         }
         """;
 
+    /// <summary>
+    /// The terrain's depth on its own, laid down before it is shaded. The logarithmic depth is written
+    /// per fragment, which switches the hardware's early test off, so without this every mountain
+    /// behind a mountain would be shaded in full and thrown away.
+    /// </summary>
+    private const string TerrainDepthMain = """
+        in vec3  vDir;
+        in vec3  vRel;
+        in float vLevel;
+        void main() {
+            gl_FragDepth = depthOf(length(vRel));
+            // What is cut away for a cave hides nothing behind it.
+            float dark;
+            if (uCaveCount > 0 && caveHole(vRel, normalize(vDir), int(vLevel), dark) > 0.5) discard;
+        }
+        """;
+
     private const string TerrainFragmentMain = """
         out vec4 fragColor;
 
@@ -1508,17 +2738,34 @@ public sealed class GlSurfaceRenderer : IDisposable
         in float vLevel;
 
         uniform int uMacroLevel;   // level whose texels are ~128 m, for material-scale slope
+        uniform int uMatOct;       // first octave of the material mottling
+        uniform float uPixelAngle; // radians a pixel subtends
+        uniform sampler2D depthTex; // the terrain's own depth, from the pass before
 
         // Gradient of the cached height field by central difference in TEXEL space. Band-limited by
         // construction -- a level cannot contain anything its own texels cannot represent -- which
         // is what retires the old `lod - 2` fudge. That existed because the marched normal was a
         // finite difference over 1.5 pixels against noise whose finest octave sat at a two-pixel
         // wavelength, so it aliased into streaks down every slope. There is nothing left to alias.
-        vec2 pyrGrad(vec2 en, int lvl) {
+        //
+        // xy is that gradient. z is how hollow the ground is: how much the slope turns up across one
+        // texel of the level, positive at the foot of a slope and in a gully, negative on a ridge.
+        vec3 pyrShape(vec2 en, int lvl) {
             float s = pyrSpacingOf(lvl);
-            float gx = pyrElev(en + vec2(s, 0.0), lvl) - pyrElev(en - vec2(s, 0.0), lvl);
-            float gy = pyrElev(en + vec2(0.0, s), lvl) - pyrElev(en - vec2(0.0, s), lvl);
-            return vec2(gx, gy) * heightScale / (2.0 * s);
+            float e = pyrElev(en + vec2(s, 0.0), lvl), w = pyrElev(en - vec2(s, 0.0), lvl);
+            float n = pyrElev(en + vec2(0.0, s), lvl), t = pyrElev(en - vec2(0.0, s), lvl);
+            return vec3(e - w, n - t, 2.0 * (e + w + n + t - 4.0 * pyrElev(en, lvl))) * heightScale / (2.0 * s);
+        }
+
+        // The same between two levels, blended the way the mesh blends them. A coarser level is
+        // gentler country, and whatever is decided by slope would change its mind along the straight
+        // edge of a ring.
+        vec3 shapeAt(vec2 en, float level) {
+            level = clamp(level, float(pyrLodBase), float(pyrLodTop));
+            int l = int(level);
+            float a = level - float(l);
+            vec3 s = pyrShape(en, l);
+            return a > 0.0 ? mix(s, pyrShape(en, l + 1), a) : s;
         }
 
         // Terrain self-shadowing, marched over the cached height field rather than over the noise.
@@ -1560,6 +2807,14 @@ public sealed class GlSurfaceRenderer : IDisposable
             vec3 dirW = normalize(vDir);
             float dist = length(vRel);
             gl_FragDepth = depthOf(dist);
+            // Taken here because past a discard, and inside a branch, they are not defined.
+            vec3 relX = dFdx(vRel), relY = dFdy(vRel);
+            // Hidden behind nearer ground. Two programs may round the same point differently, and
+            // near the eye one step of this depth is most of a metre: hence a margin of a thousandth
+            // of the distance plus several such steps. What it lets through the depth test settles.
+            if (gl_FragDepth > texelFetch(depthTex, ivec2(gl_FragCoord.xy), 0).r * 1.001 + 3e-7) discard;
+            float caveDark = 0.0;
+            if (uCaveCount > 0 && caveHole(vRel, dirW, int(vLevel), caveDark) > 0.5) discard;
 
             int lvl = clamp(int(vLevel + 0.5), pyrLodBase, pyrLodTop);
             // Elevation from the TEXTURE, not the interpolated vertex height. The pyramid stores
@@ -1571,19 +2826,29 @@ public sealed class GlSurfaceRenderer : IDisposable
             float elev = pyrElev(vEn, lvl);
             float altHit = elev * heightScale;
 
-            vec2 g = pyrGrad(vEn, lvl);
+            vec3 own = shapeAt(vEn, vLevel);
+            vec2 g = own.xy;
             // Materials read a deliberately coarser slope than shading does. Micro slope saturates
             // with fine relief everywhere, which is why it must not be what decides where the rock
             // goes; ~128 m is the scale at which "this is a cliff" is a statement about the
             // landscape rather than about the last two texels.
-            float slope = length(pyrGrad(vEn, clamp(max(lvl, uMacroLevel), pyrLodBase, pyrLodTop)));
+            vec3 lie = vLevel >= float(uMacroLevel) ? own : shapeAt(vEn, float(uMacroLevel));
+            float slope = length(lie.xy);
+            // That slope cannot see a cliff, which is narrower than one of its texels. This one can.
+            vec3 lieNear = vLevel >= 3.0 ? own : shapeAt(vEn, 3.0);
+            float slopeNear = length(lieNear.xy);
 
             // Local frame at the fragment, not at the camera: over a ring several thousand
             // kilometres across the two are nowhere near parallel.
             vec3 up = dirW;
             vec3 e2 = normalize(east - up * dot(up, east));
             vec3 n2 = cross(up, e2);
-            vec3 n = normalize(up - e2 * g.x - n2 * g.y);
+            // A wall climbs many texels' worth of height inside one of them, and what is left of its
+            // shape at that spacing is a row of upright flutes. It is lit from its lie over a few
+            // metres instead, and the rock's own relief fills in what is lost.
+            vec2 lean = mix(g, lieNear.xy, smoothstep(1.2, 2.8, slopeNear));
+            vec3 n = normalize(up - e2 * lean.x - n2 * lean.y);
+            vec3 nWall = normalize(n + normalize(up - e2 * lieNear.x - n2 * lieNear.y));
 
             vec3 sd = dirW - camPos;
             vec4 fSample = sampleCube(fields, dirW);
@@ -1594,92 +2859,359 @@ public sealed class GlSurfaceRenderer : IDisposable
 
             // Material stack: biome base, rock on steep ground, snow where cold and shallow,
             // sand at the shore, wet dark soil in river valleys.
+            vec3 sdM = tangentToSphere(vEn - pyrAnchorOff);
+            float unitM = heightScale * 6371000.0;
+            float footM = pyrSpacingOf(lvl) * 6371000.0;
+            // Metre-scale material detail retires before a texel can no longer hold it.
+            float nearFade = 1.0 - smoothstep(12.0, 60.0, footM);
+            // Read in space rather than on the map: a cliff has almost no width on the map, and
+            // noise that only knows the map runs down it in streaks.
+            vec3 sdV = sdM + dirW * altHit;
+            float broad = bandNoise(sdV, uMatOct, 3, footM);
+            float grit = bandNoise(sdV, uMatOct + 5, 4, footM);
+            vec2 coast = pyrCoast(vEn, lvl);
+
             vec3 biome = texture(lut, vec2(moisture, temp)).rgb;
-            vec3 rock = mix(vec3(0.42, 0.38, 0.34), vec3(0.58, 0.55, 0.52),
-                            clamp(0.5 + 0.5 * fbm(sd * 3.1, 0.0, 4.0, 4) / max(detailAmp, 1e-4), 0.0, 1.0));
+            biome *= 1.0 + 0.30 * broad + 0.25 * grit;
 
             vec4 arch = sampleCube(archetypes, dirW);
             float rockBias = 0.30 - 0.16 * (arch.x + arch.w) + 0.10 * arch.y;
-            vec3 color = mix(biome, rock, smoothstep(rockBias, rockBias + 0.30, slope));
+            // Above the tree line soil is thin and needs less of a slope to be gone.
+            rockBias -= 0.16 * smoothstep(iceTemp + 0.26, iceTemp + 0.08, temp);
+            // The 128 m slope decides where rocky country is, and anything standing near 45 degrees at
+            // a few metres counts as well. It is judged together with a slope four times as wide: on
+            // its own the narrow one traces every step of terraced ground in rock, and the country
+            // fills with contour lines.
+            float footPx = dist * uPixelAngle * R_METERS;
+            float slopeWide = length(shapeAt(vEn, max(vLevel, float(uMacroLevel)) + 2.0).xy);
+            float wide = mix(0.45, 0.90, smoothstep(6.0, 30.0, footPx));
+            float bare = max(smoothstep(rockBias - 0.06, rockBias + 0.50, mix(slope, slopeWide, wide) + 0.10 * broad),
+                             smoothstep(0.62, 1.15, slopeNear + 0.5 * broad) * (1.0 - smoothstep(5.0, 15.0, footPx)));
+            // On a mountainside even the level crests and ledges are bare.
+            bare = max(bare, 0.95 * smoothstep(0.55, 1.2, slopeWide));
 
-            float snow = smoothstep(iceTemp + 0.10, iceTemp + 0.02, temp) * (1.0 - smoothstep(0.45, 0.85, slope));
+            // Volcanic ground is bare too, and its loose part is cinders.
+            vec2 fire = pyrFire(vEn, lvl);
+            float ash = ashAt(fire.x, broad, grit);
+            bare = max(bare, ash);
+
+            // Loose rock lies at the foot of steep ground and in its gullies, where it is neither
+            // too steep to rest nor too flat to have rolled that far.
+            float rests = 1.0 - smoothstep(0.75, 1.3, slopeNear);
+            float scree = smoothstep(0.05, 0.25, lie.z + 0.2 * lieNear.z + 0.10 * broad)
+                        * smoothstep(0.22, 0.45, slope) * rests;
+            if (elev > 0.0 && footPx < 12.0 && slopeNear > 0.1 && rests > 0.0) {
+                // A wall too narrow for that slope to notice drops its stones too: up the fall line
+                // the ground has to climb far more steeply than it does here.
+                const float REACH = 60.0 / R_METERS;
+                float rise = (pyrElev(vEn + lieNear.xy * (REACH / slopeNear), max(lvl, 4)) - elev) * heightScale / REACH;
+                scree = max(scree, smoothstep(0.75, 1.3, rise - 0.3 * slopeNear + 0.3 * broad)
+                                 * smoothstep(0.12, 0.32, slopeNear) * rests * (1.0 - smoothstep(4.0, 12.0, footPx)));
+                // Nothing takes root in the spray at the foot of a sea cliff: the waves leave boulders.
+                float spray = 1.0 - smoothstep(4.0, 12.0, elev * heightScale * R_METERS + 8.0 * broad);
+                scree = max(scree, smoothstep(0.3, 0.7, coast.y) * spray
+                                 * rests * (1.0 - smoothstep(4.0, 12.0, footPx)));
+            }
+            scree = max(scree, 0.9 * ash * (1.0 - smoothstep(0.30, 0.75, slopeNear)));
+            // From the air it only adds to rock that is bare already. The foot of every terrace is
+            // hollow, and stones there would draw its outline over the whole country.
+            bare = max(bare, 0.85 * scree * (1.0 - smoothstep(5.0, 15.0, footPx)));
+
+            // How far two materials run into each other where they meet: along a ragged edge up close,
+            // softly from afar, where a pixel holds both and a hard edge is camouflage paint.
+            float blur = mix(0.10, 0.27, clamp(log2(footPx) / 5.0, 0.0, 1.0));
+
+            // ---- rock ------------------------------------------------------------------------
+            float alt0 = cameraAltitude();
+            RockPlace place = rockPlace(vRel, dirW, nWall, footPx, alt0, e2 * broad + n2 * grit, relX, relY);
+            float zM = elev * unitM;
+            vec3 rock = vec3(0.4);
+            float rockH = 0.0;
+            vec3 rockSlope = vec3(0.0);
+            // Where ice covers the land rock needs steeper ground, and on the sea bed it only shows
+            // off rocky shores and in the shallows. Below these limits its weight comes out as zero
+            // further down, and the photographs need not be read.
+            float iceBare = smoothstep(0.50, 1.35, 0.7 * slopeNear + 0.3 * slope + 0.25 * broad);
+            bool shows = elev < 0.0 ? coast.y > 0.1 && zM > -50.0
+                       : (temp < iceTemp ? iceBare > 0.003 : bare > 0.02);
+            // The shore. Sand reaches as far as the beach profile does and ends in a ragged edge of
+            // vegetation, but never short of the swash: waves clear whatever they reach. Rocky shores
+            // get dark, splashed stone instead.
+            float sandy = 1.0 - smoothstep(0.15, 0.55, coast.y);
+            float beachEdge = max(40.0 + 55.0 * broad + 9.0 * grit, 26.0);
+            float sand = sandy * (1.0 - smoothstep(beachEdge - 7.0, beachEdge + 7.0, coast.x))
+                       * (1.0 - smoothstep(60.0, 400.0, footM));
+            bool strand = elev < 0.0 ? sandy > 0.0 && zM > -45.0 : sand > 0.0;
+            float region = 0.0, lead = 0.0;
+            int typeA = GRANITE, typeB = GRANITE;
+            if (shows || strand) {
+                region = bandNoise(sdV, max(uMatOct - 4, 0), 4, footM);
+                // Contacts wander, and leave islands of one rock in the other.
+                lead = rockTypes(sdV, moisture, temp, fire.x, vec2(2600.0 * region, 700.0 * broad), typeA, typeB);
+            }
+            if (shows) {
+                vec3 cinder = cinderTint(fire.x, broad), tintA = mix(rockTint(typeA, broad + 0.6 * region), cinder, ash);
+                rock = tintA;
+                if (uRockOn > 0.5) {
+                    RockTexel t = rockAt(typeA, place);
+                    rock *= t.shade;
+                    // Contacts between two rocks interlock: the one standing higher here shows.
+                    float seam = 25.0 + place.foot;
+                    if (lead < 150.0 + seam) {
+                        RockTexel u = rockAt(typeB, place);
+                        float k = smoothstep(-seam, seam, lead + 300.0 * (t.height - u.height));
+                        rock = mix(mix(rockTint(typeB, broad + 0.6 * region), cinder, ash) * u.shade, rock, k);
+                        t.height = mix(u.height, t.height, k);
+                        t.slope = mix(u.slope, t.slope, k);
+                    }
+                    // From the air a fan of stones is as smooth as the slope beside it, and its edge,
+                    // cut out along the photograph, would be a scab on the mountain.
+                    float strewn = 1.0 - smoothstep(4.0, 14.0, place.foot);
+                    if (scree * strewn > 0.01) {
+                        // The stones are pieces of the rock above them, weathered paler.
+                        RockTexel u = rockAt(SCREE, place);
+                        float k = strewn * smoothstep(0.4 - blur, 0.6 + blur, scree + 0.9 * (u.height - t.height) * 4.0 * scree * (1.0 - scree));
+                        vec3 stones = mix(tintA, ROCK_TINT[SCREE], 0.15 * (1.0 - ash));
+                        rock = mix(rock, stones * u.shade, k);
+                        t.height = mix(t.height, u.height, k);
+                        t.slope = mix(t.slope, u.slope, k);
+                    }
+                    rockH = t.height;
+                    rockSlope = rockToWorld(place, t.slope);
+                } else {
+                    rock *= 1.0 + 0.55 * grit;
+                }
+                // Hollows see less sky and hold the damp; ribs stand clean. This is the shading that
+                // gives a distant face its gullies. Not on walls: there a texel is far taller than it
+                // is wide, and its hollows would hang down the face like icicles.
+                float hollow = clamp(0.9 * lie.z * (1.0 - smoothstep(1.6, 3.0, slope))
+                                     + 0.6 * lieNear.z * (1.0 - smoothstep(0.9, 1.8, slopeNear)), -0.25, 0.7);
+                // Pale rock glows into its own hollows.
+                rock *= 1.0 - (0.50 - 0.45 * dot(rock, vec3(0.333))) * hollow;
+            }
+            // Rock comes through the turf high points first, and through ice wherever that is steep.
+            float bareK = temp < iceTemp
+                ? smoothstep(0.42 - blur, 0.58 + blur, iceBare + (1.8 * rockH - 0.5 * dot(rockSlope, up)) * 4.0 * iceBare * (1.0 - iceBare))
+                : smoothstep(0.5 - blur, 0.5 + blur, bare + 1.6 * rockH * 4.0 * bare * (1.0 - bare));
+
+            // Close to the water sand buries whatever the country behind is made of, and only a face
+            // too steep to hold it stays bare. The broad slope cannot tell: under a mountain it calls
+            // the beach rock.
+            float buried = temp < iceTemp ? 0.0 : sand * (1.0 - mix(smoothstep(0.30, 0.65, slopeNear), bareK, smoothstep(10.0, 45.0, coast.x)));
+
+            float desert = desertOf(biome), cold = 1.0 - smoothstep(iceTemp + 0.06, iceTemp + 0.24, temp);
+            biome = soilTint(biome, moisture, temp, bare, mix(slope, slopeWide, wide), broad);
+
+            // Turf and sand get a photograph too, or they look like plastic beside the rock. It
+            // shows the ground's own patches, so it keeps well at any size, but from the air only
+            // faintly: at full strength the country would look like carpet.
+            float speckle = 0.0;
+            vec3 turfSlope = vec3(0.0);
+            float meadow = mix(1.0, 0.25, smoothstep(0.3, 4.0, place.foot)) * (1.0 - smoothstep(30.0, 100.0, place.foot));
+            if (uRockOn > 0.5 && meadow > 0.0 && bareK < 0.99 && buried < 0.99 && elev > 0.0 && temp >= iceTemp) {
+                // Where nothing grows the wind has the ground to itself.
+                RockTexel u = rockAt(max(arch.y, desert) + 0.35 * grit > 0.5 ? RIPPLES : TURF, place);
+                // Blown sand has no speckle to speak of.
+                float share = meadow * (1.0 - 0.75 * max(arch.y, 0.7 * desert));
+                speckle = share * (dot(u.shade, vec3(0.333)) - 1.0);
+                turfSlope = 0.5 * share * rockToWorld(place, u.slope);
+                // The green in the photograph is grass, and a desert has none.
+                float grass = smoothstep(0.10, 0.40, moisture) * (1.0 - 0.7 * cold) * (1.0 - desert);
+                biome *= mix(vec3(1.0), mix(vec3(1.0 + 0.55 * speckle / max(share, 1e-3)), u.shade, grass), share);
+            }
+            vec3 color = mix(biome, rock, bareK);
+
+            // What the beach is made of, and how the sea has sorted it. Stones end up in a bank at the top of
+            // the beach, where only storms reach, and in a step where the swash turns; between them lies
+            // sand, if there is any.
+            vec3 drySand = vec3(0.87, 0.79, 0.63), sandSlope = vec3(0.0);
+            float pebbly = 0.0, coral = 0.0;
+            if (strand) {
+                float stony, other, reef;
+                drySand = beachTint(typeA, temp, region, stony, coral);
+                if (lead < 1500.0) {
+                    // Sand drifts along the shore, and mixes over a kilometre or more.
+                    float k = smoothstep(-1500.0, 1500.0, lead);
+                    drySand = mix(beachTint(typeB, temp, region, other, reef), drySand, k);
+                    stony = mix(other, stony, k);
+                    coral = mix(reef, coral, k);
+                }
+                drySand = mix(drySand, vec3(0.165, 0.158, 0.165), smoothstep(0.03, 0.25, fire.x)) * (1.0 + 0.12 * broad);
+                stony *= 1.0 - 0.6 * smoothstep(0.03, 0.25, fire.x);
+                float bank = smoothstep(7.0, 17.0, coast.x + 9.0 * broad) * (1.0 - smoothstep(30.0, 42.0, coast.x + 14.0 * broad));
+                float ledge = exp(-(coast.x + 1.5) * (coast.x + 1.5) / 14.0);
+                pebbly = smoothstep(0.34, 0.74, stony + 0.26 * bank + 0.20 * ledge + 0.45 * broad + 0.16 * grit) * (1.0 - smoothstep(-25.0, -8.0, -coast.x) * smoothstep(1.5, 6.0, -zM));
+                vec3 stones = coral > 0.5 ? drySand * 1.02 : mix(rockTint(typeA, broad), vec3(0.52, 0.50, 0.47), 0.45) * 0.94;
+                float drawn = 1.0 - smoothstep(0.35, 1.6, place.foot);
+                if (uRockOn > 0.5 && drawn > 0.0) {
+                    // Dry sand higher up goes to the wind, wet sand is smooth, and the bottom is rippled by the waves.
+                    float blown = smoothstep(9.0, 15.0, coast.x + 14.0 * broad + 5.0 * grit);
+                    RockTexel u = rockAt(elev < 0.0 || blown > 0.5 ? RIPPLES : SAND, place);
+                    // Black sand and white sand have the same lumps in them, not the same share of light.
+                    vec3 dry = drySand * mix(vec3(1.0), u.shade, mix(0.9, 0.6, coral) * drawn);
+                    float level = u.height, k = 0.0;
+                    sandSlope = u.slope * (elev < 0.0 ? 0.5 : mix(0.55, 0.9, blown));
+                    if (pebbly > 0.01) {
+                        RockTexel t = rockAt(coral > 0.5 ? SHELLS : PEBBLES, place);
+                        // The sand fills in from below: single stones look out of it first.
+                        k = smoothstep(0.5 - blur, 0.5 + blur, pebbly + (2.6 * t.height - 0.5 * level) * 4.0 * pebbly * (1.0 - pebbly));
+                        dry = mix(dry, stones * mix(vec3(1.0), t.shade, mix(1.0, 0.65, coral) * drawn), k);
+                        sandSlope = mix(sandSlope, t.slope, k);
+                    }
+                    drySand = dry;
+                    pebbly = k;
+                    sandSlope = rockToWorld(place, sandSlope) * (drawn * mix(1.0, 0.65, coral));
+                } else drySand = mix(drySand, stones, pebbly);
+            }
+
+            // Soil and roots round off the small crests. Bare, each of them would be a bright vein in
+            // the grass under a low sun.
+            n = normalize(mix(n, normalize(up - e2 * lieNear.x - n2 * lieNear.y), 0.8 * (1.0 - bareK) * (1.0 - sand)));
+
+            // What people and plants have laid over it. `hid` is how much of the ground's own surface that covers.
+            float hid = 0.0, across_ = footPx / max(dot(-normalize(vRel), up), 0.12);
+            groundCover(vEn, lvl, across_, bareK, broad, e2, n2, color, n, hid);
+            natureFloor(vEn, lvl, dist * R_METERS, footPx, across_, bareK, up, e2, n2, color, n, hid);
+
+            float snow = smoothstep(iceTemp + 0.10, iceTemp + 0.02, temp)
+                       * (1.0 - smoothstep(0.35, 1.05, 0.7 * slope + 0.3 * slopeNear - 0.25 * broad))
+                       * (1.0 - smoothstep(0.02, 0.25, fire.y));
+            // Snow lies in the hollows of the rock and leaves its high points bare.
+            snow = smoothstep(0.36 - blur, 0.52 + blur,
+                              snow + (0.5 * dot(mix(turfSlope, rockSlope, bareK), up) - 1.8 * rockH) * 4.0 * snow * (1.0 - snow));
             color = mix(color, vec3(0.94, 0.96, 0.99), snow);
-            if (temp < iceTemp) color = iceColor.rgb;
+            // The photographs' own relief, as far as it is still there to be seen.
+            vec3 lumps = temp < iceTemp ? rockSlope : mix(mix(turfSlope, rockSlope, bareK) * (1.0 - hid), sandSlope, elev < 0.0 ? sandy : buried);
+            if (temp < iceTemp) color = mix(iceColor.rgb, rock, bareK);
+            else bareK *= (1.0 - 0.8 * snow) * (1.0 - hid) * (1.0 - buried);
 
-            if (elev < beachLevel && temp >= iceTemp)
-                color = mix(beachColor.rgb, color, smoothstep(0.5 * beachLevel, beachLevel, elev) * 0.5 + 0.5);
+            // Far off, the mesh cuts corners at the foot of a cliff and stands out of the water where
+            // the height field already says sea floor. The water pass leaves those pixels alone, so
+            // they have to be drawn as the wet rock they look like, not as bottom, and all of that
+            // rock's foot goes by the height it is drawn at. By the height field's, the corners show
+            // up as a row of teeth.
+            float proud = coast.y * smoothstep(-0.05, 0.10, vElev * unitM);
+            float zFoot = mix(zM, vElev * unitM, max(elev < 0.0 ? proud : 0.0, coast.y * smoothstep(0.4, 1.5, footM)));
+            if (temp >= iceTemp) {
+                color = mix(color, drySand, buried);
+                color *= 1.0 - 0.45 * coast.y * (1.0 - smoothstep(1.0, 9.0, zFoot));
+            }
 
-            if (temp >= iceTemp && valley > 0.01)
+            // Farther out than the ground layer reaches, a river is a streak of colour.
+            if (temp >= iceTemp && valley > 0.01 && (uGroundOn < 0.5 || lvl >= GROUND_LEVELS - 1))
                 color = mix(color, riverTint.rgb * 0.8, 0.35 * valley);
 
-            // ---- ShoreWashSystem: wet sand -------------------------------------------------
-            // The beach remembers the last wave. Wetness is a decaying field written by the wash,
-            // so the dark band retreats with the water and dries from the top down instead of
-            // being a static ring painted around the island.
-            // Only above the waterline: below it the translucent water already accounts for how
-            // the seabed looks, and darkening it twice turned the shallows to mud.
-            float footM = pyrSpacingOf(lvl) * 6371000.0;
-            // Only just above the waterline. The foam field covers half a kilometre around the
-            // camera and a stray texel of it anywhere inland reads as a patch of surf sitting in
-            // the middle of dry country.
-            // Shore elevation from the fixed fine scale, not from this fragment's own LOD: the
-            // fragment's level is chosen by distance, so a beach read as higher or lower purely
-            // because of where the camera was, and the wet band crept up and down the sand as you
-            // walked. Faded out where the cache can no longer resolve the coast at all.
+            // ---- SwashSystem: the sheet on the sand, its foam, and the sand it wetted ----------
+            // The sheet is shaded here, on the ground it covers, and not in the water pass: it is
+            // centimetres deep and lies on a slope, while the water pass only knows sea level.
             float shoreDetail = shoreDetailAt(vEn);
+            Swash surf = NO_SWASH;
+            vec3 look = normalize(vRel);
+            // Metres from the eye along the ground, from vRel because vEn has lost its millimetres.
+            vec2 enM = vec2(dot(vRel, east), dot(vRel, north)) * 6371000.0;
+            float across = dist * uPixelAngle * 6371000.0;
+            Foot foot = footOf(enM, across, across / max(max(dot(-look, up), dot(-look, n)), 0.04));
+            if (temp >= iceTemp && shoreDetail > 0.01 && coast.x > -14.0 && coast.x < uRunup * 3.0 + 12.0) {
+                Shore sh = shoreAt(vEn);
+                if (proud >= 0.5) sh.dist = max(sh.dist, 0.1);
+                // Past the waterline the foam floats, and the water pass draws it. Painted on the
+                // bottom as well it showed twice, once through the water.
+                float bared = max(smoothstep(-0.7, -0.3, coast.x), proud);
+                surf = swashAt(enM, sh, zFoot, foot, breakerNear(shoreFoot(enM, sh), sh.dist, sh.rocky, 0.0), bared > 0.0);
+                surf.foam *= shoreDetail * bared;
+                // The sheet hands its shine over as fast as the water's own comes in with depth.
+                float awash = shoreDetail * exp(min(zM, 0.0) / 0.12);
+                surf.film *= awash;
+                surf.sheen *= awash;
+                surf.wet *= shoreDetail;
+                surf.litter *= shoreDetail;
+                surf.spray *= shoreDetail;
+            }
+            // Farther out the bottom is as wet as it is here. Left dry, it began with a hard pale edge
+            // wherever the shelf is shallow enough to see it.
+            else if (coast.x < 0.0) { surf.film = surf.wet = shoreDetail; surf.depth = 0.30; }
             if (oceanDebug == 1) {
-                vec2 f = foamAt(vEn);
                 vec3 d = elev > 0.0 ? vec3(0.15, 0.55, 0.15) : vec3(0.12, 0.16, 0.30);
-                d = mix(d, vec3(0.0, 0.0, 1.0), clamp(f.g, 0.0, 1.0) * 0.6);
-                d = mix(d, vec3(1.0, 0.0, 0.0), clamp(f.r, 0.0, 1.0));
-                fragColor = vec4(d, 1.0);
+                d = mix(d, vec3(0.0, 0.0, 1.0), surf.wet * 0.6);
+                fragColor = vec4(mix(d, vec3(1.0, 0.0, 0.0), surf.foam), 1.0);
                 return;
-            }
-            float shoreElevM = pyrElev(vEn, pyrLevelAt(vEn, SHORE_SPACING)) * heightScale * 6371000.0;
-            vec2 fw = (shoreElevM > 0.0 && shoreElevM < 3.0 && temp >= iceTemp && shoreDetail > 0.01)
-                    ? foamAt(vEn) * shoreDetail : vec2(0.0);
-            if (fw.g > 0.002) {
-                float wet = clamp(fw.g, 0.0, 1.0);
-                // Wet sand is darker and a little mirror-like at grazing angles.
-                color *= mix(1.0, 0.72, wet);
-                vec3 view = normalize(vRel);
-                vec3 hv = normalize(sunWorld - view);
-                float sheen = pow(max(dot(n, hv), 0.0), 70.0) * 0.35
-                            + pow(1.0 - max(dot(-view, n), 0.0), 5.0) * 0.07;
-                color += vec3(0.80, 0.86, 0.95) * (sheen * wet);
-            }
-            // Foam stranded above the waterline as the wash drains back out. Its lace is metre
-            // scale, so it has to dissolve once a pixel spans more than a few metres or it beats
-            // against the pixel grid into combs across the whole beach.
-            // Tied to the wetness, which decays faster than dry sand forgets: foam can only be
-            // where the water has recently been, so it retreats with the wash instead of building
-            // a permanent white line at the high-water mark.
-            float laceFade = (1.0 - smoothstep(1.5, 8.0, footM)) * smoothstep(0.06, 0.35, fw.g);
-            if (fw.r > 0.05 && laceFade > 0.01) {
-                float lace = clamp((fw.r - 0.05) * 1.1, 0.0, 1.0) * laceFade;
-                lace *= 0.35 + 0.65 * (0.5 + 0.5 * gnoiseV(vec3(0.0),
-                        nCoord(5, NS_STRAND, (vEn - pyrAnchorOff) * 6371000.0, uSeaTime * 0.15)));
-                color = mix(color, vec3(0.90, 0.93, 0.95), clamp(lace, 0.0, 0.8));
             }
 
             // Seabed. The mesh continues below sea level (the water above it is translucent now),
             // and the biome palette stops applying down there -- no tundra on the sea floor. Sand
             // carries on from the beach and darkens into silt and rock with depth.
-            if (elev < 0.0) {
-                vec3 bed = mix(beachColor.rgb * 0.85, vec3(0.15, 0.19, 0.21),
-                               smoothstep(0.0, -0.05, elev));
-                color = mix(bed, color, 0.12);
+            if (elev < 0.0 && proud < 0.5) {
+                vec3 bed = mix(mix(rock * 0.55, drySand, sandy), vec3(0.15, 0.19, 0.21),
+                               smoothstep(2.0, 45.0, -zM));
+                // The ground does not change at the water's edge. The sea floor takes over with depth.
+                color = mix(color, bed, 0.92 * smoothstep(0.0, 1.5, -zM));
+                // Light on the bottom has been down through the water, and red is what that costs.
+                color *= exp(zM * vec3(0.26, 0.045, 0.065));
+
+                // Ripples on the surface are lenses: they draw a net of light on a shallow bottom.
+                // Two copies drifting apart, and only where they agree, so it dances instead of sliding.
+                float lit = smoothstep(0.05, 0.6, -zM) * exp(zM / 2.6) * (1.0 - 0.7 * uStorm)
+                          * smoothstep(0.0, 0.3, dot(up, sunWorld))
+                          * (1.0 - smoothstep(0.25, 0.9, length(foot.along)));
+                if (lit > 0.01) {
+                    vec2 uv = FOAM_FINER * (enM / FOAM_TILE + uFoamPatOff);
+                    vec2 gx = FOAM_FINER * foot.across / FOAM_TILE, gy = FOAM_FINER * foot.along / FOAM_TILE;
+                    float c1 = textureGrad(foamPattern, uv + fract(uSeaTime * vec2(0.031, 0.019)), gx, gy).r;
+                    float c2 = textureGrad(foamPattern, uv * 2.0 + fract(uSeaTime * vec2(-0.043, 0.027)), gx * 2.0, gy * 2.0).r;
+                    float net = min(c1, c2);
+                    color *= 1.0 + lit * (0.70 * net * net * net - 0.05);
+                }
             }
 
-            float alt0 = cameraAltitude();
+            surf.wet = elev < 0.0 ? surf.wet * exp(coast.x / 3.0) : surf.wet;
+            // What the weather has left on the ground. Snow lies where it can, and thins out raggedly.
+            vec2 laid = elev > 0.0 ? laidAt(dirW) : vec2(0.0);
+            float puddle = 0.0;
+            if (laid.y > 0.0) {
+                float hold = laid.y * 1.5 - 0.62 * smoothstep(0.45, 1.15, slopeNear) - 1.2 * smoothstep(0.05, 0.4, fire.y) - 0.8 * max(surf.wet, surf.film);
+                laid.y = smoothstep(0.22, 0.52, hold + 0.45 * broad + 0.30 * grit);
+                color = mix(color, vec3(0.915, 0.94, 0.975) * (1.0 + 0.05 * grit), laid.y);
+                n = normalize(mix(n, up, 0.30 * laid.y));
+            }
+            if (laid.x > 0.0) {
+                // Sand the sea has soaked gets no wetter, or the rain would end in a line at the water's edge.
+                laid.x *= (1.0 - laid.y) * (1.0 - max(surf.wet, surf.film));
+                color *= mix(vec3(1.0), vec3(0.68, 0.65, 0.63), laid.x);
+                // Puddles gather where it is flat.
+                float flatness = 1.0 - smoothstep(0.03, 0.13, length(g));
+                if (flatness > 0.0 && footM < 3.0) {
+                    vec2 pm = groundM(vEn);
+                    float hollow_ = gwave(pm / 3.7).x * 0.62 + gwave(pm / 1.3 + 9.0).x * 0.38;
+                    puddle = smoothstep(0.62, 0.70, hollow_ + 0.10 * (laid.x - 1.0)) * flatness * laid.x * (1.0 - smoothstep(0.6, 2.5, footM));
+                    color *= 1.0 - 0.35 * puddle;
+                }
+            }
+
+            // Water fills the gaps between grains, so wet sand stops scattering and goes dark.
+            // It is darkest once the water has gone: under a sheet, light still finds its way in. That
+            // goes by the depth, which runs out at the edge; the sheet itself just stops there.
+            color *= mix(vec3(1.0), mix(vec3(0.60, 0.55, 0.495), vec3(0.80, 0.755, 0.70), coral), surf.wet * (1.0 - 0.45 * surf.film * (1.0 - exp(-surf.depth / 0.05))));
+            color = mix(color, vec3(0.20, 0.155, 0.11), 0.75 * surf.litter);
+            color = mix(color, vec3(0.34, 0.52, 0.51), surf.film * (1.0 - exp(-surf.depth / 1.3)));
+
+            // Snow and ice bury the relief of the ground, and water levels the sand.
+            float relief = uRockRelief * (1.0 - max(surf.wet, surf.film) * mix(0.8, 0.25, pebbly)) * (1.0 - 0.85 * laid.y) * (1.0 - puddle)
+                         * (temp < iceTemp ? bareK : max(bareK, 1.0 - snow));
+            vec3 nLit = normalize(n - (lumps - n * dot(lumps, n)) * relief);
+
             // Shadow bias scaled to the sampling step and the local slope: over one texel the
             // height field can legitimately rise by slope*spacing, and a fixed 1 mm bias let that
             // count as an occluder. On near-flat wet sand at grazing incidence the result was
             // salt-and-pepper self-shadow acne along the whole waterline.
             float shBias = pyrSpacingOf(lvl) * (0.6 + 2.0 * length(g)) + 2e-7;
             float shadow = dist > 0.03 ? 1.0 : sunShadow(vEn, altHit + shBias, up, lvl);
+            shadow *= objectShadow(vRel * 6371000.0, up);
             float amb = ambientAt(up);
-            float shade = amb + (1.0 - amb) * max(dot(n, sunWorld), 0.0) * shadow;
+            // Skylight comes mostly from overhead and from the sun's side of the sky, so relief still
+            // shows in the shade, only fainter.
+            float skyward = clamp(1.0 + 0.85 * dot(nLit - n, normalize(up + 0.6 * sunWorld)), 0.45, 1.5);
+            n = nLit;
+            float shade = amb * skyward + (1.0 - amb) * max(dot(n, sunWorld), 0.0) * shadow;
 
             if (pyrDebug == 1) {
                 fragColor = vec4(lodColor(vLevel) * (0.35 + 0.65 * shade), 1.0);
@@ -1687,9 +3219,62 @@ public sealed class GlSurfaceRenderer : IDisposable
             }
 
             // Sky bounce so shadowed slopes stay blue-grey instead of black; moons take over as
-            // the directional light once the sun is down.
+            // the directional light once the sun is down. The sky without its sun: bounce is a wide
+            // average, and with the disc left in, every slope that happened to mirror it was
+            // scribbled with white.
+            vec3 view = normalize(vRel);
+            // Rough ground returns the sky in its own colour. With a plain white bounce dark rock came
+            // out frosted along every crest, and grass teal.
+            vec3 bounce = min(1.7 * color, mix(1.0, 0.85, bareK));
             color = color * (vec3(shade) + moonLight(n, up))
-                  + skyColor(reflect(normalize(vRel), n)) * (0.16 * max(dot(n, up), 0.0));
+                  + bounce * skyGlow(reflect(view, n)) * (0.16 * max(dot(n, up), 0.0));
+
+            // Lava lights itself. A crust skins over it and cracks, and the light is in the cracks;
+            // from too far off to see them it is an even dull red.
+            if (fire.y > 0.01) {
+                float cracks = 1.0 - smoothstep(0.02, 0.30, abs(bandNoise(sdM, uMatOct + 1, 3, footM)));
+                float seen = 1.0 - smoothstep(4.0, 30.0, footM);
+                float glow = fire.y * mix(0.42, 0.10 + 0.95 * cracks, seen);
+                color = mix(color, vec3(0.06, 0.045, 0.045), fire.y * (1.0 - glow));
+                color += vec3(1.35, 0.36, 0.05) * glow + vec3(0.6, 0.5, 0.2) * glow * glow * glow;
+            }
+
+            color *= 1.0 - caveDark;
+
+            // A sheet of water mirrors the sky, and soaked sand still does for a moment after.
+            float sheet = max(surf.film, surf.sheen);
+            float gloss = max(sheet, max(puddle, 0.26 * laid.x));
+            if (gloss > 0.01) {
+                vec3 wn = mix(n, up, max(0.7 * (1.0 - coast.y), puddle));
+                // Thin water shivers, on the sand it is just leaving too; left flat it is a pane of glass.
+                float shiver = (1.0 - smoothstep(0.15, 0.8, length(foot.along) * 0.25)) * sheet;
+                if (shiver > 0.01) {
+                    vec4 r1 = noised(vec3(0.0), nCoord(2, NS_FINE, enM, uSeaTime * 1.1));
+                    vec4 r2 = noised(vec3(0.0), nCoord(1, NS_RIPPLE, enM, uSeaTime * 0.7));
+                    vec2 tilt = (r1.yz * 0.045 + r2.yz * 0.05) * shiver;
+                    wn -= e2 * tilt.x + n2 * tilt.y;
+                }
+                if (puddle > 0.0) {
+                    vec2 ring = dropRings(groundM(vEn), uSeaTime, dist * uPixelAngle * 6371000.0 / max(dot(-view, up), 0.1)) * puddle;
+                    wn -= e2 * ring.x + n2 * ring.y;
+                }
+                wn = normalize(wn);
+                float fres = 0.03 + 0.80 * pow(1.0 - max(dot(-view, wn), 0.0), 5.0);
+                vec3 mirrored = reflect(view, wn);
+                mirrored -= up * min(dot(mirrored, up), 0.0) * 2.0;
+                color = mix(color, skyGlow(mirrored), fres * gloss);
+                color += vec3(1.0, 0.95, 0.85) * (pow(max(dot(mirrored, sunWorld), 0.0), 90.0) * 0.35 * gloss * shadow);
+            }
+            // Lit the same way the water pass lights its own, or the waterline shows as a seam: at the
+            // foot of a rock foam floats, whatever way the rock under it faces.
+            float white = max(surf.foam, surf.spray);
+            if (white > 0.0) {
+                float floats = 1.0 - smoothstep(0.2, 2.5, zFoot);
+                float open_ = mix(0.24, 1.0, cloudSun(vRel * 6371000.0)) * (1.0 - caveDark);
+                vec3 airy = foamLight(normalize(mix(n, up, floats)), up, amb, mix(shadow, open_, floats));
+                color = mix(color, foamColour(surf.tone) * airy, surf.foam);
+                color = mix(color, foamColour(1.0) * airy, surf.spray);
+            }
             fragColor = vec4(mix(color, hazeColor(normalize(vRel)), fogOf(dist, alt0, altHit)), 1.0);
         }
         """;
@@ -1753,6 +3338,14 @@ public sealed class GlSurfaceRenderer : IDisposable
             // the draw radius is a disc of trees on an otherwise bare plain, which is a far worse
             // artifact than having no trees. Keeps the near/far split honest.
             vFade *= 1.0 - smoothstep(220.0, 550.0, eyeAlt * 6371000.0);
+            // Nothing wild grows in fields, on roads or in rivers.
+            if (uGroundOn > 0.5 && lvl < GROUND_LEVELS) {
+                vec3 at = vec3(groundUv(en, lvl), float(lvl));
+                if (textureLod(coverMap, at, 0.0).r > 0.0 || textureLod(wayMap, at, 0.0).r > 0.1 || textureLod(inlandMap, at, 0.0).r > -0.25)
+                    vFade = 0.0;
+            }
+
+            if (uCaveCount > 0 && caveClear(foot)) vFade = 0.0;
 
             // Local frame: the model's Y becomes the planet's up, so trees stand along the radius
             // rather than all leaning whichever way the cube face happens to point.
@@ -1775,7 +3368,18 @@ public sealed class GlSurfaceRenderer : IDisposable
             vNormal = normalize(mx * aNormal.x + up * aNormal.y + mz * aNormal.z);
             vRel = foot + offset;
             vUp = up;
-            gl_Position = uViewProj * vec4(vRel, 1.0);
+            gl_Position = vFade > 0.0 ? uViewProj * vec4(vRel, 1.0) : vec4(2.0, 2.0, 2.0, 1.0);
+        }
+        """;
+
+    /// <summary>A tree as the sun sees it: only where the leaves are.</summary>
+    private const string PropShadowMain = """
+
+        in vec2 vUv;
+        uniform sampler2D propAlbedo;
+        uniform float uPropCutoff;
+        void main() {
+            if (uPropCutoff > 0.0 && texture(propAlbedo, vUv).a < uPropCutoff * 0.7) discard;
         }
         """;
 
@@ -1801,7 +3405,7 @@ public sealed class GlSurfaceRenderer : IDisposable
             // not on; a hashed cutout fades a tree out without ever needing a sorted pass.
             if (vFade < 0.999) {
                 float h = fract(sin(dot(gl_FragCoord.xy, vec2(12.9898, 78.233))) * 43758.5453);
-                if (h > vFade) discard;
+                if (h >= vFade) discard;
             }
 
             float dist = length(vRel);
@@ -1819,7 +3423,13 @@ public sealed class GlSurfaceRenderer : IDisposable
                 // fragment is the one that leaves immediately. Cut-out and textured are separate
                 // questions -- a trunk is textured with no alpha at all -- and conflating them left
                 // every trunk shaded from vertex colour, which is to say white.
-                if (uPropCutoff > 0.0 && sampled.a < uPropCutoff) discard;
+                // Averaging a leaf with the gaps around it takes it under the cut-off, and a tree
+                // seen from any distance loses its crown. The smaller the copy, the more is let by.
+                if (uPropCutoff > 0.0) {
+                    vec2 texels = vUv * vec2(textureSize(propAlbedo, 0));
+                    float span = max(dot(dFdx(texels), dFdx(texels)), dot(dFdy(texels), dFdy(texels)));
+                    if (sampled.a * (1.0 + 0.30 * max(0.0, 0.5 * log2(span))) < uPropCutoff) discard;
+                }
                 albedo = sampled.rgb * vColor;
                 vec3 arm = texture(propArm, vUv).rgb;
                 occlusion = arm.r;
@@ -1852,6 +3462,7 @@ public sealed class GlSurfaceRenderer : IDisposable
             }
 
             float lambert = max(dot(n, sunWorld), 0.0);
+            lambert *= mix(0.35, 1.0, objectShadow(vRel * 6371000.0, vUp * 3.0));
             float amb = ambientAt(vUp) * occlusion;
             float shade = amb + (1.0 - amb) * lambert;
             vec3 color = albedo * shade + moonLight(n, vUp) * albedo;
@@ -1865,7 +3476,7 @@ public sealed class GlSurfaceRenderer : IDisposable
             }
 
             // Sky bounce, so shaded sides pick up the same blue the terrain does.
-            color += skyColor(reflect(view, n)) * (0.14 * max(dot(n, vUp), 0.0)) * albedo;
+            color += skyGlow(reflect(view, n)) * (0.14 * max(dot(n, vUp), 0.0)) * albedo;
             // A weak sun glint, tightened by the roughness map. Wet-looking leaves catch the light.
             float gloss = (1.0 - roughness) * (1.0 - roughness);
             color += vec3(1.0) * (pow(max(dot(reflect(-sunWorld, n), -view), 0.0), 16.0) * gloss * 0.25 * lambert);
@@ -1891,17 +3502,21 @@ public sealed class GlSurfaceRenderer : IDisposable
     private static string TerrainVertexSource =>
         Version + FrameGlsl + PyramidGlsl + TerrainVertexMain;
 
+    private static string TerrainDepthSource =>
+        Version + FrameGlsl + NoiseGlsl + PyramidGlsl + ShadeGlsl + CaveGlsl.Mouths + TerrainDepthMain;
+
     private static string TerrainFragmentSource =>
-        Version + FrameGlsl + NoiseGlsl + PyramidGlsl + ShadeGlsl + OceanGlsl + FoamGlsl + TerrainFragmentMain;
+        Version + FrameGlsl + NoiseGlsl + PyramidGlsl + ShadeGlsl + OceanGlsl + FoamGlsl + SunShadows.Glsl + GroundGlsl.Maps + GroundGlsl.Cover
+        + NatureGlsl.Floor + CaveGlsl.Mouths + RockMaterial.Kinds + RockMaterial.Glsl + TerrainFragmentMain;
 
     private static string WaterFragmentSource =>
-        Version + FrameGlsl + NoiseGlsl + PyramidGlsl + ShadeGlsl + OceanGlsl + FoamGlsl + WaterMain;
+        Version + FrameGlsl + NoiseGlsl + PyramidGlsl + ShadeGlsl + OceanGlsl + FoamGlsl + KitRenderer.LidGlsl + Vapour.LampGlsl + CaveGlsl.Mouths + IceGlsl.Source + WaterMain;
 
     private static string PropVertexSource =>
-        Version + FrameGlsl + PyramidGlsl + PropVertexMain;
+        Version + FrameGlsl + PyramidGlsl + GroundGlsl.Maps + CaveGlsl.Mouths + PropVertexMain;
 
     private static string PropFragmentSource =>
-        Version + FrameGlsl + NoiseGlsl + PyramidGlsl + ShadeGlsl + PropFragmentMain;
+        Version + FrameGlsl + NoiseGlsl + PyramidGlsl + ShadeGlsl + SunShadows.Glsl + PropFragmentMain;
 
     private static string FoamFragmentSource =>
         Version + FrameGlsl + NoiseGlsl + PyramidGlsl + OceanGlsl + FoamGlsl + FoamUpdateMain;
@@ -1952,6 +3567,8 @@ public sealed class GlSurfaceRenderer : IDisposable
         int rw = Math.Max(1, (int)(width * Math.Clamp(resolutionScale, 0.05f, 1f)));
         int rh = Math.Max(1, (int)(height * Math.Clamp(resolutionScale, 0.05f, 1f)));
 
+        PassCaves(planet, options);
+
         // Camera: identical maths to the Skia surface view.
         double lat = options.CameraLatitude * Math.PI / 180.0;
         double lon = options.CameraLongitude * Math.PI / 180.0;
@@ -1991,7 +3608,7 @@ public sealed class GlSurfaceRenderer : IDisposable
         double detailFrequency = Math.Max(4.0, meshFrequency * options.DetailFrequencyScale);
         double relief = Math.Clamp(options.SurfaceRelief, 0.25, 8);
         double heightScale = HeightScale * relief;
-        double eyeAlt = Math.Max(2, options.EyeHeightMeters) / PlanetRadiusMeters;
+        double eyeAlt = (Math.Max(2, options.EyeHeightMeters) + (_caves?.Lift ?? 0)) / PlanetRadiusMeters;
         // Angular size of a *display* pixel, deliberately not a render-target pixel. It picks the
         // finest clipmap level, so deriving it from the reduced buffer would coarsen the geometry
         // the instant a half-resolution frame was drawn -- reduced resolution would change the
@@ -2005,14 +3622,59 @@ public sealed class GlSurfaceRenderer : IDisposable
         ContinuousTerrain.ComputeAnchors(position, detailFrequency, planet.Options.Seed,
             out float[] anchorCell, out float[] anchorFrac, out float[] warpCell, out float[] warpFrac);
 
+        Landforms.ComputeAnchors(position, planet.Options.Seed, out float[] macroCell, out float[] macroFrac);
+        Landforms.ComputeDuneAnchors(position, planet.Options.Seed, out float[] duneCell, out float[] duneFrac);
+        float[] octShape = Landforms.OctaveShape(detailFrequency);
+        float[] octCarve = Landforms.OctaveCarve(detailFrequency);
+        float[] octForm = Landforms.OctaveForm(detailFrequency);
+        void LandformUniforms(Func<string, int> location)
+        {
+            _gl.Uniform3(location("macroCell"), (uint)Landforms.MacroCount, macroCell.AsSpan());
+            _gl.Uniform3(location("macroFrac"), (uint)Landforms.MacroCount, macroFrac.AsSpan());
+            _gl.Uniform3(location("duneCell"), (uint)Landforms.Dunes.Length, duneCell.AsSpan());
+            _gl.Uniform3(location("duneFrac"), (uint)Landforms.Dunes.Length, duneFrac.AsSpan());
+            _gl.Uniform4(location("octShape"), (uint)MaxOctaves, octShape.AsSpan());
+            _gl.Uniform4(location("octCarve"), (uint)MaxOctaves, octCarve.AsSpan());
+            _gl.Uniform4(location("octForm"), (uint)MaxOctaves, octForm.AsSpan());
+            _gl.Uniform1(location("uCoastOct"), Landforms.CoastOctaves(detailFrequency));
+            _gl.Uniform1(location("uMountains"), (float)Math.Max(0, options.MountainRelief));
+            _gl.Uniform1(location("uCliffs"), (float)Math.Max(0, options.CliffRelief));
+            _gl.Uniform1(location("uErosion"), (float)Math.Max(0, options.ErosionRelief));
+            _gl.Uniform1(location("uLowlands"), (float)Math.Max(0, options.LowlandRelief));
+        }
+
         // Refresh the cache before drawing. It renders with its own program into its own
         // framebuffer, so the main pipeline state is re-established afterwards.
-        if (!ReferenceEquals(planet, _pyramidPlanet)) { _pyramid.Invalidate(); _pyramidPlanet = planet; }
-        _pyramid.Update(position, east, north, detailFrequency, lodBase, lodTop, prog =>
+        // Everything the generator bakes in, besides position. Without the options here the terrain
+        // sliders changed nothing until the camera had walked far enough to replace each level.
+        var shape = (options.DetailAmplitude, options.DetailRidged, detailFrequency, relief,
+                     options.MountainRelief, options.CliffRelief, options.ErosionRelief, options.LowlandRelief);
+        if (!ReferenceEquals(planet, _pyramidPlanet) || shape != _pyramidShape)
+        {
+            _pyramid.Invalidate();
+            _pyramidPlanet = planet;
+            _pyramidShape = shape;
+        }
+        _clock ??= new FrameClock(_gl) { On = WaitForGround };
+        _clock.Mark("ground");
+        _vapour ??= new Vapour(_gl);
+        _kit ??= new KitRenderer(_gl) { Vapour = _vapour };
+        _groundLayer ??= new GroundLayer(_gl, _kit);
+        if (options.ShowWorkedLand && _groundLayer.Update(planet, options, position, eyeAlt * PlanetRadiusMeters, WaitForGround))
+            _pyramid.Invalidate();
+        if (options.ShowWorkedLand != _groundShown)
+        {
+            _groundShown = options.ShowWorkedLand;
+            _pyramid.Invalidate();
+        }
+        _natureMap ??= new NatureMap(_gl, CommonGlsl);
+        Action<uint> generatorUniforms = prog =>
         {
             int L(string n) => _gl.GetUniformLocation(prog, n);
             BindTerrainTextures(L);
             _gl.Uniform3(L("camPos"), (float)position.X, (float)position.Y, (float)position.Z);
+            _gl.Uniform3(L("camLow"), LandmarkField.Split(position.X).Low, LandmarkField.Split(position.Y).Low,
+                         LandmarkField.Split(position.Z).Low);
             _gl.Uniform3(L("east"), (float)east.X, (float)east.Y, (float)east.Z);
             _gl.Uniform3(L("north"), (float)north.X, (float)north.Y, (float)north.Z);
             _gl.Uniform1(L("detailFreq"), (float)detailFrequency);
@@ -2028,7 +3690,18 @@ public sealed class GlSurfaceRenderer : IDisposable
             _gl.Uniform1(L("ampTab"), (uint)MaxOctaves, ContinuousTerrain.AmplitudeTable().AsSpan());
             _gl.Uniform3(L("warpCell"), warpCell[0], warpCell[1], warpCell[2]);
             _gl.Uniform3(L("warpFrac"), warpFrac[0], warpFrac[1], warpFrac[2]);
+            LandformUniforms(L);
+        };
+        _pyramid.Update(position, east, north, detailFrequency, lodBase, lodTop, generatorUniforms, stamp: (level, centreE, centreN, offE, offN) =>
+        {
+            if (options.ShowWorkedLand)
+                _groundLayer.Stamp(level, _pyramid.Texture, position, east, north, centreE, centreN, offE, offN, 9000.0 * relief);
+            _natureMap.Stamp(level, _pyramid, options.ShowWorkedLand ? _groundLayer : null, position, planet.Options.TemperatureLapseRate, detailFrequency,
+                             centreE, centreN, offE, offN, generatorUniforms);
         });
+
+        SurveyCaves(planet, options, detailFrequency, 9000.0 * relief);
+        if (CheckHeights) Parity ??= ParityCheck.Run(_pyramid, _groundLayer, planet, options, position, east, north, detailFrequency, 9000.0 * relief);
 
         // Ground under the camera, for the coordinate readout (and the same number the shader's
         // cameraAltitude() derives, so status bar and horizon agree).
@@ -2101,17 +3774,30 @@ public sealed class GlSurfaceRenderer : IDisposable
         }
 
         // ---- OceanWaveSystem: regenerate only when the sea's character actually changes ----
-        var sea = options.Sea ?? new SeaState();
+        double groundLevel = groundElev > -1e19f ? groundElev * 9000.0 * relief : 0;
+        SeaState sea = AdvanceWeather(options, position, groundLevel, 9000.0 * relief, eyeAlt * PlanetRadiusMeters, timeSeconds, dtSeconds);
         var tuning = options.Ocean ?? new OceanTuning();
         if (_waveSystem is null || _waveSeed != planet.Options.Seed || _waveSignature != sea.Signature)
         {
-            _waveSystem = OceanWaveSystem.Build(planet.Options.Seed, 0x0CEA, sea);
+            var fresh = OceanWaveSystem.Build(planet.Options.Seed, 0x0CEA, sea);
+            // Rising wind changes the sea a little every frame: the waves that are there grow, they do not start over.
+            Vec3 at = position - _pyramid.Anchor;
+            _waveSystem = _waveSystem is { } was && _waveSeed == planet.Options.Seed && options.Weather is { Enabled: true, DrivesSea: true }
+                ? fresh.Following(was, at.Dot(east) * PlanetRadiusMeters, at.Dot(north) * PlanetRadiusMeters, timeSeconds) : fresh;
             _waveSeed = planet.Options.Seed;
             _waveSignature = sea.Signature;
         }
+        // Counted, not divided out: when the wind lengthens the swell, time over period would skip
+        // through dozens of waves for every second that passes.
+        double swashPeriod = Math.Clamp(sea.PrimarySwellPeriod * 0.75, 4.0, 14.0);
+        double since = timeSeconds - _surfClock;
+        bool goesOn = options.Weather is { Enabled: true, DrivesSea: true } && since is >= 0 and < 5;
+        double surfBeat = _surfBeat = goesOn ? _surfBeat + since / swashPeriod : timeSeconds / swashPeriod;
+        _surfClock = timeSeconds;
+
         var waveA = new float[OceanWaveSystem.MaxWaves * 4];
         var waveB = new float[OceanWaveSystem.MaxWaves * 4];
-        var noiseOff = new float[6 * 2];
+        var noiseOff = new float[3 * 2];
         var groupP = new float[OceanWaveSystem.MaxGroups * 4];
         var groupD = new float[OceanWaveSystem.MaxGroups * 2];
         _waveSystem.Pack(waveA, waveB, groupP, groupD);
@@ -2142,12 +3828,26 @@ public sealed class GlSurfaceRenderer : IDisposable
         // Per-scale noise lattice offsets. gnoiseV repeats every PERIOD cells, so reducing modulo
         // PERIOD names the identical point -- exact, and continuous as the camera moves.
         const double NoisePeriod = 1021.0;
-        double[] noiseScales = { 0.045, 0.17, 0.06, 0.09, 0.42, 0.22 };
+        double[] noiseScales = { 0.06, 0.42, 0.9 };   // NS_* in OceanGlsl
         for (int i = 0; i < noiseScales.Length; i++)
         {
             noiseOff[i * 2] = (float)Wrap(originE * noiseScales[i], NoisePeriod);
             noiseOff[i * 2 + 1] = (float)Wrap(originN * noiseScales[i], NoisePeriod);
         }
+        // The surf's noise is a texture that repeats every SwellCells cells.
+        double[] surfScales = { 0.011, 0.085, 0.045 };   // SURF_SCALE in OceanGlsl
+        var surfOff = new float[surfScales.Length * 2];
+        for (int i = 0; i < surfScales.Length; i++)
+        {
+            surfOff[i * 2] = (float)Wrap(originE * surfScales[i], FoamPattern.SwellCells);
+            surfOff[i * 2 + 1] = (float)Wrap(originN * surfScales[i], FoamPattern.SwellCells);
+        }
+        if (_texFoamPattern == 0)
+        {
+            _texFoamPattern = FoamPattern.Upload(_gl);
+            _texSurfNoise = FoamPattern.UploadSwell(_gl);
+        }
+
         // Fish cells are 4 m and their hash wraps every 4096 cells, so 16384 m is one whole
         // repeat: reducing by it keeps the school world-fixed with no jump.
         float fishOffE = (float)Wrap(originE, 4.0 * 4096.0);
@@ -2171,6 +3871,9 @@ public sealed class GlSurfaceRenderer : IDisposable
             _gl.ActiveTexture(TextureUnit.Texture4);
             _gl.BindTexture(TextureTarget.Texture2DArray, _pyramid.Texture);
             _gl.Uniform1(p.L("pyramid"), 4);
+            _gl.ActiveTexture(TextureUnit.Texture8);
+            _gl.BindTexture(TextureTarget.Texture2DArray, _pyramid.CoastTexture);
+            _gl.Uniform1(p.L("coastMap"), 8);
 
             p.SetVec3("camPos", position);
             p.SetVec3("east", east);
@@ -2183,7 +3886,6 @@ public sealed class GlSurfaceRenderer : IDisposable
             p.SetFloat("lapse", (float)planet.Options.TemperatureLapseRate);
             p.SetFloat("ambient", (float)options.Ambient);
             p.SetFloat("iceTemp", (float)Biomes.IceTemperature);
-            p.SetFloat("beachLevel", 0.015f);
             p.SetFloat("eyeAlt", (float)eyeAlt);
             p.SetInt("uOctCap", MaxOctaves);
             p.SetInt("uShadowSteps", shadowSteps);
@@ -2220,7 +3922,7 @@ public sealed class GlSurfaceRenderer : IDisposable
             p.SetFloat("uSeaTime", (float)timeSeconds);
             p.SetInt("uWaveCount", waveCount);
             p.SetInt("uGroupCount", groupCount);
-            _gl.Uniform2(p.L("uNoiseOff"), 6u, noiseOff.AsSpan());
+            _gl.Uniform2(p.L("uNoiseOff"), 3u, noiseOff.AsSpan());
             _gl.Uniform2(p.L("uFishOff"), fishOffE, fishOffN);
             _gl.Uniform4(p.L("uWaveA"), (uint)OceanWaveSystem.MaxWaves, waveA.AsSpan());
             _gl.Uniform4(p.L("uWaveB"), (uint)OceanWaveSystem.MaxWaves, waveB.AsSpan());
@@ -2240,12 +3942,42 @@ public sealed class GlSurfaceRenderer : IDisposable
             p.SetFloat("uBreakThreshold", (float)tuning.BreakingThreshold);
             p.SetFloat("uBreakerStrength", (float)Math.Max(0, sea.BreakerStrength));
             p.SetFloat("uWashStrength", (float)Math.Max(0, sea.ShoreWashStrength));
-            // Run-up follows the waves that drive it (a flat calm should barely wet the sand) and
-            // is expressed in the terrain's own drawn metres, so exaggerating relief does not
-            // leave the wash climbing a fraction of the beach it used to.
-            double washReach = tuning.MaxRunupHeight * relief
-                             * Math.Clamp(sea.SignificantHeightMeters / 2.0, 0.3, 2.2);
-            p.SetFloat("uMaxWash", (float)washReach);
+            // Run-up follows the waves that drive it: a flat calm should barely wet the sand. It is
+            // a height, and the beach's gradient turns it into metres of sand.
+            double runupMeters = tuning.MaxRunupHeight * Math.Max(0, sea.ShoreWashStrength)
+                               * Math.Clamp(sea.SignificantHeightMeters / 2.0, 0.5, 2.2) / Landforms.BeachSlope;
+            p.SetFloat("uSwashPeriod", (float)swashPeriod);
+            p.SetFloat("uSurfBeat", (float)surfBeat);
+            // Waves reach the beach smaller than they were at sea: the biggest have already broken,
+            // and what is left grows more slowly than the wind raises them. A flat calm still laps.
+            double surfHeight = Math.Clamp(0.55 * Math.Pow(sea.SignificantHeightMeters, 0.81)
+                                           * Math.Sqrt(Math.Max(0, sea.BreakerStrength)) * tuning.SurfHeight, 0.10, 2.4);
+            p.SetFloat("uSurfHeight", (float)surfHeight);
+            // Far enough out to watch them stand up before they break.
+            p.SetFloat("uSurfOut", (float)Math.Clamp(28 + 62 * surfHeight, 30, 165));
+            // Travel time over a slope s at sqrt(g * depth) is 2 * sqrt(x / (g * s)).
+            p.SetFloat("uSurfPace", (float)(2.0 / Math.Sqrt(9.81 * Landforms.BeachSlope) / swashPeriod));
+            // A bore lands with the speed its own height gives it, and sqrt(g * s * lead) is that speed.
+            double landing = 1.9 + 1.05 * surfHeight;                                  // m/s
+            p.SetFloat("uSurfLead", (float)(landing * landing / (9.81 * Landforms.BeachSlope)));
+            // It can climb no further than that speed carries it before the drain has to start. A longer
+            // run-up in the same time would need the water to jump forward as it lands. The other limit
+            // keeps it on the graded part of the beach.
+            p.SetFloat("uRunup", (float)Math.Clamp(runupMeters, 0.0, Math.Min(22.0, 0.46 * landing * swashPeriod)));
+            p.SetFloat("uSurfFoam", (float)(Math.Clamp(0.30 + 0.75 * surfHeight, 0.35, 1.3)
+                                            * (0.5 + 0.5 * Math.Clamp(sea.ShoreWashStrength, 0, 2)) * tuning.SurfFoam));
+            _gl.ActiveTexture(TextureUnit.Texture15);
+            _gl.BindTexture(TextureTarget.Texture2D, _texFoamPattern);
+            p.SetInt("foamPattern", 15);
+            _gl.ActiveTexture(TextureUnit.Texture14);
+            _gl.BindTexture(TextureTarget.Texture2D, _texSurfNoise);
+            p.SetInt("surfNoise", 14);
+            _gl.Uniform2(p.L("uSurfOff"), (uint)surfScales.Length, surfOff.AsSpan());
+            double sunE = sun.Dot(east), sunN = sun.Dot(north), sunFlat = Math.Max(Math.Sqrt(sunE * sunE + sunN * sunN), 0.2);
+            _gl.Uniform2(p.L("uFoamSun"), (float)(sunE / sunFlat), (float)(sunN / sunFlat));
+            _gl.Uniform2(p.L("uFoamPatOff"), (float)Wrap(originE / FoamPattern.TileMetres, 1.0),
+                                             (float)Wrap(originN / FoamPattern.TileMetres, 1.0));
+            p.SetFloat("uSwellTop", (float)(0.9 * sea.SignificantHeightMeters));
             p.SetFloat("uStorm", (float)Math.Clamp(sea.StormStrength, 0, 1));
             p.SetFloat("uFoamLife", (float)(tuning.FoamLifetime * Math.Max(0.05, sea.FoamPersistence)));
             p.SetFloat("uWetDry", (float)tuning.WetSandDryTime);
@@ -2263,14 +3995,19 @@ public sealed class GlSurfaceRenderer : IDisposable
             p.SetFloat("pyrExtent0", (float)HeightPyramid.ExtentOf(0));
             p.SetInt("pyrLodBase", lodBase);
             p.SetInt("pyrLodTop", lodTop);
+            WeatherUniforms(p, groundLevel, eyeAlt * PlanetRadiusMeters);
+            GroundUniforms(p, options.ShowWorkedLand, position, east, north);
+            CaveMouths(p, east, north, position);
 
             _gl.Uniform3(p.L("anchorCell"), (uint)MaxOctaves, anchorCell.AsSpan());
             _gl.Uniform3(p.L("anchorFrac"), (uint)MaxOctaves, anchorFrac.AsSpan());
             _gl.Uniform1(p.L("ampTab"), (uint)MaxOctaves, ContinuousTerrain.AmplitudeTable().AsSpan());
             _gl.Uniform3(p.L("warpCell"), warpCell[0], warpCell[1], warpCell[2]);
             _gl.Uniform3(p.L("warpFrac"), warpFrac[0], warpFrac[1], warpFrac[2]);
+            LandformUniforms(p.L);
         }
 
+        _clock.Mark("foam");
         // ---- OceanFoamSystem: step the sea's memory before anything reads it --------------
         _foamField ??= new OceanFoamField(_gl);
         bool foamCarry = _foamField.BeginUpdate(position, _pyramid.Anchor, east, north, _pyramid.AnchorMoved);
@@ -2284,7 +4021,9 @@ public sealed class GlSurfaceRenderer : IDisposable
         _gl.BindVertexArray(_skyVao);
         _gl.DrawArrays(PrimitiveType.Triangles, 0, 3);
         _foamField.Swap();
-        // The foam field draws at its own resolution into its own target; put the frame back.
+        _clock.Mark("sky maps");
+        DrawSkyMaps(SharedUniforms, options, position, east, north, Math.Max(groundLevel, 0) + eyeAlt * PlanetRadiusMeters);
+        // Those draw at their own resolution into their own targets; put the frame back.
         _gl.BindFramebuffer(FramebufferTarget.Framebuffer, _fbo);
         _gl.Viewport(0, 0, (uint)rw, (uint)rh);
         _gl.Enable(EnableCap.DepthTest);
@@ -2298,6 +4037,75 @@ public sealed class GlSurfaceRenderer : IDisposable
             p.SetFloat("tanHalfFov", (float)tanHalf);
         }
 
+        // ---- what stands on the ground: find it, then see where the sun does not reach ----
+        float[] viewProjection = ViewProjection(right, up, forward, tanHalf, aspect);
+        double eyeLevel = Math.Max(groundElev > -1e19f ? groundElev : 0, 0) * 9000.0 * relief + eyeAlt * PlanetRadiusMeters;
+        if (_caves is { } caves)
+        {
+            if (caves.Inside != null) eyeLevel = caves.EyeLevel;
+            caves.Stood(eyeLevel);
+            caves.Begin(position, eyeLevel);
+        }
+        bool kitShown = options.ShowWorkedLand && _groundLayer.Scene is not null && _kitProgram is not null;
+        if (kitShown)
+        {
+            long began = System.Diagnostics.Stopwatch.GetTimestamp();
+            // Twice at most: once to find which models are missing, once with them made.
+            for (int pass = 0; pass < 3; pass++)
+            {
+                _kit.Begin(position, eyeLevel, forward, right, up, tanHalf, aspect, pixAng);
+                (_vapour!.WindDirection, _vapour.WindSpeed) = (sea.WindDirectionDegrees, sea.WindSpeed);
+                _vapour.Begin(position, eyeLevel, pixAng);
+                _groundLayer.Scene!.Queue(_kit, timeSeconds);
+                _groundLayer.Traffic!.Queue(_kit, timeSeconds, sun, options.ShowTraffic);
+                if (!_kit.End(WaitForGround)) break;
+            }
+            foreach (var light in _groundLayer.FarLights)
+                _vapour!.Beacon(light.At * (Core.Landscape.Geo.Radius + light.Level + Core.Landscape.Seamarks.FireHeight), (light.Seed & 1023) / 1024f);
+            _queueMs = System.Diagnostics.Stopwatch.GetElapsedTime(began).TotalMilliseconds;
+        }
+        // ---- trees, bushes, stones ----
+        if (options.ShowProps && _groundLayer is { Land: { } land, Worked: { } worked })
+        {
+            _nature ??= new NatureRenderer(_gl);
+            _nature.Update(land, ((SurfaceGround)land.Ground).Surface, worked, position, eyeLevel, eyeAlt * PlanetRadiusMeters,
+                           forward, right, up, tanHalf, aspect, forwardFlat, sun, WaitForGround);
+        }
+        bool plantsShown = options.ShowProps && _nature is { Ready: true };
+        void DrawPlants(GlProgram models, GlProgram pictures, float[] matrix, int cascade)
+        {
+            foreach (GlProgram p in new[] { models, pictures })
+            {
+                // Only the nearest shadow map is fine enough for models.
+                if (p == models && cascade > 0) continue;
+                p.Use();
+                SharedUniforms(p);
+                _shadows!.Bind(p.L, 24);
+                _gl.UniformMatrix4(p.L("uViewProj"), 1, false, matrix.AsSpan());
+                if (p == models) _nature!.DrawModels(p.L, cascade == 0);
+                else _nature!.DrawPictures(p.L, cascade, pixAng, forwardFlat, sun);
+            }
+        }
+        _clock.Mark("shadows");
+        _shadows ??= new SunShadows(_gl);
+        _shadows.Render(sun, position, eyeLevel, eyeAlt * PlanetRadiusMeters, forwardFlat, eyeAlt * PlanetRadiusMeters < 3000, (cascade, matrix) =>
+        {
+            if (kitShown)
+            {
+                _kitShadow!.Use();
+                SharedUniforms(_kitShadow);
+                _kitShadow.SetFloat("uEyeLevel", (float)eyeLevel);
+                _kitShadow.SetInt("kitCorners", KitRenderer.CornerUnit);
+                _gl.UniformMatrix4(_kitShadow.L("uViewProj"), 1, false, matrix.AsSpan());
+                _kit.Draw();
+            }
+            if (plantsShown) DrawPlants(_propShadow!, _farPlantShadow!, matrix, cascade);
+            if (options.ShowCaves) DrawCaves(SharedUniforms, position, options, matrix, detailFrequency, pixAng, shadow: true);
+        });
+        _gl.BindFramebuffer(FramebufferTarget.Framebuffer, _fbo);
+        _gl.Viewport(0, 0, (uint)rw, (uint)rh);
+
+        _clock.Mark("sky");
         // ---- sky: colour only, the cleared depth (1.0) stays ----
         _gl.DepthFunc(DepthFunction.Always);
         _gl.DepthMask(false);
@@ -2307,64 +4115,148 @@ public sealed class GlSurfaceRenderer : IDisposable
         _gl.BindVertexArray(_skyVao);
         _gl.DrawArrays(PrimitiveType.Triangles, 0, 3);
 
+        _clock.Mark("terrain");
         // ---- the clipmap, finest ring first -- land, and the seabed under the water ----
         _gl.DepthFunc(DepthFunction.Less);
         _gl.DepthMask(true);
+        // A slope that faces away is hidden behind the near side of its own ridge.
+        _gl.Enable(EnableCap.CullFace);
+
+        // Depth first, into the copy that the water reads later. It holds nothing of use until then:
+        // the finished depth is blitted over it once the land and the plants are drawn.
+        _gl.BindFramebuffer(FramebufferTarget.Framebuffer, _copyFbo);
+        _gl.Clear((uint)ClearBufferMask.DepthBufferBit);
+        _terrainDepth!.Use();
+        SharedUniforms(_terrainDepth);
+        DrawRings(_terrainDepth);
+        _gl.BindFramebuffer(FramebufferTarget.Framebuffer, _fbo);
+
         _terrain.Use();
         SharedUniforms(_terrain);
+        _gl.ActiveTexture(TextureUnit.Texture5);
+        _gl.BindTexture(TextureTarget.Texture2D, _depthCopy);
+        _terrain.SetInt("depthTex", 5);
         _terrain.SetInt("uMacroLevel", HeightPyramid.LevelForSpacing(128.0 / PlanetRadiusMeters));
-        _gl.UniformMatrix4(_terrain.L("uViewProj"), 1, false,
-                           ViewProjection(right, up, forward, tanHalf, aspect).AsSpan());
+        _terrain.SetInt("uMatOct", Landforms.OctaveForCell(detailFrequency, 420));
+        _terrain.SetFloat("uPixelAngle", (float)pixAng);
+        _shadows.Bind(_terrain.L, 24);
+        _natureMap.Bind(_terrain.L, NatureRenderer.MapUnit, options.ShowProps);
+        _terrain.SetVec2("uCanopy", NatureRenderer.Canopy.From, NatureRenderer.Canopy.To);
+        BindRock(_terrain, position, options);
+        DrawRings(_terrain);
+        _gl.Disable(EnableCap.CullFace);
 
-        for (int level = lodBase; level <= lodTop; level++)
+        void DrawRings(GlProgram p)
         {
-            _terrain.SetInt("uLevel", level);
-            float dE = 0, dN = 0;
-            if (level > lodBase)
+            _gl.UniformMatrix4(p.L("uViewProj"), 1, false,
+                               ViewProjection(right, up, forward, tanHalf, aspect).AsSpan());
+            for (int level = lodBase; level <= lodTop; level++)
             {
-                dE = pyrCentres[(level - 1) * 2] - pyrCentres[level * 2];
-                dN = pyrCentres[(level - 1) * 2 + 1] - pyrCentres[level * 2 + 1];
+                p.SetInt("uLevel", level);
+                float dE = 0, dN = 0;
+                if (level > lodBase)
+                {
+                    dE = pyrCentres[(level - 1) * 2] - pyrCentres[level * 2];
+                    dN = pyrCentres[(level - 1) * 2 + 1] - pyrCentres[level * 2 + 1];
+                }
+                _gl.Uniform2(p.L("uInnerDelta"), dE, dN);
+                p.SetFloat("uMorph", level < lodTop ? 1f : 0f);
+                _mesh.Draw(solid: level == lodBase);
             }
-            _gl.Uniform2(_terrain.L("uInnerDelta"), dE, dN);
-            _terrain.SetFloat("uMorph", level < lodTop ? 1f : 0f);
-            _mesh.Draw(solid: level == lodBase);
         }
 
-        // ---- props: instanced billboards standing on the mesh ----
-        if (options.ShowProps && _props is not null)
-        {
-            _propRenderer ??= new PropRenderer(_gl);
-            _propRenderer.Update(planet, options, position, _pyramid.Anchor, east, north);
+        _clock.Mark("caves");
+        if (options.ShowCaves) DrawCaves(SharedUniforms, position, options, viewProjection, detailFrequency, pixAng, shadow: false);
 
+        _clock.Mark("buildings");
+        // ---- buildings, bridges, hedges ----
+        if (kitShown)
+        {
+            _kitProgram!.Use();
+            SharedUniforms(_kitProgram);
+            _kitProgram.SetFloat("uEyeLevel", (float)eyeLevel);
+            _kitProgram.SetInt("kitCorners", KitRenderer.CornerUnit);
+            _gl.UniformMatrix4(_kitProgram.L("uViewProj"), 1, false, viewProjection.AsSpan());
+            _kit.BindMaterials(_kitProgram.L, 22);
+            _kitProgram.SetFloat("uFlicker", Flicker(timeSeconds));
+            _shadows.Bind(_kitProgram.L, 24);
+            _gl.Enable(EnableCap.CullFace);
+            _gl.CullFace(TriangleFace.Back);
+            _kit.Draw();
+            _gl.Disable(EnableCap.CullFace);
+        }
+
+        _clock.Mark("plants");
+        // ---- everything that grows, and loose stones ----
+        PropsDrawn = 0;
+        if (plantsShown)
+        {
             _gl.Enable(EnableCap.DepthTest);
             _gl.DepthFunc(DepthFunction.Less);
             _gl.DepthMask(true);
-            _props.Use();
-            SharedUniforms(_props);
-            _gl.UniformMatrix4(_props.L("uViewProj"), 1, false,
-                               ViewProjection(right, up, forward, tanHalf, aspect).AsSpan());
-            _props.SetFloat("uPropRange", (float)PropRenderer.RangeMeters);
-            _propRenderer.Draw(
-                h => _props.SetFloat("uModelHeight", h),
-                (albedo, normal, arm, cutoff) =>
-                {
-                    _gl.ActiveTexture(TextureUnit.Texture10);
-                    _gl.BindTexture(TextureTarget.Texture2D, albedo);
-                    _gl.ActiveTexture(TextureUnit.Texture11);
-                    _gl.BindTexture(TextureTarget.Texture2D, normal);
-                    _gl.ActiveTexture(TextureUnit.Texture12);
-                    _gl.BindTexture(TextureTarget.Texture2D, arm);
-                    _props.SetInt("propAlbedo", 10);
-                    _props.SetInt("propNormal", 11);
-                    _props.SetInt("propArm", 12);
-                    // A model whose maps failed to load falls back to flat material colour rather
-                    // than sampling nothing.
-                    _props.SetFloat("uPropTextured", albedo != 0 ? 1f : 0f);
-                    _props.SetFloat("uPropCutoff", cutoff);
-                });
-            PropsDrawn = _propRenderer.InstanceCount;
+            NatureRenderer.DepthPerVertex(_gl, true);
+            DrawPlants(_props!, _farPlants!, viewProjection, -1);
+            NatureRenderer.DepthPerVertex(_gl, false);
+            PropsDrawn = _nature!.Drawn;
         }
 
+        // ---- the lids of open hulls, for every pass that draws water ----
+        bool lids = kitShown && _kit.HasLids;
+        if (lids)
+        {
+            _gl.BindFramebuffer(FramebufferTarget.Framebuffer, _lidFbo);
+            ReadOnlySpan<float> beyond = [1e9f, 0, 0, 0];
+            _gl.ClearBuffer(BufferKind.Color, 0, beyond);
+            _gl.Disable(EnableCap.DepthTest);
+            _gl.Enable(EnableCap.Blend);
+            _gl.BlendEquation(BlendEquationModeEXT.Min);
+            _kitLids!.Use();
+            SharedUniforms(_kitLids);
+            _kitLids.SetFloat("uEyeLevel", (float)eyeLevel);
+            _kitLids.SetInt("kitCorners", KitRenderer.CornerUnit);
+            _gl.UniformMatrix4(_kitLids.L("uViewProj"), 1, false, viewProjection.AsSpan());
+            _kit.DrawLids();
+            _gl.BlendEquation(BlendEquationModeEXT.FuncAdd);
+            _gl.Disable(EnableCap.Blend);
+            _gl.Enable(EnableCap.DepthTest);
+            _gl.BindFramebuffer(FramebufferTarget.Framebuffer, _fbo);
+            _gl.ActiveTexture(TextureUnit.Texture0 + KitRenderer.LidUnit);
+            _gl.BindTexture(TextureTarget.Texture2D, _lidTex);
+        }
+        void BindLids(GlProgram to)
+        {
+            to.SetInt("lidTex", KitRenderer.LidUnit);
+            to.SetInt("uLids", lids ? 1 : 0);
+        }
+
+        _clock.Mark("rivers");
+        // ---- rivers and lakes: the same mesh once more, at the level of the water ----
+        if (options.ShowWorkedLand && _groundLayer.Ready && _inland is not null)
+        {
+            _inland.Use();
+            SharedUniforms(_inland);
+            BindLids(_inland);
+            _inland.SetFloat("uPixelAngle", (float)pixAng);
+            _natureMap.Bind(_inland.L, NatureRenderer.MapUnit, options.ShowProps);
+            _gl.UniformMatrix4(_inland.L("uViewProj"), 1, false, viewProjection.AsSpan());
+            _gl.Enable(EnableCap.Blend);
+            _gl.BlendFunc(BlendingFactor.One, BlendingFactor.OneMinusSrcAlpha);
+            for (int level = lodBase; level <= Math.Min(lodTop, GroundLayer.Levels - 1); level++)
+            {
+                bool inner = level > lodBase;
+                _inland.SetInt("uLevel", level);
+                _gl.Uniform2(_inland.L("uInnerDelta"), inner ? pyrCentres[(level - 1) * 2] - pyrCentres[level * 2] : 0,
+                             inner ? pyrCentres[(level - 1) * 2 + 1] - pyrCentres[level * 2 + 1] : 0);
+                _inland.SetFloat("uMorph", level < lodTop ? 1f : 0f);
+                _mesh.Draw(solid: !inner);
+            }
+            _gl.Disable(EnableCap.Blend);
+        }
+
+        _clock.Mark("cave water");
+        if (options.ShowCaves) DrawCaveWater(SharedUniforms, viewProjection, detailFrequency, pixAng);
+
+        _clock.Mark("sea");
         // ---- water: translucent, over everything, reading the scene depth ----
         // The depth is snapshotted first: a shader may not sample the depth buffer of the
         // framebuffer it is drawing into.
@@ -2381,11 +4273,49 @@ public sealed class GlSurfaceRenderer : IDisposable
         _water.Use();
         SharedUniforms(_water);
         FullscreenUniforms(_water);
+        BindLids(_water);
+        Span<float> lamps = stackalloc float[Vapour.MostLamps * 3];
+        int burning = kitShown ? _vapour!.Lamps(lamps) : 0;
+        _water.SetInt("uLamps", burning);
+        if (burning > 0) _gl.Uniform3(_water.L("uLamp"), (uint)burning, lamps);
+        _water.SetFloat("uFlicker", Flicker(timeSeconds));
         _gl.ActiveTexture(TextureUnit.Texture5);
         _gl.BindTexture(TextureTarget.Texture2D, _depthCopy);
         _water.SetInt("depthTex", 5);
         _gl.BindVertexArray(_skyVao);
         _gl.DrawArrays(PrimitiveType.Triangles, 0, 3);
+
+        // ---- smoke, plumes and wakes, over land and water alike ----
+        _clock.Mark("vapour");
+        if (kitShown)
+        {
+            if (_groundLayer.Land is { } settled) _vapour!.Volcanoes(LandmarkField.For(planet).Marks, at => settled.Ground.At(at, 60).HeightMeters);
+            _vapourProgram!.Use();
+            SharedUniforms(_vapourProgram);
+            BindLids(_vapourProgram);
+            _vapourProgram.SetFloat("uEyeLevel", (float)eyeLevel);
+            // Float seconds run out of digits after a day; no puff lives past the hour this is cut at.
+            _vapourProgram.SetFloat("uClock", (float)(timeSeconds % 87_780));
+            _vapourProgram.SetInt("depthTex", 5);
+            _gl.UniformMatrix4(_vapourProgram.L("uViewProj"), 1, false, viewProjection.AsSpan());
+            _gl.ActiveTexture(TextureUnit.Texture5);
+            _gl.BindTexture(TextureTarget.Texture2D, _depthCopy);
+            _vapour!.Draw();
+        }
+        // ---- lightning, clouds, rain and snow ----
+        DrawWeather(SharedUniforms, FullscreenUniforms, matrix =>
+        {
+            if (kitShown)
+            {
+                _kitShadow!.Use();
+                SharedUniforms(_kitShadow);
+                _kitShadow.SetFloat("uEyeLevel", (float)eyeLevel);
+                _kitShadow.SetInt("kitCorners", KitRenderer.CornerUnit);
+                _gl.UniformMatrix4(_kitShadow.L("uViewProj"), 1, false, matrix.AsSpan());
+                _kit.Draw();
+            }
+            if (options.ShowCaves) DrawCaves(SharedUniforms, position, options, matrix, detailFrequency, pixAng, shadow: true);
+        }, options, position, east, north, forward, viewProjection, eyeLevel, eyeAlt * PlanetRadiusMeters, pixAng, rw, rh);
         _gl.Disable(EnableCap.Blend);
         _gl.DepthMask(true);
 
@@ -2398,7 +4328,38 @@ public sealed class GlSurfaceRenderer : IDisposable
         _gl.Viewport(0, 0, (uint)width, (uint)height);
         _gl.Disable(EnableCap.DepthTest);
         _gl.BindVertexArray(0);
+        _clock.EndFrame();
         return true;
+    }
+
+    private bool _groundShown = true;
+
+    /// <summary>
+    /// The ground maps, and a place to measure from that does not move with the camera. Rows of
+    /// wheat hung on the camera's own coordinates would slide along as it flew.
+    /// </summary>
+    private void GroundUniforms(GlProgram p, bool shown, Vec3 position, Vec3 east, Vec3 north)
+    {
+        if (_groundLayer is null) return;
+        void Map(TextureUnit unit, uint texture, string name)
+        {
+            _gl.ActiveTexture(unit);
+            _gl.BindTexture(TextureTarget.Texture2DArray, texture);
+            p.SetInt(name, unit - TextureUnit.Texture0);
+        }
+        Map(TextureUnit.Texture19, _groundLayer.CoverTexture, "coverMap");
+        Map(TextureUnit.Texture20, _groundLayer.WayTexture, "wayMap");
+        Map(TextureUnit.Texture21, _groundLayer.InlandTexture, "inlandMap");
+        p.SetFloat("uGroundOn", shown && _groundLayer.Ready ? 1f : 0f);
+
+        double lat = Math.Asin(Math.Clamp(position.Z, -1, 1)), lon = Math.Atan2(position.Y, position.X);
+        const double Step = Math.PI / 360;
+        Vec3 stake = Vec3.FromLatLon(Math.Round(lat / Step) * Step, Math.Round(lon / Step) * Step);
+        var frame = new Core.Landscape.LocalFrame(stake);
+        Vec3.TangentFrame(stake, out Vec3 e, out Vec3 n);
+        var (x, y) = frame.ToLocal(position);
+        _gl.Uniform2(p.L("uGroundOff"), (float)x, (float)y);
+        _gl.Uniform4(p.L("uGroundRot"), (float)east.Dot(e), (float)east.Dot(n), (float)north.Dot(e), (float)north.Dot(n));
     }
 
     /// <summary>
@@ -2536,9 +4497,15 @@ public sealed class GlSurfaceRenderer : IDisposable
         _gl.ActiveTexture(TextureUnit.Texture3);
         _gl.BindTexture(TextureTarget.Texture2D, _texArchetypes);
         _gl.Uniform1(location("archetypes"), 3);
-        _gl.ActiveTexture(TextureUnit.Texture7);
-        _gl.BindTexture(TextureTarget.Texture2D, _texShore);
-        _gl.Uniform1(location("shoreDist"), 7);
+        // Units 16 up are past what any one of the material passes uses.
+        for (int i = 0; i < 3; i++)
+        {
+            _gl.ActiveTexture(TextureUnit.Texture16 + i);
+            _gl.BindTexture(TextureTarget.TextureBuffer, _texLandmarks[i]);
+        }
+        _gl.Uniform1(location("lmGrid"), 16);
+        _gl.Uniform1(location("lmList"), 17);
+        _gl.Uniform1(location("lmData"), 18);
     }
 
     private void EnsureFramebuffer(int width, int height)
@@ -2555,6 +4522,8 @@ public sealed class GlSurfaceRenderer : IDisposable
         if (_depthCopy != 0) _gl.DeleteTexture(_depthCopy);
         if (_fbo != 0) _gl.DeleteFramebuffer(_fbo);
         if (_copyFbo != 0) _gl.DeleteFramebuffer(_copyFbo);
+        if (_lidTex != 0) _gl.DeleteTexture(_lidTex);
+        if (_lidFbo != 0) _gl.DeleteFramebuffer(_lidFbo);
 
         _fboColor = _gl.GenTexture();
         _gl.BindTexture(TextureTarget.Texture2D, _fboColor);
@@ -2591,6 +4560,20 @@ public sealed class GlSurfaceRenderer : IDisposable
         _gl.ReadBuffer(ReadBufferMode.None);
         if (_gl.CheckFramebufferStatus(FramebufferTarget.Framebuffer) != GLEnum.FramebufferComplete)
             throw new InvalidOperationException("depth-copy framebuffer incomplete");
+
+        _lidTex = _gl.GenTexture();
+        _gl.BindTexture(TextureTarget.Texture2D, _lidTex);
+        unsafe
+        {
+            _gl.TexImage2D(TextureTarget.Texture2D, 0, (int)InternalFormat.R32f, (uint)width, (uint)height, 0, PixelFormat.Red, PixelType.Float, (void*)null);
+        }
+        _gl.TexParameter(TextureTarget.Texture2D, TextureParameterName.TextureMinFilter, (int)TextureMinFilter.Nearest);
+        _gl.TexParameter(TextureTarget.Texture2D, TextureParameterName.TextureMagFilter, (int)TextureMagFilter.Nearest);
+        _lidFbo = _gl.GenFramebuffer();
+        _gl.BindFramebuffer(FramebufferTarget.Framebuffer, _lidFbo);
+        _gl.FramebufferTexture2D(FramebufferTarget.Framebuffer, FramebufferAttachment.ColorAttachment0, TextureTarget.Texture2D, _lidTex, 0);
+        if (_gl.CheckFramebufferStatus(FramebufferTarget.Framebuffer) != GLEnum.FramebufferComplete)
+            throw new InvalidOperationException("lid framebuffer incomplete");
         _gl.BindFramebuffer(FramebufferTarget.Framebuffer, 0);
 
         _fboWidth = width;
@@ -2620,7 +4603,10 @@ public sealed class GlSurfaceRenderer : IDisposable
         DeleteTextures();
 
         using (var fields = FieldTexture.BakeFields(planet, HydraulicErosion.For(planet)))
+        {
             _texFields = UploadTexture(fields);
+            _weatherMap = new WeatherMap(planet, fields);
+        }
 
         var smoothed = RiverGeometry.Smooth(planet.BuildRiverPolylines(threshold), planet.Options.Seed);
         using (var rivers = FieldTexture.BakeRivers(smoothed))
@@ -2632,11 +4618,25 @@ public sealed class GlSurfaceRenderer : IDisposable
         using (var archetypes = FieldTexture.BakeArchetypes(planet))
             _texArchetypes = UploadTexture(archetypes);
 
-        using (var shore = FieldTexture.BakeShoreDistance(ShoreDistance.For(planet)))
-            _texShore = UploadTexture(shore);
+        var landmarks = LandmarkField.For(planet);
+        UploadBuffer(0, landmarks.Grid, SizedInternalFormat.RG32i);
+        UploadBuffer(1, landmarks.List, SizedInternalFormat.R32i);
+        UploadBuffer(2, landmarks.Data, SizedInternalFormat.Rgba32f);
 
         _texturePlanet = planet;
         _textureThreshold = threshold;
+    }
+
+    private unsafe void UploadBuffer<T>(int slot, T[] data, SizedInternalFormat format) where T : unmanaged
+    {
+        _bufLandmarks[slot] = _gl.GenBuffer();
+        _gl.BindBuffer(BufferTargetARB.TextureBuffer, _bufLandmarks[slot]);
+        fixed (T* p = data)
+            _gl.BufferData(BufferTargetARB.TextureBuffer, (nuint)(data.Length * sizeof(T)), p, BufferUsageARB.StaticDraw);
+        _texLandmarks[slot] = _gl.GenTexture();
+        _gl.BindTexture(TextureTarget.TextureBuffer, _texLandmarks[slot]);
+        _gl.TexBuffer(TextureTarget.TextureBuffer, format, _bufLandmarks[slot]);
+        _gl.BindBuffer(BufferTargetARB.TextureBuffer, 0);
     }
 
     private unsafe uint UploadTexture(SKBitmap bitmap)
@@ -2700,28 +4700,59 @@ public sealed class GlSurfaceRenderer : IDisposable
         if (_texRivers != 0) { _gl.DeleteTexture(_texRivers); _texRivers = 0; }
         if (_texLut != 0) { _gl.DeleteTexture(_texLut); _texLut = 0; }
         if (_texArchetypes != 0) { _gl.DeleteTexture(_texArchetypes); _texArchetypes = 0; }
-        if (_texShore != 0) { _gl.DeleteTexture(_texShore); _texShore = 0; }
+        for (int i = 0; i < 3; i++)
+        {
+            if (_texLandmarks[i] == 0) continue;
+            _gl.DeleteTexture(_texLandmarks[i]);
+            _gl.DeleteBuffer(_bufLandmarks[i]);
+            _texLandmarks[i] = _bufLandmarks[i] = 0;
+        }
     }
 
     public void Dispose()
     {
         if (_texMoon != 0) _gl.DeleteTexture(_texMoon);
+        if (_texFoamPattern != 0) _gl.DeleteTexture(_texFoamPattern);
+        if (_texSurfNoise != 0) _gl.DeleteTexture(_texSurfNoise);
+        _rock?.Dispose();
         if (_fboColor != 0) _gl.DeleteTexture(_fboColor);
         if (_fboDepth != 0) _gl.DeleteTexture(_fboDepth);
         if (_depthCopy != 0) _gl.DeleteTexture(_depthCopy);
         if (_fbo != 0) _gl.DeleteFramebuffer(_fbo);
         if (_copyFbo != 0) _gl.DeleteFramebuffer(_copyFbo);
+        if (_lidTex != 0) _gl.DeleteTexture(_lidTex);
+        if (_lidFbo != 0) _gl.DeleteFramebuffer(_lidFbo);
         DeleteTextures();
         _mesh?.Dispose();
         _pyramid?.Dispose();
         _gl.DeleteVertexArray(_skyVao);
         _sky?.Dispose();
         _terrain?.Dispose();
+        _terrainDepth?.Dispose();
         _water?.Dispose();
         _foam?.Dispose();
         _props?.Dispose();
+        _clock?.Dispose();
+        _inland?.Dispose();
+        _kitProgram?.Dispose();
+        _kitShadow?.Dispose();
+        _kitLids?.Dispose();
+        _propShadow?.Dispose();
+        _kit?.Dispose();
+        _vapour?.Dispose();
+        _vapourProgram?.Dispose();
+        _shadows?.Dispose();
+        _groundLayer?.Dispose();
+        _caves?.Dispose();
+        _caveRock?.Dispose();
+        _caveWater?.Dispose();
+        _caveShadow?.Dispose();
         _foamField?.Dispose();
-        _propRenderer?.Dispose();
+        _farPlants?.Dispose();
+        _farPlantShadow?.Dispose();
+        _nature?.Dispose();
+        _natureMap?.Dispose();
+        DisposeWeather();
     }
 
     /// <summary>A linked program with its uniform locations cached.</summary>

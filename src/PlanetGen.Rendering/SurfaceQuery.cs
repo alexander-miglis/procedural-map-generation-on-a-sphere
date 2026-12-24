@@ -1,3 +1,5 @@
+using System.Collections.Concurrent;
+using System.Runtime.CompilerServices;
 using PlanetGen.Core.Generation;
 using PlanetGen.Core.Maths;
 using SkiaSharp;
@@ -12,14 +14,18 @@ public readonly record struct SurfaceSample(
     Biome Biome,
     double Moisture,
     double Temperature,
-    double AlpineWeight, double DunesWeight, double MesaWeight, double BadlandsWeight);
+    double AlpineWeight, double DunesWeight, double MesaWeight, double BadlandsWeight,
+    double CoastMeters,        // to the waterline, + inland; exact near it, vague beyond ~250 m
+    double Rocky,              // 0 on a beach coast .. 1 on a cliffed one
+    double Ash,                // 0 ordinary soil .. 1 bare cinder and lava rock
+    double Heat);              // 0 cold .. 1 lava
 
 /// <summary>
 /// The CPU half of the height function (PLAN.md 3.2).
 ///
 /// This is a deliberate, line-by-line port of the GLSL in <c>GlSurfaceRenderer</c>: the same hash,
-/// the same gradient noise, the same erosion damping, warp, terracing and river carving, reading
-/// the same baked atlases. It has to be, because the whole point is that the CPU and the GPU never
+/// the same gradient noise, the same erosion damping, warp, terracing, landforms and river carving,
+/// reading the same baked atlases. It has to be, because the whole point is that the CPU and the GPU never
 /// disagree about where the ground is -- a tree placed by this query has to stand on the terrain
 /// the renderer draws, and a future collision pass has to stop the player at the surface they can
 /// see. Anything less than a faithful port turns into props that float or sink.
@@ -27,7 +33,7 @@ public readonly record struct SurfaceSample(
 /// The anchored-octave trick ports directly: the shader evaluates at an offset from the camera, so
 /// querying a point is the same call with the anchors computed AT that point and a zero offset.
 /// </summary>
-public sealed class SurfaceQuery
+public sealed partial class SurfaceQuery
 {
     private const double Period = 1021.0;
     private const float PeriodF = 1021f;
@@ -39,15 +45,35 @@ public sealed class SurfaceQuery
     private readonly Atlas _fields, _rivers, _archetypes;
     private readonly Planet _planet;
     private readonly double _detailFrequency, _detailAmplitude, _ridged, _reliefScale;
-    private readonly float[] _amplitudes;
+    private readonly float[] _amplitudes, _octaveShape, _octaveCarve, _octaveForm;
+    private readonly int _coastOctaves;
+    private readonly double _mountains, _cliffs, _erosion, _lowlands;
+
+    /// <summary>Volcanoes and islands, which the baked fields are too coarse to hold.</summary>
+    public LandmarkField Landmarks { get; }
+
+    private static readonly ConditionalWeakTable<Planet, ConcurrentDictionary<double, Lazy<(Atlas Fields, Atlas Rivers, Atlas Archetypes)>>> Baked = new();
+
+    /// <summary>The baked fields of a planet. They are only read, so everyone who asks about it shares them.</summary>
+    private static (Atlas Fields, Atlas Rivers, Atlas Archetypes) AtlasesOf(Planet planet, double riverThreshold)
+        => Baked.GetOrCreateValue(planet).GetOrAdd(riverThreshold, _ => new Lazy<(Atlas, Atlas, Atlas)>(() =>
+        {
+            Atlas fields, rivers, archetypes;
+            using (var f = FieldTexture.BakeFields(planet, HydraulicErosion.For(planet))) fields = new Atlas(f);
+            var smoothed = RiverGeometry.Smooth(planet.BuildRiverPolylines(riverThreshold), planet.Options.Seed);
+            using (var r = FieldTexture.BakeRivers(smoothed)) rivers = new Atlas(r);
+            using (var a = FieldTexture.BakeArchetypes(planet)) archetypes = new Atlas(a);
+            return (fields, rivers, archetypes);
+        })).Value;
 
     public SurfaceQuery(Planet planet, RenderOptions options, double riverThreshold = 0.35)
+        : this(planet, options, riverThreshold, LandmarkField.For(planet)) { }
+
+    internal SurfaceQuery(Planet planet, RenderOptions options, double riverThreshold, LandmarkField landmarks)
     {
         _planet = planet;
-        using (var f = FieldTexture.BakeFields(planet, HydraulicErosion.For(planet))) _fields = new Atlas(f);
-        var smoothed = RiverGeometry.Smooth(planet.BuildRiverPolylines(riverThreshold), planet.Options.Seed);
-        using (var r = FieldTexture.BakeRivers(smoothed)) _rivers = new Atlas(r);
-        using (var a = FieldTexture.BakeArchetypes(planet)) _archetypes = new Atlas(a);
+        (_fields, _rivers, _archetypes) = AtlasesOf(planet, riverThreshold);
+        Landmarks = landmarks;
 
         double meshFrequency = Math.Sqrt(planet.RegionCount) / 2.0;
         _detailFrequency = Math.Max(4.0, meshFrequency * options.DetailFrequencyScale);
@@ -55,13 +81,28 @@ public sealed class SurfaceQuery
         _ridged = Math.Clamp(options.DetailRidged, 0, 1);
         _reliefScale = HeightScale * Math.Clamp(options.SurfaceRelief, 0.25, 8);
         _amplitudes = ContinuousTerrain.AmplitudeTable();
+        _octaveShape = Landforms.OctaveShape(_detailFrequency);
+        _octaveCarve = Landforms.OctaveCarve(_detailFrequency);
+        _octaveForm = Landforms.OctaveForm(_detailFrequency);
+        _coastOctaves = Landforms.CoastOctaves(_detailFrequency);
+        ShorelineOctaves = Landforms.OctaveForCell(_detailFrequency, Landforms.CoastFinest);
+        _mountains = Math.Max(0, options.MountainRelief);
+        _cliffs = Math.Max(0, options.CliffRelief);
+        _erosion = Math.Max(0, options.ErosionRelief);
+        _lowlands = Math.Max(0, options.LowlandRelief);
     }
+
+    /// <summary>
+    /// Octaves needed before a sample knows where the sea is, down to the coastline's finest coves.
+    /// Fewer, and a query puts the waterline somewhere other than where it is drawn.
+    /// </summary>
+    public int ShorelineOctaves { get; }
 
     /// <summary>Full surface state at a direction. <paramref name="octaves"/> caps the detail.</summary>
     public SurfaceSample Sample(Vec3 direction, double octaves = ContinuousTerrain.MaxOctaves)
     {
         Vec3 dir = direction.Normalized();
-        double elevation = ElevationAt(dir, octaves);
+        double elevation = ElevationAt(dir, octaves, out double coast, out double rocky);
 
         // Slope by FORWARD difference at ~50 m, not central. Central is the better estimator, but
         // it costs four extra height evaluations against two, and this is called once per candidate
@@ -81,116 +122,495 @@ public sealed class SurfaceQuery
         double temperature = Math.Clamp(f.B - lapse * (Math.Max(0, elevation) - Math.Max(0, baseElev)), 0, 1);
 
         var a = _archetypes.Sample(dir);
+        Raised raised = RaisedAt(dir, octaves);
         return new SurfaceSample(
             elevation,
             elevation * _reliefScale * PlanetRadiusMeters,
             slope,
             Biomes.Classify(elevation, moisture, temperature),
             moisture, temperature,
-            a.R, a.G, a.B, a.A);
+            a.R, a.G, a.B, a.A,
+            coast, rocky, raised.Ash, raised.Heat);
     }
 
-    /// <summary>The pieces <c>elevAt</c> is built from, for the CPU/GPU parity bisect.</summary>
-    public readonly record struct Terms(double BaseElev, double Valley, double Ridge,
-                                        double Amplitude, double Noise0, double Damp0, double Detail);
-
-    /// <summary>Evaluates one octave and reports every intermediate, so a disagreement with the
-    /// GPU can be attributed to a specific term rather than to "the noise".</summary>
-    public Terms Explain(Vec3 dir)
+    /// <summary>
+    /// What the bedrock is, as the terrain shader's <c>lith</c>: dark volcanics from 0.18 up, chalk and
+    /// limestone from -0.20 down.
+    /// </summary>
+    public double Lithology(Vec3 direction)
     {
-        ContinuousTerrain.ComputeAnchors(dir, _detailFrequency, _planet.Options.Seed,
-            out float[] anchorCell, out float[] anchorFrac, out float[] warpCell, out float[] warpFrac);
-
-        var f = _fields.Sample(dir);
-        double baseElev = f.R * 2 - 1;
-        double valley = _rivers.Sample(dir).R;
-        var arch = _archetypes.Sample(dir);
-        double rolling = Math.Clamp(1 - (arch.R + arch.G + arch.B + arch.A), 0, 1);
-        double rough = Lerp(0.30, 1.35, Smoothstep(-0.05, 0.55, baseElev));
-        double ridge = Math.Clamp(_ridged * (0.35 + 0.55 * rolling) + 0.95 * arch.R + 0.85 * arch.A - 0.35 * arch.G, 0, 1);
-        double amplitude = (0.85 * rolling + 1.70 * arch.R + 0.40 * arch.G + 0.80 * arch.B + 1.10 * arch.A) * rough;
-        double warpStrength = 0.55 * rolling + 0.30 * arch.R + 0.15 * arch.G + 0.90 * arch.A;
-
-        double qx = 0, qy = 0, qz = 0;
-        if (warpStrength > 0.01)
-        {
-            var wn = Noised(warpCell[0], warpCell[1], warpCell[2], warpFrac[0], warpFrac[1], warpFrac[2]);
-            double k = warpStrength * 0.55 / _detailFrequency;
-            qx += wn.dx * k; qy += wn.dy * k; qz += wn.dz * k;
-        }
-
-        float dqx = (float)(qx * _detailFrequency), dqy = (float)(qy * _detailFrequency), dqz = (float)(qz * _detailFrequency);
-        var n0 = Noised(anchorCell[0], anchorCell[1], anchorCell[2],
-                        anchorFrac[0] + dqx, anchorFrac[1] + dqy, anchorFrac[2] + dqz);
-        double dsx = n0.dx * _amplitudes[0] * 0.25, dsy = n0.dy * _amplitudes[0] * 0.25, dsz = n0.dz * _amplitudes[0] * 0.25;
-        double damp0 = 1.0 / (1.0 + dsx * dsx + dsy * dsy + dsz * dsz);
-        double detail = _amplitudes[0] * Lerp(n0.v, 1 - 2 * Math.Abs(n0.v), ridge) * damp0
-                      * 0.5 * _detailAmplitude * amplitude * (1 - 0.75 * valley);
-        return new Terms(baseElev, valley, ridge, amplitude, n0.v, damp0, detail);
+        Landforms.ComputeAnchors(direction.Normalized(), _planet.Options.Seed, out float[] cell, out float[] frac);
+        return GradientNoise(cell[0] + 37, cell[1] + 11, cell[2] + 5, frac[0], frac[1], frac[2]);
     }
+
+    private double BaseElevation(Vec3 dir) => _fields.Sample(dir).R * 2 - 1;
+
+    private double FinestCell(double octaves) => PlanetRadiusMeters / (_detailFrequency * Math.Pow(2, octaves));
+
+    private Raised RaisedAt(Vec3 dir, double octaves) => Landmarks.At(dir, BaseElevation(dir), FinestCell(octaves));
 
     /// <summary>The shader's <c>elevAt</c>, evaluated at the point itself (zero camera offset).</summary>
     public double ElevationAt(Vec3 dir, double octaves = ContinuousTerrain.MaxOctaves)
+        => ElevationAt(dir, octaves, out _, out _);
+
+    /// <summary>
+    /// Elevation together with the coast it was shaped by: signed metres to the waterline (+ inland)
+    /// and how rocky the shore is, 0 for a beach to 1 for a cliff.
+    /// </summary>
+    public double ElevationAt(Vec3 dir, double octaves, out double coastMeters, out double rockiness)
     {
-        ContinuousTerrain.ComputeAnchors(dir, _detailFrequency, _planet.Options.Seed,
-            out float[] anchorCell, out float[] anchorFrac, out float[] warpCell, out float[] warpFrac);
+        double unit = _reliefScale * PlanetRadiusMeters;     // rendered metres per field unit
+        double rel = unit / Landforms.ReferenceUnitMeters;   // landforms are authored at the default relief
+        double finest = FinestCell(octaves);
+        Raised raised = RaisedAt(dir, octaves);
+        Country k = CountryAt(dir, raised);
+        double valley = _rivers.Sample(dir).R, openness = Landforms.Openness(valley);
+        Vec3 bend = WarpAt(dir);
 
-        var f = _fields.Sample(dir);
-        double baseElev = f.R * 2 - 1;
-        double valley = _rivers.Sample(dir).R;
-        var arch = _archetypes.Sample(dir);
+        // Far enough above the sea the coast has no say, and most land is.
+        double damp = 1, broad = 0, zc = (k.Base - 0.05 * valley) * unit;
+        bool upland = k.Base > Landforms.UplandBase;
+        if (!upland) zc = CoastElevation(dir, raised.Base, k, bend, octaves, out damp, out broad) * unit;
 
-        double rolling = Math.Clamp(1 - (arch.R + arch.G + arch.B + arch.A), 0, 1);
-        double rough = Lerp(0.30, 1.35, Smoothstep(-0.05, 0.55, baseElev));
-        double ridge = Math.Clamp(_ridged * (0.35 + 0.55 * rolling) + 0.95 * arch.R + 0.85 * arch.A - 0.35 * arch.G, 0, 1);
-        double amplitude = (0.85 * rolling + 1.70 * arch.R + 0.40 * arch.G + 0.80 * arch.B + 1.10 * arch.A) * rough;
-        double terrace = arch.B;
-        double warpStrength = 0.55 * rolling + 0.30 * arch.R + 0.15 * arch.G + 0.90 * arch.A;
+        bool near = Math.Abs(zc) < Landforms.CoastBand && finest <= 2000;
+        double wobble = 0, ripple = near ? ShoreNoise(dir, bend, octaves, out wobble) * damp * k.CoastAmplitude * openness * unit : 0;
+        Ground g = zc > 0 || near ? GroundAt(dir, k, bend, octaves) : default;
 
-        // The query point IS the anchor, so the offset into the lattice starts at zero; the domain
-        // warp is what moves it, exactly as in the shader.
-        double qx = 0, qy = 0, qz = 0;
-        if (warpStrength > 0.01)
+        // ---- the country inland ----
+        double zl = zc;
+        if (zc > 0)
         {
-            var wn = Noised(warpCell[0], warpCell[1], warpCell[2], warpFrac[0], warpFrac[1], warpFrac[2]);
-            double k = warpStrength * 0.55 / _detailFrequency;
-            qx += wn.dx * k; qy += wn.dy * k; qz += wn.dz * k;
+            double lift = Landforms.CoastLift * 0.5 * _detailAmplitude * k.CoastAmplitude;
+            double zi = (k.Base - 0.05 * valley) * unit + (g.Height + lift * unit) * openness;
+            if (k.Dunes > 0.01) zi += DuneHeight(dir, finest) * k.Dunes * rel * _lowlands;
+            if (k.Strata > 0.01) zi = Lerp(zi, Strata(zi, 300 * rel), k.Strata * Math.Clamp(0.6 + 1.6 * g.Crown, 0, 1) * Smoothstep(50, 400, zi));
+            if (upland)
+            {
+                zl = zi;
+            }
+            else
+            {
+                // Plains keep clear of the sea, and ranges come down to it over the width of a
+                // foothill: handing over by the height of the coast alone would build a wall along
+                // every inlet.
+                zi = -SoftMax(-SoftMax(zi, 12 + 0.6 * Math.Min(zc, 400), 25), -60 - 2.4 * zc, 25);
+                double own = Smoothstep(5, 130, zc) * Smoothstep(0, 450, broad * unit);
+                // What stands in front has its own gullies.
+                double most = 0.4 * zc;
+                zl = Lerp(zc + g.Fine * most / (most + Math.Abs(g.Fine) + 1e-3) * Smoothstep(10, 60, zc), zi, own);
+            }
         }
 
-        double d = Fbm(qx, qy, qz, ridge, octaves, anchorCell, anchorFrac) * amplitude * (1 - 0.75 * valley);
+        // ---- tablelands: two tiers, cut through by canyons ----
+        double table = Tableland(k, g, openness, finest) * rel;
+        double rocky = Smoothstep(18, 70, table);
+        double steepCoast = 62 * rel * _cliffs * Smoothstep(0.35, 0.8, k.Massif) * Smoothstep(-0.06, 0.10, k.Lowland);
 
-        if (terrace > 0.01)
+        // ---- distance to the waterline ----
+        double d;
+        if (!near)
         {
-            const double steps = 6.0;
-            double s = d * steps;
-            double stepped = (Math.Floor(s) + Smoothstep(0.42, 0.58, s - Math.Floor(s))) / steps;
-            d = Lerp(d, stepped, terrace);
+            d = zc / 0.03;
+        }
+        else
+        {
+            const double step = 60.0;
+            Vec3.TangentFrame(dir, out Vec3 east, out Vec3 north);
+            double At(Vec3 axis)
+            {
+                Vec3 p = (dir + axis * (step / PlanetRadiusMeters)).Normalized();
+                return CoastElevation(p, RaisedAt(p, octaves).Base, k, WarpAt(p), octaves, out _, out _) * unit;
+            }
+            double ge = At(east) - zc, gn = At(north) - zc;
+            // The higher the ground, the less a steep spot on it says about how near the sea is.
+            double far = Math.Abs(zc) / 32;
+            rocky = Math.Max(rocky, Smoothstep(12, 45, steepCoast));
+            // On a low spit the slope all but vanishes along the crest. Under a cliff that would read as
+            // being far inland, and a fin of rock would stand there.
+            double slope = Math.Clamp(Math.Sqrt(ge * ge + gn * gn) / step, Lerp(0.004, 0.022, rocky),
+                                      Math.Max(1.4 / (1 + far * far * far), 0.03));
+            d = zc / slope + wobble * Lerp(14, 50, rocky) + g.Bay * rocky;
+            if (zc < 0) d = Lerp(d, Math.Min(d, -raised.Offshore), raised.Away);
         }
 
-        return baseElev + d - 0.05 * valley;
+        double cove = Smoothstep(8, 45, -g.Bay) * rocky;
+        double height = Math.Max(table, steepCoast * (1 - Smoothstep(90, 380, zc)));
+        height *= Math.Clamp(1 + 0.8 * g.Crown, 0.35, 1.5);
+
+        // Stacks: pillars the sea has cut off from a rocky coast. They are land, so they enter the
+        // distance itself and the water treats them as it does any other shore.
+        double stack = -1000, ashore = d;
+        if (near && rocky > 0.05)
+        {
+            stack = g.Stack - 60 * (1 - rocky) - 0.5 * Math.Max(-d - 190, 0) - 1.5 * Math.Max(d + 22, 0)
+                    - Math.Max(-zc - 60, 0);
+            d = Lerp(d, Math.Max(d, stack), Smoothstep(-40, -12, stack));
+        }
+        rocky *= 1 - 0.85 * cove;
+
+        double ad = Math.Abs(d);
+        double beach = d > 0
+            ? Landforms.BeachSlope * Math.Min(d, 28) + 0.016 * Math.Max(d - 28, 0)
+            : -Landforms.BeachSlope * Math.Min(ad, 22) - 0.026 * Math.Max(ad - 22, 0)
+              + 0.45 * Math.Exp(-(ad - 58) * (ad - 58) / 225);
+        double rock = d > 0
+            ? 0.35 * Math.Min(d, 8) + 0.03 * Math.Max(d - 8, 0)
+            : -0.8 * Math.Min(ad, 7) - 0.09 * Math.Max(ad - 7, 0);
+        double shore = Lerp(beach, rock, rocky);
+        double inland = Smoothstep(70, 260, ad);
+        double z = Lerp(shore, zl, inland);
+
+        double up = Cliff(height, ashore - Lerp(4, 34, cove), Math.Max(ashore - 3, 0), g, cove, finest, out double face);
+        if (stack > 0)
+        {
+            // Sheer, ledged, and broken off unevenly at the top.
+            double tall = height * Math.Clamp(0.50 + g.Crown, 0.2, 0.8), run = 2 + 0.15 * tall;
+            double t = Math.Clamp((1.2 * stack - 2 + Math.Clamp(0.3 * g.Notch + 1.5 * g.Crag, -0.6 * stack, 0.6 * stack)) / run, 0, 1);
+            double bed = 3.4 * t + 0.3;
+            t = Lerp(t, Math.Min((Math.Floor(bed) + Smoothstep(0.2, 0.8, bed - Math.Floor(bed)) - 0.1) / 3.4, 1), 0.4);
+            up = Math.Max(up, tall * t * Math.Clamp(1.05 - 0.5 * Math.Exp(-stack / 35) + 0.06 * g.Crag + 0.008 * g.Notch, 0.4, 1.3));
+            face = Math.Max(face, Smoothstep(1.5, 5, stack));
+        }
+        z += up;
+
+        double rough = ripple * Smoothstep(4, 50, ad) * (d > 0 ? 1 - inland : 1)
+                     + g.Crag * (0.9 * face + k.Massif * (0.6 + 1.6 * Smoothstep(0.35, 1.1, g.Slope)) * Smoothstep(20, 120, ad));
+        double least = 0.35 * Math.Clamp(shore, -3, 3);
+        z = d > 0 ? Math.Max(z + rough, least) : Math.Min(z + rough, least);
+
+        coastMeters = Math.Clamp(d, -2000, 2000);
+        rockiness = rocky;
+        return z / unit;
     }
 
-    private double Fbm(double x, double y, double z, double ridge, double octaves,
-                       float[] anchorCell, float[] anchorFrac)
+    // ---- the pieces, named and ordered as in the shader -------------------------------------
+
+    private readonly record struct Country(
+        double Base,                                    // tectonic elevation, field units
+        double CoastAmplitude,                          // relief of the octaves that place the coast
+        double Amplitude, double Ridge,                 // relief inland, rounded (0) .. crested (1)
+        double Massif,                                  // 0 plains .. 1 mountain country
+        double Mountain, double Badland, double Valley, // what running water has cut here
+        double Hills, double Dunes, double Strata,
+        double Table, double TableSlope,                // tableland mask, and its gradient per metre
+        double Canyon, double CanyonSlope,              // canyons run along this one's zero lines
+        double Soft,                                    // sheer escarpments (0) .. gradual ones (1)
+        double Broken,                                  // how much plain noise is left between the gullies
+        double Lowland,                                 // what the plains are like: hills (-) .. valleys (+)
+        double Level);                                  // how much of a tableland this country allows
+
+    /// <summary>The inland ground and everything its octaves shape besides, all in metres but Crown.</summary>
+    private readonly record struct Ground(
+        double Height, double Scarp, double Notch, double Crag, double Crown, double Bay, double Stack, double Slope,
+        double Fine);   // what the octaves too small for the broad coast add to the height
+
+    private Country CountryAt(Vec3 dir, in Raised raised)
     {
+        double baseElev = raised.Base;
+        var arch = _archetypes.Sample(dir);
+        double rolling = Math.Clamp(1 - (arch.R + arch.G + arch.B + arch.A), 0, 1);
+        double rough = Lerp(0.30, 1.35, Smoothstep(-0.05, 0.55, baseElev));
+
+        Landforms.ComputeAnchors(dir, _planet.Options.Seed, out float[] cell, out float[] frac);
+        Noise Macro(int i) => Noised(cell[i * 3], cell[i * 3 + 1], cell[i * 3 + 2],
+                                     frac[i * 3], frac[i * 3 + 1], frac[i * 3 + 2]);
+        Noise n0 = Macro(0), n1 = Macro(1), n2 = Macro(2), n3 = Macro(3);
+
+        double range = Smoothstep(-0.05, 0.33, n0.v + 0.45 * Math.Max(baseElev, 0));
+        double massif = range * (1 - 0.92 * arch.G) * raised.Massif;
+
+        // The two noises' gradients live on lattices rotated against each other; their lengths are
+        // enough to turn a mask value into metres.
+        double Steep(Noise n, int i) => Math.Sqrt(n.dx * n.dx + n.dy * n.dy + n.dz * n.dz)
+                                      * Landforms.MacroFrequency(i) / PlanetRadiusMeters;
+        double s1 = Steep(n1, 1), s2 = Steep(n2, 2);
+
+        double plains = (1 - massif) * (1 - arch.G) * raised.Amplitude;
+        double dissected = Smoothstep(0.0, 0.32, n3.v);
+        double mountain = Math.Max(massif * (1 - arch.B - arch.A), 0) * _erosion;
+        double level = (1 - arch.R) * Math.Max(1 - 1.1 * arch.G, 0) * (1 - 0.7 * arch.A)
+                     * (1 - 0.75 * Smoothstep(0.5, 1.0, massif) * (1 - arch.B));
+        return new Country(baseElev,
+            1.10 * rough * Lerp(0.6, 1.25, range) * raised.Amplitude,
+            (0.62 * rolling + 0.62 * arch.R + 0.18 * arch.G + 0.32 * arch.B + 0.55 * arch.A) * rough * Lerp(0.7, 1.0, massif) * raised.Amplitude,
+            Math.Clamp(_ridged * 0.2 * rolling + 0.75 * arch.R + 0.25 * arch.B + 0.5 * arch.A, 0, 1),
+            massif, mountain, arch.A * _erosion * raised.Amplitude,
+            (0.25 * plains + 0.95 * plains * dissected) * _lowlands,
+            plains * Smoothstep(0.06, 0.30, -n3.v) * _lowlands,
+            arch.G * raised.Amplitude, arch.B,
+            n1.v + 0.40 * n2.v + 0.10 * arch.B, Math.Max(Math.Sqrt(s1 * s1 + 0.16 * s2 * s2), 2.0e-5),
+            n2.v, Math.Max(s2, 5.0e-5),
+            Smoothstep(0.10, 0.35, Math.Abs(n0.v - n1.v)), Lerp(1, 0.4, Math.Min(mountain + arch.A, 1)), n3.v,
+            // All or nothing: a last few per cent of a tableland is a kerb running over the hills.
+            level * Smoothstep(0.08, 0.45, level) * raised.Table);
+    }
+
+    /// <summary>The slow noise whose gradient bends the detail lattices.</summary>
+    private Vec3 WarpAt(Vec3 dir)
+    {
+        float[] cell = new float[3], frac = new float[3];
+        ContinuousTerrain.WarpAnchor(dir, _detailFrequency, _planet.Options.Seed, cell, frac);
+        var n = Noised(cell[0], cell[1], cell[2], frac[0], frac[1], frac[2]);
+        return new Vec3(n.dx, n.dy, n.dz);
+    }
+
+    /// <summary>
+    /// Elevation from the octaves that place the coastline: tectonic base, detail, mountains.
+    /// <paramref name="damp"/> is how far their slope has worn down the finer ones,
+    /// <paramref name="broad"/> the same elevation from the largest of them alone.
+    /// </summary>
+    private double CoastElevation(Vec3 dir, double baseElev, in Country k, Vec3 bend, double octaves, out double damp, out double broad)
+    {
+        ContinuousTerrain.ComputeAnchors(dir, _detailFrequency, _planet.Options.Seed,
+            out float[] cell, out float[] frac, out _, out _);
+
         // Float, not double, for everything that feeds the lattice. The GPU accumulates dq through
-        // 26 doublings in float, so by the fine octaves its coordinate has ~1e-4 of resolution and
+        // its doublings in float, so by the fine octaves its coordinate has ~1e-4 of resolution and
         // the low bits of the anchor fraction are simply gone. Computing this more accurately on
         // the CPU produces a *different* landscape -- correct arithmetic, wrong answer -- and props
         // placed by it would sit metres off the ground the player walks on. Parity beats precision.
-        float dqx = (float)(x * _detailFrequency), dqy = (float)(y * _detailFrequency), dqz = (float)(z * _detailFrequency);
-        double sum = 0, dsx = 0, dsy = 0, dsz = 0, damp = 1;
+        float qx = (float)(bend.X * Landforms.CoastWarp), qy = (float)(bend.Y * Landforms.CoastWarp),
+              qz = (float)(bend.Z * Landforms.CoastWarp);
+        double low = 0, peaks = 0, largeLow = 0, largePeaks = 0, dsx = 0, dsy = 0, dsz = 0, crest = 1;
+        double size = PlanetRadiusMeters / _detailFrequency;
+        damp = 1;
+        for (int i = 0; i < _coastOctaves; i++)
+        {
+            double w = Math.Clamp(octaves - i, 0, 1);
+            if (w <= 0) break;
+            var n = Noised(cell[i * 3], cell[i * 3 + 1], cell[i * 3 + 2], frac[i * 3] + qx, frac[i * 3 + 1] + qy, frac[i * 3 + 2] + qz);
+            // Erosion-shaped: the accumulated gradient damps later octaves, so slopes are smooth and
+            // crests crisp.
+            dsx += n.dx * _amplitudes[i] * 0.25;
+            dsy += n.dy * _amplitudes[i] * 0.25;
+            dsz += n.dz * _amplitudes[i] * 0.25;
+            damp = 1 / (1 + dsx * dsx + dsy * dsy + dsz * dsz);
+            double ax = Math.Abs(n.v), r = Math.Max(1 - 1.9 * ax, 0);
+            low += _amplitudes[i] * w * (1 - 2 * ax) * damp;
+            peaks += _octaveShape[i * 4] * w * r * r * crest;
+            if (size >= Landforms.BroadCell) (largeLow, largePeaks) = (low, peaks);
+            size *= 0.5;
+            crest = Math.Clamp(r * r * 2.2, 0, 1);
+            (qx, qy, qz) = RotateOctaveF(qx * 2, qy * 2, qz * 2);
+        }
+
+        double valley = _rivers.Sample(dir).R, openness = Landforms.Openness(valley);
+        double tectonic = baseElev - 0.05 * valley;
+        double relief = 0.5 * _detailAmplitude * k.CoastAmplitude * openness, range = _mountains * k.Massif * openness;
+        double Whole(double l, double p)
+        {
+            double e = tectonic + l * relief;
+            return e + p * range * Smoothstep(-0.003, 0.012, e);
+        }
+        broad = Whole(largeLow, largePeaks);
+        return Whole(low, peaks);
+    }
+
+    /// <summary>
+    /// The octaves too fine to place the coast, as the seabed and the back of the beach see them.
+    /// <paramref name="wobble"/> is what the coarsest of them do to the waterline.
+    /// </summary>
+    private double ShoreNoise(Vec3 dir, Vec3 bend, double octaves, out double wobble)
+    {
+        ContinuousTerrain.ComputeAnchors(dir, _detailFrequency, _planet.Options.Seed,
+            out float[] cell, out float[] frac, out _, out _);
+        float qx = (float)(bend.X * Landforms.CoastWarp), qy = (float)(bend.Y * Landforms.CoastWarp),
+              qz = (float)(bend.Z * Landforms.CoastWarp);
+        double sum = 0;
+        wobble = 0;
+        for (int i = 0; i < ContinuousTerrain.MaxOctaves; i++)
+        {
+            double w = Math.Clamp(octaves - i, 0, 1);
+            if (w <= 0) break;
+            if (i >= _coastOctaves)
+            {
+                double n = GradientNoise(cell[i * 3], cell[i * 3 + 1], cell[i * 3 + 2],
+                                         frac[i * 3] + qx, frac[i * 3 + 1] + qy, frac[i * 3 + 2] + qz);
+                sum += _amplitudes[i] * w * (1 - 2 * Math.Abs(n));
+                wobble += _octaveShape[i * 4 + 2] * w * n;
+            }
+            (qx, qy, qz) = RotateOctaveF(qx * 2, qy * 2, qz * 2);
+        }
+        return sum * 0.5 * _detailAmplitude;
+    }
+
+    /// <summary>Height of the tablelands at a point, metres.</summary>
+    private double Tableland(in Country k, in Ground g, double openness, double finest)
+    {
+        double keep = Smoothstep(0.35, 1.0, openness) * k.Level * (1 + 0.6 * k.Strata) * _cliffs;
+        if (keep <= 0) return 0;
+        const double full = Landforms.TableHeight * Landforms.ReferenceUnitMeters;
+        double lower = (k.Table - Landforms.TableOnset) / k.TableSlope + g.Scarp;
+        double upper = (k.Table - Landforms.TableOnset - Landforms.TableTier) / k.TableSlope + 0.7 * g.Scarp;
+        double gorge = Math.Abs(k.Canyon) / k.CanyonSlope - 170 + 0.5 * g.Scarp;
+        double up = 0;
+        if (lower > -400) up += Cliff(0.6 * full * keep, Math.Min(lower, gorge), Math.Min(lower, gorge), g, k.Soft, finest, out _);
+        if (upper > -400) up += Cliff(0.4 * full * keep, Math.Min(upper, gorge - 260), Math.Min(upper, gorge - 260), g, k.Soft, finest, out _);
+        return up;
+    }
+
+    /// <summary>
+    /// The profile of a cliff <paramref name="height"/> metres tall, <paramref name="inside"/> metres
+    /// behind its foot: a face cut into buttresses and gullies, over a slope of fallen rock that
+    /// starts <paramref name="apron"/> metres back and stands highest below the gullies that feed it.
+    /// Never steeper than ground whose smallest features are <paramref name="finest"/> metres can
+    /// show: from afar a sheerer one breaks up into teeth.
+    /// </summary>
+    private static double Cliff(double height, double inside, double apron, in Ground g, double soft, double finest, out double face)
+    {
+        face = 0;
+        if (height < 0.5 || (inside < -80 && apron <= 0)) return 0;
+        double run = Math.Max(height * Lerp(Math.Clamp(0.32 + 0.4 * g.Crown, 0.22, 0.45), 1.5, soft), Math.Max(6, 1.3 * finest));
+        double cut = Math.Min(g.Notch * Math.Min(1, height / 60), Math.Max(apron, 0));
+        // Gullies open upwards: a face whose outline is the same at every height looks extruded.
+        double t = Smoothstep(0, 1, (inside + 0.6 * cut) / run);
+        t = Smoothstep(0, 1, (inside + cut * (0.55 + 0.9 * t)) / run);
+        double wall = height * t;
+        face = 4 * t * (1 - t) * (1 - 0.7 * soft);
+        double bed = wall / 13.0;
+        wall = Lerp(wall, (Math.Floor(bed) + Smoothstep(0.3, 0.7, bed - Math.Floor(bed))) * 13.0,
+                    0.75 * face * Math.Clamp(26 * run / (height * finest) - 0.3, 0, 1));
+
+        double scree = Math.Min(0.60 * Math.Max(Math.Min(apron, inside + 40) + Math.Max(-cut, 0), 0),
+                                height * Math.Clamp(0.22 + 0.5 * soft + 0.012 * Math.Max(-cut, 0), 0, 0.8));
+        scree = Math.Min(scree, 0.8 * Math.Max(apron, 0));
+        if (scree > wall) { face *= 0.2; return scree; }
+        return wall;
+    }
+
+    /// <summary>Beds of rock: benches with cliffs between, every <paramref name="step"/> metres.</summary>
+    private static double Strata(double z, double step)
+    {
+        double s = z / step, bed = Math.Floor(s), f = s - bed;
+        // A hard bed over a soft one: the bench, a slope of debris, then the cliff. No two beds are
+        // equally hard, or the hillsides turn into a flight of stairs.
+        double hard = bed * 0.618034;
+        hard -= Math.Floor(hard);
+        hard = 0.1 + 0.9 * hard * hard;
+        double climb = Lerp(f, 0.22 * f + 0.28 * Smoothstep(0.35, 0.80, f) + 0.50 * Smoothstep(0.72, 0.92, f), hard);
+        return (bed + climb) * step;
+    }
+
+    private static double SoftMax(double a, double b, double k)
+    {
+        double h = Math.Clamp(0.5 + 0.5 * (a - b) / k, 0, 1);
+        return Lerp(b, a, h) + k * h * (1 - h);
+    }
+
+    private double DuneHeight(Vec3 dir, double finest)
+    {
+        Landforms.ComputeDuneAnchors(dir, _planet.Options.Seed, out float[] cell, out float[] frac);
+        double eq = Math.Max(Math.Sqrt(dir.X * dir.X + dir.Y * dir.Y), 1e-5);
+        double ex = -dir.Y / eq, ey = dir.X / eq;
+        double sum = 0;
+        for (int i = 0; i < Landforms.Dunes.Length; i++)
+        {
+            var dune = Landforms.Dunes[i];
+            double w = Math.Clamp(Math.Log2(dune.Cell / finest), 0, 1);
+            if (w <= 0) break;
+            var n = Noised(cell[i * 3], cell[i * 3 + 1], cell[i * 3 + 2], frac[i * 3], frac[i * 3 + 1], frac[i * 3 + 2]);
+            // Crests are the noise's zero lines. Which side of one is downwind follows from the
+            // slope along the wind; the slip face there is short, the windward slope long.
+            double along = (n.dx * ex + n.dy * ey) / Math.Max(Math.Sqrt(n.dx * n.dx + n.dy * n.dy + n.dz * n.dz), 1e-4);
+            double lee = Math.Clamp(n.v * along * 40, -1, 1) * Math.Min(1, 1.6 * Math.Abs(along));
+            double width = Lerp(dune.Windward, dune.Slip, 0.5 + 0.5 * lee);
+            sum += w * dune.Height * Math.Pow(Math.Max(1 - Math.Abs(n.v) / width, 0), 1.25);
+        }
+        return sum;
+    }
+
+    /// <summary>
+    /// Gullies: stripes of waves lying across <paramref name="side"/>, which holds the direction
+    /// along the contour times the wavenumber. Each lattice corner carries its own wave train and
+    /// they are blended, so stripes bend with the slope, join and end. Returns the blended phase as
+    /// (cos, sin).
+    /// </summary>
+    private static (double c, double s) Rills(float cbx, float cby, float cbz, float x, float y, float z,
+                                              double sx, double sy, double sz)
+    {
+        float ix = MathF.Floor(x), iy = MathF.Floor(y), iz = MathF.Floor(z);
+        float fx = x - ix, fy = y - iy, fz = z - iz;
+        double ux = fx * fx * fx * (fx * (fx * 6 - 15) + 10);
+        double uy = fy * fy * fy * (fy * (fy * 6 - 15) + 10);
+        double uz = fz * fz * fz * (fz * (fz * 6 - 15) + 10);
+        double c = 0, s = 0;
+        for (int i = 0; i < 8; i++)
+        {
+            int ox = i & 1, oy = (i >> 1) & 1, oz = i >> 2;
+            var j = Hash3(Mod(cbx + ix + ox, PeriodF), Mod(cby + iy + oy, PeriodF), Mod(cbz + iz + oz, PeriodF));
+            double phase = (fx - ox - 0.45 * j.x) * sx + (fy - oy - 0.45 * j.y) * sy + (fz - oz - 0.45 * j.z) * sz;
+            double w = (ox == 1 ? ux : 1 - ux) * (oy == 1 ? uy : 1 - uy) * (oz == 1 ? uz : 1 - uz);
+            c += w * Math.Cos(phase);
+            s += w * Math.Sin(phase);
+        }
+        double m = Math.Sqrt(0.9 * (c * c + s * s) + 0.1);
+        return (c / m, s / m);
+    }
+
+    /// <summary>
+    /// The ground inland, away from the coast: broad relief, mountain ridges, isolated hills, and the
+    /// gullies running water has cut into all of them.
+    /// </summary>
+    private Ground GroundAt(Vec3 dir, in Country k, Vec3 bend, double octaves)
+    {
+        ContinuousTerrain.ComputeAnchors(dir, _detailFrequency, _planet.Options.Seed,
+            out float[] cell, out float[] frac, out _, out _);
+        float qx = (float)(bend.X * Landforms.GroundWarp), qy = (float)(bend.Y * Landforms.GroundWarp),
+              qz = (float)(bend.Z * Landforms.GroundWarp);
+
+        double unit = _reliefScale * PlanetRadiusMeters, rel = unit / Landforms.ReferenceUnitMeters;
+        double relief = 0.5 * _detailAmplitude * k.Amplitude * unit, peaks = _mountains * k.Massif * unit;
+        double perMeter = _detailFrequency / PlanetRadiusMeters;   // lattice cells per metre, this octave
+        double cut = Math.Max(k.Mountain + k.Badland + k.Valley, 1e-4);
+        double sharp = (k.Mountain + 0.5 * k.Badland) / cut;
+        double onset = (0.40 * k.Mountain + 0.14 * k.Badland + 0.035 * k.Valley) / cut + 1e-3;
+
+        double height = 0, scarp = 0, notch = 0, crag = 0, crown = 0, bay = 0, stack = -1000, steepness = 0, crease = 1e6, broad = 0;
+        double dsx = 0, dsy = 0, dsz = 0, damp = 1, crest = 1, floor = 1;
+        // The slope so far and the vertical, both in the current octave's rotated lattice frame.
+        (double x, double y, double z) g = (0, 0, 0), up = (dir.X, dir.Y, dir.Z);
 
         for (int i = 0; i < ContinuousTerrain.MaxOctaves; i++)
         {
             double w = Math.Clamp(octaves - i, 0, 1);
             if (w <= 0) break;
+            float cbx = cell[i * 3], cby = cell[i * 3 + 1], cbz = cell[i * 3 + 2];
+            float px = frac[i * 3] + qx, py = frac[i * 3 + 1] + qy, pz = frac[i * 3 + 2] + qz;
+
+            double depth = (_octaveCarve[i * 4] * k.Mountain + _octaveCarve[i * 4 + 1] * k.Badland
+                          + _octaveCarve[i * 4 + 2] * k.Valley) * rel * w;
+            if (depth > 0 && i > 0)
+            {
+                // Water runs straight down the slope the coarser octaves made, so the stripes lie
+                // along it; each octave then tilts the ground for the next, and side valleys join
+                // their trunk at an angle.
+                double du = g.x * up.x + g.y * up.y + g.z * up.z;
+                double tx = g.x - up.x * du, ty = g.y - up.y * du, tz = g.z - up.z * du;
+                double slope = Math.Sqrt(tx * tx + ty * ty + tz * tz);
+                double inv = 1 / Math.Max(slope, 1e-6);
+                double sx = (up.y * tz - up.z * ty) * inv, sy = (up.z * tx - up.x * tz) * inv, sz = (up.x * ty - up.y * tx) * inv;
+                var (c, s) = Rills(cbx, cby, cbz, px, py, pz, sx * Landforms.RillWave, sy * Landforms.RillWave, sz * Landforms.RillWave);
+                double steep = slope / 1.3, wet = Smoothstep(0, onset, slope);
+                // Gullies start some way below a crest. Right on one the slope turns about within a few
+                // metres, and stripes that followed it round would crack the ground.
+                depth *= wet / (1 + steep * steep * steep * steep) * floor * Smoothstep(0, 0.32, crease * perMeter);
+                // Two half-angle curves: one pointed at the crest and round in the valley, one the
+                // other way about.
+                double a = Math.Sqrt(0.508 - 0.5 * c), b = Math.Sqrt(0.508 + 0.5 * c);
+                double shape = sharp * (1.273 - 2 * a) + (1 - sharp) * (2 * b - 1.273);
+                double slant = -0.5 * s * (sharp / a + (1 - sharp) / b) * Landforms.RillWave * depth * perMeter;
+                height += depth * shape;
+                g = (g.x + sx * slant, g.y + sy * slant, g.z + sz * slant);
+                // Valley floors fill with what the slopes shed: no more cutting there.
+                floor *= Lerp(1, Smoothstep(-0.75, 0.1, shape), 0.75 * wet);
+                crease = Math.Min(crease, (Math.Min(a, b) + 0.6 * (1 - wet)) * 2 / (Landforms.RillWave * perMeter));
+            }
 
             double nx;
+            Noise n = default;
             if (i < ErosionOctaves)
             {
-                var n = Noised(anchorCell[i * 3], anchorCell[i * 3 + 1], anchorCell[i * 3 + 2],
-                               anchorFrac[i * 3] + dqx, anchorFrac[i * 3 + 1] + dqy, anchorFrac[i * 3 + 2] + dqz);
+                n = Noised(cbx, cby, cbz, px, py, pz);
                 dsx += n.dx * _amplitudes[i] * 0.25;
                 dsy += n.dy * _amplitudes[i] * 0.25;
                 dsz += n.dz * _amplitudes[i] * 0.25;
@@ -199,15 +619,59 @@ public sealed class SurfaceQuery
             }
             else
             {
-                nx = GradientNoise(anchorCell[i * 3], anchorCell[i * 3 + 1], anchorCell[i * 3 + 2],
-                                   anchorFrac[i * 3] + dqx, anchorFrac[i * 3 + 1] + dqy, anchorFrac[i * 3 + 2] + dqz);
+                // Fine octaves inherit the damping but skip the derivative algebra (roughly half the
+                // cost, and nothing downstream needs their slope).
+                nx = GradientNoise(cbx, cby, cbz, px, py, pz);
             }
 
-            sum += _amplitudes[i] * w * Lerp(nx, 1 - 2 * Math.Abs(nx), ridge) * damp;
-            (dqx, dqy, dqz) = RotateOctaveF(dqx * 2, dqy * 2, dqz * 2);
+            // Rounded where the noise crosses zero: a perfectly sharp crest there runs for
+            // kilometres as a ruled line, and it is the gullies' place to sharpen it. Rounded further
+            // where the detail asked for is too coarse for the crest, as in the shader.
+            double blunt = 0.6 * Math.Pow(2, i - octaves);
+            double ax = Math.Sqrt(nx * nx + Landforms.CrestRound + blunt * blunt), da = -nx / ax;
+            double r = Math.Max(1 - 1.9 * ax, 0), a0 = _amplitudes[i] * relief * w * damp * (i < 2 ? 1 : k.Broken);
+            double pk = _octaveShape[i * 4] * _octaveForm[i * 4] * peaks * w * crest;
+            height += a0 * Lerp(nx, 1 - 2 * ax, k.Ridge) + pk * r * r;
+            double dv = a0 * Lerp(1, 2 * da, k.Ridge) + pk * 3.8 * r * da;
+            crest = Math.Clamp(r * r * 2.2, 0, 1);
+            crease = Math.Min(crease, (ax + 0.3 * (1 - Math.Max(k.Ridge, k.Massif))) / perMeter);
+
+            double form = _octaveForm[i * 4 + 3] * w;
+            if (i < _coastOctaves)
+            {
+                double h = Math.Clamp((nx - 0.20) / 0.34, 0, 1), hill = form * k.Hills * rel;
+                height += hill * h * h * (3 - 2 * h);
+                dv += hill * 6 * h * (1 - h) / 0.34;
+            }
+            else if (form > 0)
+            {
+                stack = Math.Max(stack, form * (nx - 0.33) - 200 * (1 - w));
+            }
+            if (i < ErosionOctaves)
+            {
+                g = (g.x + n.dx * dv * perMeter, g.y + n.dy * dv * perMeter, g.z + n.dz * dv * perMeter);
+                double rise = g.x * up.x + g.y * up.y + g.z * up.z;
+                steepness = Math.Sqrt(Math.Max(g.x * g.x + g.y * g.y + g.z * g.z - rise * rise, 0));
+            }
+
+            double edge = Math.Sqrt(nx * nx + 0.012) - 0.25;   // narrow inward, broad outward
+            scarp += _octaveShape[i * 4 + 1] * w * edge;
+            notch += _octaveCarve[i * 4 + 3] * w * edge;
+            crag += _octaveShape[i * 4 + 3] * w * (0.5 - 2 * Math.Abs(nx));
+            crown += _octaveForm[i * 4 + 1] * w * nx;
+            bay += _octaveForm[i * 4 + 2] * w * nx;
+            if (perMeter * Landforms.BroadCell <= 1) broad = height;
+
+            g = Rotate(g);
+            up = Rotate(up);
+            perMeter *= 2;
+            (qx, qy, qz) = RotateOctaveF(qx * 2, qy * 2, qz * 2);
         }
-        return sum * 0.5 * _detailAmplitude;
+        return new Ground(height, scarp, notch, crag, crown, bay, stack, steepness, height - broad);
     }
+
+    private static (double, double, double) Rotate((double x, double y, double z) v)
+        => ContinuousTerrain.RotateOctave(v.x, v.y, v.z);
 
     // Must match OCT_ROT in the shaders (column-major there, so this is m*v with the same columns).
     private static (float, float, float) RotateOctaveF(float x, float y, float z)

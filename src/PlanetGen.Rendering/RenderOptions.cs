@@ -1,4 +1,5 @@
-﻿using PlanetGen.Core.Maths;
+﻿using PlanetGen.Core.Civilization;
+using PlanetGen.Core.Maths;
 using SkiaSharp;
 
 namespace PlanetGen.Rendering;
@@ -103,7 +104,10 @@ public sealed class RenderOptions
     /// <summary>The renderer draws the first four. Default: one moon like Earth's.</summary>
     public List<MoonOptions> Moons { get; set; } = new() { new MoonOptions() };
 
-    /// <summary>Condition of the sea: what weather will drive.</summary>
+    /// <summary>Clouds, rain, snow, fog and thunder.</summary>
+    public WeatherOptions Weather { get; set; } = new();
+
+    /// <summary>Condition of the sea. Its wind and waves are the weather's while <see cref="WeatherOptions.DrivesSea"/> is on.</summary>
     public SeaState Sea { get; set; } = new();
 
     /// <summary>Where the ocean stops behaving like deep water: the shoreline's depth zones.</summary>
@@ -170,6 +174,15 @@ public sealed class RenderOptions
     /// <summary>Draw the scattered props (trees, rocks) near the camera.</summary>
     public bool ShowProps { get; set; } = true;
 
+    /// <summary>Caves, with their mouths cut into the terrain.</summary>
+    public bool ShowCaves { get; set; } = true;
+
+    /// <summary>Rivers, lakes, roads, fields and towns on the ground of the surface view.</summary>
+    public bool ShowWorkedLand { get; set; } = true;
+
+    /// <summary>Everything that moves about on them: carts, travellers, townspeople, cattle, ships and boats.</summary>
+    public bool ShowTraffic { get; set; } = true;
+
     /// <summary>False-colour the terrain by which height-pyramid level served each pixel.</summary>
     public bool ShowLodLevels { get; set; }
 
@@ -205,6 +218,39 @@ public sealed class RenderOptions
     /// </summary>
     public double SurfaceRelief { get; set; } = 2.5;
 
+    /// <summary>
+    /// Height of the mountain massifs, as a multiple of the default. They stand in distinct ranges
+    /// with plains between, so this raises the ranges and leaves the plains alone.
+    /// </summary>
+    public double MountainRelief { get; set; } = 1.0;
+
+    /// <summary>
+    /// Height of the tablelands, as a multiple of the default. Where one meets the sea its edge is
+    /// a cliff, inland it is an escarpment; at 0 every coast is a beach.
+    /// </summary>
+    public double CliffRelief { get; set; } = 1.0;
+
+    /// <summary>
+    /// Depth of the gullies and valleys running water has cut, as a multiple of the default. At 0
+    /// mountainsides are smooth and ridges have no spurs.
+    /// </summary>
+    public double ErosionRelief { get; set; } = 1.0;
+
+    /// <summary>
+    /// Relief of the country between the ranges -- valleys, escarpments, isolated hills, dunes -- as
+    /// a multiple of the default. Some of it stays calm at any setting.
+    /// </summary>
+    public double LowlandRelief { get; set; } = 1.0;
+
+    /// <summary>
+    /// How large the features in the photographed rock are drawn, as a multiple of the size at which
+    /// the photograph matches the screen's resolution.
+    /// </summary>
+    public double RockTextureSize { get; set; } = 1.0;
+
+    /// <summary>How deeply the photographed rock's own relief is lit, 0 = colour only.</summary>
+    public double RockTextureRelief { get; set; } = 1.0;
+
     // ---- lighting ----
     /// <summary>Strength of local terrain hill shading, 0..1.</summary>
     public double HillshadeStrength { get; set; } = 0.6;
@@ -236,7 +282,7 @@ public sealed class RenderOptions
 
     /// <summary>
     /// The world's time transport: while true, the clock advances at <see cref="ClockSpeed"/> x
-    /// real time and everything else time-based (waves now, weather later) runs; false freezes
+    /// real time and everything else time-based (waves, weather, traffic) runs; false freezes
     /// the whole world in place.
     /// </summary>
     public bool ClockRunning { get; set; } = true;
@@ -335,6 +381,21 @@ public sealed class RenderOptions
     /// <summary>Minimum accumulated discharge for a stream to be drawn at all.</summary>
     public double RiverThreshold { get; set; } = 0.35;
 
+    /// <summary>Mark towns and cities on the maps.</summary>
+    public bool ShowSettlements { get; set; }
+
+    /// <summary>Draw the road network on the maps.</summary>
+    public bool ShowRoads { get; set; }
+
+    /// <summary>Draw the shipping routes between ports on the maps.</summary>
+    public bool ShowSeaLanes { get; set; }
+
+    /// <summary>Draw the borders between realms on the maps.</summary>
+    public bool ShowRealms { get; set; }
+
+    /// <summary>How the planet is settled.</summary>
+    public CivilizationOptions Civilization { get; set; } = new();
+
     /// <summary>Outline the land/sea boundary.</summary>
     public bool ShowCoastline { get; set; } = true;
 
@@ -379,7 +440,9 @@ public sealed class RenderOptions
         var copy = (RenderOptions)MemberwiseClone();
         copy.Moons = Moons.Select(m => m.Clone()).ToList();   // the list is mutable state, not config
         copy.Sea = Sea.Clone();
+        copy.Weather = Weather.Clone();
         copy.Ocean = Ocean.Clone();
+        copy.Civilization = Civilization.Clone();
         return copy;
     }
 }

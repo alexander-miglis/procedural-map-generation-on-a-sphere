@@ -217,9 +217,15 @@ src/PlanetGen.Core        generation — no rendering dependency
   Maths/                  Vec3, seeded PRNG, 3D simplex noise
   Geometry/               Delaunator port, SphereMesh
   Generation/             PlanetOptions, and the pipeline as partials of Planet
+  Civilization/           realms, settlements, roads and sea lanes, planned on the mesh
+  Landscape/              the same at ground level: rivers, canals, carriageways, fields
+  Landscape/Towns/        street plans, walls, quays and buildings of each town
 src/PlanetGen.Rendering   SkiaSharp renderer, projections, palettes, presets
-src/PlanetGen.App         interactive WinForms app
+  Medieval/               buildings, ships, carts and people, modelled in code
+  Caves/                  where caves are and what shape they have
+src/PlanetGen.App         interactive WinForms app and the OpenGL surface view
 src/PlanetGen.Cli         headless PNG renderer
+tools/                    asset preparation, golden pictures, camera and cave checks
 ```
 
 `PlanetGen.Core` targets `net10.0` and has no package dependencies, so the generator can be reused
@@ -500,9 +506,9 @@ however the fractal detail falls.
   diagnostic colour modes still use the polygon renderer.
 - **Surface view is a vista, not a walk**: no collision. A quadtree mesh engine is the road past
   that.
-- **River banks at extreme zoom** are limited by the smoothed polyline resolution (roughly
-  kilometre-scale chords), so vector river width is capped and the baked valley carries the scale
-  beyond that. Rivers appear in the surface view as carved, tinted valleys, not open water.
+- **River banks at extreme zoom on the globe** are limited by the smoothed polyline resolution
+  (roughly kilometre-scale chords), so vector river width is capped and the baked valley carries the
+  scale beyond that. In the surface view the rivers are traced again on the ground.
 - Detail perturbs elevation, and temperature through the lapse rate, but not moisture — so a small
   area at extreme zoom tends towards a single biome.
 
@@ -533,6 +539,68 @@ Terrain archetypes, one exemplar each — same planet, same seed, same shader:
 
 The interactive app stays responsive by generating on a background thread, debouncing slider
 changes, and dropping per-edge overlays while you drag.
+
+## The settled world
+
+The surface view is inhabited: walled towns, ports, villages and lone farms, with roads, bridges,
+canals and shipping between them. All of it follows from the seed and the ground, and nothing is
+stored. The *Places* section of the panel lists cities, ports, river towns, lakes, volcanoes and
+islands, and finds the nearest cave.
+
+### Planned from afar, built from near
+
+The work is split by distance, because a planet's worth of streets would never fit in memory.
+
+- **On the mesh, once per planet** (`Civilization`): where people can feed themselves, where a
+  harbour or a river makes a town worth having, which realm it belongs to, and which towns trade.
+  Every site is checked against the ground that will really be drawn, since the drawn coast can lie
+  tens of kilometres from the mesh's.
+- **On the ground, when the camera comes near** (`SettledLand.Around`): the bends of the river, the
+  line of the road, the street plan and the hedges. Each piece is a pure function of the seed and the
+  place, so it does not matter which way you came, and leaving and returning changes nothing.
+- **Traffic is a function of the clock.** A cart's position is worked out from the time, not carried
+  from frame to frame, so there is nothing to simulate while nobody is looking.
+
+Seed 12345 at 120,000 regions has about 6,000 settlements, 1,050 lakes and 11,400 islands. The plan
+takes several seconds and runs in the background; the bare land is shown until it is ready.
+
+### Water
+
+- **Rivers** rise in the mountains and are routed along the valley floor by a path search that makes
+  leaving it expensive. They swing where the land is flat, run straight and rough where it is steep,
+  and are cut into the terrain together with their banks and flood plain.
+- **Lakes** lie in hollows along them, at the river's own level.
+- **Canals** come in two sorts: a side cut past a river town's bend, and a link from an inland town to
+  the nearest navigable water. Water does not climb, so each is a flight of level pounds with locks
+  between, and the gates open when a boat arrives.
+
+### Roads, towns and farms
+
+- **Roads** avoid steep ground, share the way where two run side by side, and cross water where it is
+  narrow. Up to a certain width a crossing gets a bridge; beyond it, a ferry.
+- **Towns** grow from the roads that meet there: a market, a church, burgage plots along the streets,
+  a wall and gates round the richer ones, quays and jetties where there is deep enough water.
+- **Farmland** surrounds the towns and the scattered farms, in strips and hedged fields whose crops
+  depend on the climate. Many of the larger islands have a fishing hamlet with boats on the beach.
+
+### Islands, volcanoes and caves
+
+- **Landmarks** (`LandmarkField`) add shapes the tectonic mesh is too coarse for: islands from under a
+  hundred metres to over a hundred kilometres across, atolls, cones and shield volcanoes from extinct
+  to erupting. They are placed large to small, and each is tested against the ground with the larger
+  ones already standing.
+- **Caves** are of six kinds: hillside, sea cave, gorge, limestone, sinkhole and lava tube. They can be
+  walked into. The terrain is a height field and cannot overhang, so it is cut away inside the mouth
+  and the passage is a mesh of its own. `tools/cave-check` measures how well caves fit the drawn
+  ground; run without arguments, it lists its modes.
+
+### Two copies of the ground
+
+The graphics card draws the terrain, and the processor needs the same heights to put a church on it.
+So the height function exists twice, in GLSL and in C# (`SurfaceQuery`, `LandmarkField`,
+`Earthwork`). **Change one and you must change the other.** Set `PLANETGEN_PARITY=1` and run
+`PlanetGen --probe-backend report.txt surface shot.png 1280 720 120000 100 12345 <lat> <lon>
+<heading> <pitch> <eye>` to have the report compare the two at that place.
 
 ## Credit
 

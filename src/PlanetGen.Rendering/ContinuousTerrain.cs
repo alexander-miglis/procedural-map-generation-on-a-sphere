@@ -214,7 +214,7 @@ public static class ContinuousTerrain
             float ridge = clamp(ridged * (0.4 + 0.9 * highland), 0.0, 1.0);
 
             // Rivers keep their channels open: damp the detail along the corridor and carve down.
-            float suppress = (1.0 - 0.75 * valley) * rough;
+            float suppress = (1.0 - 0.70 * smoothstep(0.10, 0.45, valley) - 0.26 * smoothstep(0.35, 0.52, valley)) * rough;
             float dRaw = detailAt(delta, ridge);
             float elev = baseElev + dRaw * suppress - riverCarve * valley;
 
@@ -421,22 +421,6 @@ public static class ContinuousTerrain
         anchorCell = new float[MaxOctaves * 3];
         anchorFrac = new float[MaxOctaves * 3];
 
-        double seedBase = (seed & 0xFFFF) * 0.61803398874989;
-
-        void Anchor(double x, double y, double z, double frequency, int octave, float[] cells, float[] fracs, int offset)
-        {
-            Span<double> c = stackalloc double[] { x, y, z };
-            for (int j = 0; j < 3; j++)
-            {
-                double a = c[j] * frequency + seedBase * (13.7 + octave * 7.13 + j * 3.9);
-                double cell = Math.Floor(a);
-                double wrapped = cell % Period;
-                if (wrapped < 0) wrapped += Period;
-                cells[offset + j] = (float)wrapped;
-                fracs[offset + j] = (float)(a - cell);
-            }
-        }
-
         // Each octave lives on a rotated copy of the lattice (the shaders rotate their deltas the
         // same way). Without this, ridged noise puts crests along the shared grid: gradient noise
         // is exactly zero at every lattice corner, and 1-2|n| turns those zeros into ridge lines.
@@ -444,14 +428,38 @@ public static class ContinuousTerrain
         double f = detailFrequency;
         for (int i = 0; i < MaxOctaves; i++)
         {
-            Anchor(cx, cy, cz, f, i, anchorCell, anchorFrac, i * 3);
+            Anchor(cx, cy, cz, f, seed, i, anchorCell, anchorFrac, i * 3);
             (cx, cy, cz) = RotateOctave(cx, cy, cz);
             f *= 2;
         }
 
         maskCell = new float[3];
         maskFrac = new float[3];
-        Anchor(camera.X, camera.Y, camera.Z, detailFrequency * 0.35, MaxOctaves, maskCell, maskFrac, 0);
+        WarpAnchor(camera, detailFrequency, seed, maskCell, maskFrac);
+    }
+
+    /// <summary>The low-frequency mask's coordinates alone, for callers that need no octaves yet.</summary>
+    internal static void WarpAnchor(Vec3 camera, double detailFrequency, int seed, float[] cell, float[] frac)
+        => Anchor(camera.X, camera.Y, camera.Z, detailFrequency * 0.35, seed, MaxOctaves, cell, frac, 0);
+
+    /// <summary>
+    /// One lattice coordinate at the given frequency, split into the wrapped integer cell and the
+    /// fraction inside it. <paramref name="salt"/> offsets each layer so none repeats another.
+    /// </summary>
+    internal static void Anchor(double x, double y, double z, double frequency, int seed, int salt,
+                                float[] cells, float[] fracs, int offset)
+    {
+        double seedBase = (seed & 0xFFFF) * 0.61803398874989;
+        Span<double> c = stackalloc double[] { x, y, z };
+        for (int j = 0; j < 3; j++)
+        {
+            double a = c[j] * frequency + seedBase * (13.7 + salt * 7.13 + j * 3.9);
+            double cell = Math.Floor(a);
+            double wrapped = cell % Period;
+            if (wrapped < 0) wrapped += Period;
+            cells[offset + j] = (float)wrapped;
+            fracs[offset + j] = (float)(a - cell);
+        }
     }
 
     /// <summary>
@@ -461,7 +469,7 @@ public static class ContinuousTerrain
     /// version rotated by exactly 90 degrees -- R^4 = I -- which re-aligned every fourth octave
     /// and let ridged crests reinforce into a visible world-space grid.)
     /// </summary>
-    private static (double x, double y, double z) RotateOctave(double x, double y, double z)
+    internal static (double x, double y, double z) RotateOctave(double x, double y, double z)
         => (0.62161 * x - 0.78333 * y,
             0.64647 * x + 0.51305 * y - 0.56464 * z,
             0.44229 * x + 0.35101 * y + 0.82534 * z);

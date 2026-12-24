@@ -1,7 +1,7 @@
 namespace PlanetGen.Rendering;
 
 /// <summary>
-/// The condition of the sea: what the weather system will eventually drive.
+/// The condition of the sea. The weather sets its wind and waves (see <see cref="Sky.Sea"/>).
 ///
 /// Everything about the ocean's *character* lives here and nothing about its *implementation*, so
 /// a calm morning and a storm front are two values of this class rather than two code paths. The
@@ -165,15 +165,20 @@ public sealed class OceanTuning
     public double FoamLifetime { get; set; } = 5.5;
 
     /// <summary>Seconds wet sand takes to dry.</summary>
-    public double WetSandDryTime { get; set; } = 14;
+    public double WetSandDryTime { get; set; } = 9;
 
     /// <summary>
-    /// How high above still water the wash reaches for a 2 m sea, in metres of elevation, scaled
-    /// by the actual wave height at render time. An elevation rather than a distance: a wave
-    /// climbs until it runs out of energy, so the same run-up covers a broad sheet on a flat
-    /// beach and a narrow collar on a steep one, with no per-beach tuning.
+    /// How high above still water a wave climbs the beach in a 2 m sea, metres, scaled by the actual
+    /// wave height at render time. The beach's gradient (<see cref="Landforms.BeachSlope"/>) turns it
+    /// into distance: half a metre is about nine metres of sand.
     /// </summary>
-    public double MaxRunupHeight { get; set; } = 0.35;
+    public double MaxRunupHeight { get; set; } = 0.5;
+
+    /// <summary>Scales the height of the waves that run in over the last hundred metres.</summary>
+    public double SurfHeight { get; set; } = 1;
+
+    /// <summary>Scales how much white water they leave, on the sea and on the sand.</summary>
+    public double SurfFoam { get; set; } = 1;
 
     public OceanTuning Clone() => (OceanTuning)MemberwiseClone();
 }

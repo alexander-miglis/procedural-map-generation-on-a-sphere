@@ -31,8 +31,24 @@
   
     <ItemGroup>
     <!-- NASA CGI Moon Kit colour map (public domain). -->
+    <Content Include="$(MSBuildThisFileDirectory)..\..\assets\medieval\**">
+      <Link>assets\medieval\%(Filename)%(Extension)</Link>
+      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+    </Content>
     <Content Include="$(MSBuildThisFileDirectory)..\..\assets\nasa-moon\**">
       <Link>assets\nasa-moon\%(Filename)%(Extension)</Link>
+      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+    </Content>
+    <Content Include="$(MSBuildThisFileDirectory)..\..\assets\nature\**">
+      <Link>assets\nature\%(Filename)%(Extension)</Link>
+      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+    </Content>
+  </ItemGroup>
+  <ItemGroup>
+    <!-- Photographed rock surfaces (Poly Haven, CC0), one albedo and one normal+height image per rock
+         type, with their manifest. In git: see assets/README.md. -->
+    <Content Include="$(MSBuildThisFileDirectory)..\..\assets\rock\**">
+      <Link>assets\rock\%(Filename)%(Extension)</Link>
       <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
     </Content>
   </ItemGroup>

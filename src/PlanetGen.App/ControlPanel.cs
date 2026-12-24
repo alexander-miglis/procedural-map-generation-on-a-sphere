@@ -274,6 +274,24 @@ public sealed class ControlPanel
         _flow.Controls.Add(combo);
     }
 
+    /// <summary>A drop-down whose contents the caller fills. <paramref name="chosen"/> runs when somebody picks from it.</summary>
+    public ComboBox Picker(Action chosen)
+    {
+        var combo = new ComboBox
+        {
+            DropDownStyle = ComboBoxStyle.DropDownList,
+            Width = RowWidth,
+            FlatStyle = FlatStyle.Flat,
+            Font = new Font("Segoe UI", 8.75f),
+            MaxDropDownItems = 24,
+            Margin = new Padding(2, 2, 2, 2)
+        };
+        // Committed is by hand only: filling the list does not send anybody anywhere.
+        combo.SelectionChangeCommitted += (_, _) => chosen();
+        _flow.Controls.Add(combo);
+        return combo;
+    }
+
     /// <summary>A row of equally sized buttons.</summary>
     public void Buttons(params (string label, Action action)[] buttons)
     {

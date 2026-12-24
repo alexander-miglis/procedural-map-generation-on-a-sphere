@@ -60,6 +60,12 @@ public sealed partial class Planet
     /// <summary>Accumulated discharge along each side. Rivers are drawn from this.</summary>
     public double[] SideFlow { get; private set; } = Array.Empty<double>();
     public double MaxSideFlow { get; private set; }
+    /// <summary>Triangles where rivers rise, all in high ground.</summary>
+    public int[] RiverSources { get; private set; } = Array.Empty<int>();
+    /// <summary>True for every triangle a river passes through on its way from a source to the sea.</summary>
+    public bool[] TriangleIsRiver { get; private set; } = Array.Empty<bool>();
+    /// <summary>Lakes along the rivers.</summary>
+    public Lake[] Lakes { get; private set; } = Array.Empty<Lake>();
 
     // ---- statistics ----
     public double LandFraction { get; private set; }
@@ -98,6 +104,7 @@ public sealed partial class Planet
         Step("Temperature", planet.AssignTemperature);
         Step("Moisture", planet.AssignMoisture);
         Step("Rivers", planet.AssignRivers);
+        Step("Volcanoes and islands", planet.PlaceLandmarks);
         Step("Biomes", planet.AssignBiomes);
         Step("Shading gradients", planet.ComputeGradients);
 

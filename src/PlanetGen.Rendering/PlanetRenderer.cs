@@ -74,6 +74,8 @@ public static class PlanetRenderer
         // The shader draws its own (detail-refined) coast, which the mesh coastline would contradict.
         if (options.ShowCoastline && !continuous) DrawCoastline(canvas, planet, projection, options, lineScale);
         if (options.ShowRivers) DrawRivers(canvas, planet, projection, options, lineScale);
+        if (options.ShowRealms || options.ShowSeaLanes || options.ShowRoads || options.ShowSettlements)
+            CivilizationOverlay.Draw(canvas, planet, projection, options, lineScale);
         if (options.ShowPlateBoundaries) DrawPlateBoundaries(canvas, planet, projection, options, lineScale);
         if (options.ShowGraticule) DrawGraticule(canvas, projection, options, lineScale);
         if (options.ShowWind) DrawWind(canvas, planet, projection, lineScale);
@@ -364,6 +366,17 @@ public static class PlanetRenderer
             paint.StrokeWidth = (float)widthPx;
             canvas.DrawPath(paths[i], paint);
             paths[i].Dispose();
+        }
+
+        // A lake is a wide place in the river. Its radius is physical, with a floor so that it can
+        // be found on a world map.
+        paint.Style = SKPaintStyle.Fill;
+        foreach (Lake lake in planet.Lakes)
+        {
+            if (globe != null && lake.Position.Dot(toViewer) < minDot) continue;
+            if (!projection.ProjectPoint(lake.Position, out SKPoint at)) continue;
+            double radiusPx = Math.Max(lake.RadiusKm * pxPerKm, (lake.RadiusKm > 3 ? 1.6 : 0.7) * lineScale);
+            canvas.DrawCircle(at, (float)radiusPx, paint);
         }
     }
 

@@ -44,14 +44,15 @@ public sealed class Scatter
     /// scatter only needs to know the biome, whether the ground is dry, and roughly how steep it
     /// is, and those are all settled by the coarse octaves. Asking for the full spectrum costs
     /// about three times as much per prop and moves no tree by a pixel, because the tree's actual
-    /// height comes from the GPU's own height field at draw time.
+    /// height comes from the GPU's own height field at draw time. Zero picks the fewest that still
+    /// put the waterline where it is drawn, so nothing is planted in the surf.
     /// </param>
-    public Scatter(Planet planet, SurfaceQuery surface, double octaves = 6)
+    public Scatter(Planet planet, SurfaceQuery surface, double octaves = 0)
     {
         _planet = planet;
         _surface = surface;
         _seed = planet.Options.Seed;
-        _octaves = octaves;
+        _octaves = octaves > 0 ? octaves : Math.Max(6, surface.ShorelineOctaves);
     }
 
     /// <summary>The cell containing a direction.</summary>
@@ -144,11 +145,14 @@ public sealed class Scatter
         return all;
     }
 
-    /// <summary>Slope and elevation rules: nothing on cliffs, nothing under water.</summary>
+    /// <summary>Slope and shore rules: nothing on cliffs, on the beach or under water.</summary>
     private static bool Accepts(SurfaceSample at, bool isRock)
     {
         if (at.ElevationMeters <= 0) return false;
         if (Biomes.IsWater(at.Biome)) return false;
+        // Nothing roots in sand the sea turns over; on a rocky coast the trees come closer.
+        double clearance = isRock ? 6 : 55 - 35 * at.Rocky;
+        if (at.CoastMeters < clearance) return false;
         double maxSlope = isRock ? 1.4 : 0.6;      // rise/run; ~55 deg for rock, ~31 for trees
         return at.Slope <= maxSlope;
     }
