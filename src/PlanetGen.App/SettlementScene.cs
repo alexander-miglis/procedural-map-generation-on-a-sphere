@@ -127,7 +127,7 @@ public sealed class SettlementScene
             patch.Radius = Math.Max(patch.Radius, Geo.Meters(patch.Middle, place.At) + Math.Abs(patch.Level - place.Level) + model.Radius);
         }
 
-        foreach (Placement p in holdings.SelectMany(h => h.Buildings).Concat(plans.SelectMany(t => t.Buildings)))
+        foreach (Placement p in holdings.SelectMany(h => h.Buildings).Concat(plans.SelectMany(Mixed)))
             Build(kit, p, Add);
 
         foreach (var (holding, hedges) in holdings.Select(h => (h, h.Boundaries)))
@@ -176,10 +176,24 @@ public sealed class SettlementScene
         if (what is Structure.Quay or Structure.Jetty or Structure.CanalLock) at.Ground = -1;
         // A piece a few centimetres too short would leave a gap in the wall.
         if (measured && what != Structure.Jetty && p.Length > 0) at.StretchX = (float)(p.Length / length);
+        if (what.IsHouse() || what.Serves() || what is Structure.Inn or Structure.Smithy or Structure.Warehouse or Structure.Barn) at.Tint = Wash(p.Seed);
 
         Culture culture = p.Culture;
         KitModel model = kit.Model((what, culture, variant, measured ? length : 0), lod => Make(what, culture, variant, length, lod), RadiusOf(what, length));
         return (model, at);
+    }
+
+    /// <summary>
+    /// The shade of one house, 0xBBGGRR: ochre or rose in the limewash, soot, or a few winters more than next door. So
+    /// two of the same model in a street are not taken for the same house.
+    /// </summary>
+    private static uint Wash(int seed)
+    {
+        ReadOnlySpan<(int R, int G, int B)> washes = [(255, 255, 255), (255, 240, 205), (255, 228, 214), (228, 238, 255), (238, 250, 222), (224, 219, 209), (255, 248, 232), (216, 209, 200)];
+        var (r, g, b) = washes[(int)(Geo.Hash(seed, 41) * washes.Length)];
+        double much = 0.45 + 0.55 * Geo.Hash(seed, 42), light = 0.94 + 0.06 * Geo.Hash(seed, 43);
+        uint Part(int of) => (uint)Math.Round((255 + (of - 255) * much) * light);
+        return Part(b) << 16 | Part(g) << 8 | Part(r);
     }
 
     private static void Build(KitRenderer kit, in Placement p, Placer add)
@@ -192,6 +206,34 @@ public sealed class SettlementScene
 
         if (what == Structure.Windmill) Hang(kit, at, variant, "sail", lod => Architecture.WindmillSails(variant, lod), 0.9, Architecture.Windmill(variant, 2), add);
         else if (what == Structure.Watermill) Hang(kit, at, variant, "wheel", lod => Architecture.WatermillWheel(variant, lod), 0.7, Architecture.Watermill(variant, 2), add);
+    }
+
+    /// <summary>
+    /// The buildings of a town, so that no house has the same model as another of its kind close by, as long as there
+    /// are enough of them. Goes by nothing but the plan: the houses must not change when the camera has come nearer.
+    /// </summary>
+    private static IEnumerable<Placement> Mixed(TownPlan plan)
+    {
+        const double Near = 75;
+        var frame = new LocalFrame(plan.Place.Position);
+        var stand = new Dictionary<(Structure, int, int), List<(double X, double Y, int Variant)>>();
+        foreach (Placement p in plan.Buildings)
+        {
+            if (!p.What.IsHouse()) { yield return p; continue; }
+            var (x, y) = frame.ToLocal(p.At);
+            int cx = (int)Math.Floor(x / Near), cy = (int)Math.Floor(y / Near), n = p.What.Variants(), low = p.Seed & 0xFFFF, variant = low % n, taken = 0;
+            for (int i = 0; i < 9; i++)
+                if (stand.TryGetValue((p.What, cx + i % 3 - 1, cy + i / 3 - 1), out var others))
+                    foreach (var o in others)
+                        if ((o.X - x) * (o.X - x) + (o.Y - y) * (o.Y - y) < Near * Near) taken |= 1 << o.Variant;
+            int free = variant;
+            for (int i = 0; i < n && (taken >> free & 1) != 0; i++) free = (free + 5) % n;
+            if ((taken >> free & 1) != 0) free = variant;
+            if (!stand.TryGetValue((p.What, cx, cy), out var here)) stand[(p.What, cx, cy)] = here = new();
+            here.Add((x, y, free));
+            low += free - variant;
+            yield return free == variant ? p : p with { Seed = p.Seed & ~0xFFFF | (low > 0xFFFF ? low - n : low < 0 ? low + n : low) };
+        }
     }
 
     private static int VariantOf(in Placement p) => (p.Seed & 0xFFFF) % p.What.Variants();
