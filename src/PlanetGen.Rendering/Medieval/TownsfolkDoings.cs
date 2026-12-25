@@ -8,14 +8,14 @@ namespace PlanetGen.Rendering.Medieval;
 /// it (a blow, a shove, a fall) is written down pose by pose, eight numbers to a line, because it is the
 /// uneven timing that makes a blow look like one.
 /// </summary>
-internal static class Doings
+internal static partial class Doings
 {
     private const float Tau = MathF.Tau;
 
     /// <summary>Length from the lower end to the hand, for what stands on the ground.</summary>
     private static float Grip(Thing t) => t switch { Thing.Stick => 0.86f, Thing.Crutch => 0.95f, Thing.Banner => 1.12f, _ => 1.10f };
 
-    private static bool Stands(Thing t) => t >= Thing.Staff;
+    private static bool Stands(Thing t) => t is >= Thing.Staff and <= Thing.Banner;
     private static bool Shouldered(Thing t) => t is >= Thing.Hoe and <= Thing.Broom;
 
     /// <param name="i">Which pose of the round.</param>
@@ -26,10 +26,10 @@ internal static class Doings
         var o = new Pose { Phase = p };
         switch (doing)
         {
-            case Doing.Walk: Walk(o, k, p, Dress.Stride(k.Role, k.Woman, doing), 0); break;
-            case Doing.March: Walk(o, k, p, Dress.Stride(k.Role, k.Woman, doing), 1); break;
-            case Doing.Carry: Walk(o, k, p, Dress.Stride(k.Role, k.Woman, doing), 0); Load(o, k, p); break;
-            case Doing.Run: Run(o, k, p, Dress.Stride(k.Role, k.Woman, doing)); break;
+            case Doing.Walk: Walk(o, k, p, Dress.Stride(k.Role, k.Woman, doing, k.Years), 0); break;
+            case Doing.March: Walk(o, k, p, Dress.Stride(k.Role, k.Woman, doing, k.Years), 1); break;
+            case Doing.Carry: Walk(o, k, p, Dress.Stride(k.Role, k.Woman, doing, k.Years), 0); Load(o, k, p); break;
+            case Doing.Run: Run(o, k, p, Dress.Stride(k.Role, k.Woman, doing, k.Years)); break;
             case Doing.Guard: Stand(o, k, p, true); break;
             case Doing.Talk: Talk(o, k, p); break;
             case Doing.Sit: Sit(o, k, p); break;
@@ -47,6 +47,7 @@ internal static class Doings
             case Doing.Cower: Cower(o, p, i); break;
             case Doing.Fall: Fall(o, k, i); break;
             case Doing.Dead: Fall(o, k, 7); break;
+            case >= Doing.Ring: Childish(o, k, doing, i, p); break;
             default: Stand(o, k, p, false); break;
         }
         if (k.Stoop > 0 && doing is not (Doing.Lie or Doing.Fall or Doing.Dead or Doing.Cower or Doing.Kneel))
@@ -831,7 +832,7 @@ internal static class Doings
             if (Stands(k.Right)) right.Below = 0.85f;
             right.Face = Vector3.UnitY;
         }
-        else if (k.Right is Thing.Sword or Thing.Cudgel or Thing.Hammer)
+        else if (k.Right is Thing.Sword or Thing.Cudgel or Thing.Hammer or Thing.WoodenSword)
         {
             float turn = At(i, -0.20f, -0.45f, -0.62f, -0.20f, 0.30f, 0.45f, 0.20f, -0.05f);
             o.Turn = V(0.06f, turn * 0.4f, 0);

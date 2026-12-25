@@ -237,6 +237,10 @@ public sealed class ControlPanel
         _flow.Controls.Add(box);
     }
 
+    /// <summary>"OnLand" as people write it: "On land".</summary>
+    private static string Words(string name)
+        => string.Concat(name.Select((c, i) => i > 0 && char.IsUpper(c) && char.IsLower(name[i - 1]) ? " " + char.ToLowerInvariant(c) : c.ToString()));
+
     public void Choice<T>(string label, Func<T> get, Action<T> set, Action onChanged) where T : struct, Enum
     {
         var caption = new Label
@@ -258,6 +262,8 @@ public sealed class ControlPanel
             Font = new Font("Segoe UI", 8.75f),
             Margin = new Padding(2, 0, 2, 2)
         };
+        combo.FormattingEnabled = true;
+        combo.Format += (_, e) => e.Value = Words(e.ListItem?.ToString() ?? "");
         foreach (T value in Enum.GetValues<T>()) combo.Items.Add(value);
 
         bool updating = false;

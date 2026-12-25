@@ -70,6 +70,7 @@ public sealed partial class MainForm : Form
     // WASD flythrough: keys held are applied every movement tick, speed scaled by eye height.
     private readonly HashSet<Keys> _moveKeys = new();
     private readonly System.Windows.Forms.Timer _moveTimer = new() { Interval = 16 };
+    private long _movedAt;
     private bool MovementActive => _moveKeys.Count > 0;
 
     private GlSurfaceRenderer? _glTerrain;
@@ -322,6 +323,11 @@ public sealed partial class MainForm : Form
                 // integrating against a frozen wave field, so it crept to equilibrium and settled
                 // instead of holding the instant it was stopped at.
                 _waveDelta = 0;
+                if (_aim != null)
+                {
+                    AimAtBeast(dt);
+                    _canvas.Invalidate();
+                }
                 return;
             }
             if (_renderOptions.Projection == ProjectionKind.Surface && Preparing is not null)
@@ -336,6 +342,7 @@ public sealed partial class MainForm : Form
             // Also with the sun held still by hand: people go by the clock, not by the light.
             _renderOptions.WindClock(dt * _renderOptions.ClockSpeed / 3600.0);
             Follow();
+            AimAtBeast(dt);
             RefreshCard();
             RefreshCrier();
             if (words)
@@ -359,7 +366,12 @@ public sealed partial class MainForm : Form
             double right = (_moveKeys.Contains(Keys.D) ? 1 : 0) - (_moveKeys.Contains(Keys.A) ? 1 : 0);
             double forward = (_moveKeys.Contains(Keys.W) ? 1 : 0) - (_moveKeys.Contains(Keys.S) ? 1 : 0);
             bool sprint = (ModifierKeys & Keys.Shift) != 0;
-            if (!_camera.Nudge(right, forward, _moveTimer.Interval / 1000.0, sprint, _renderOptions)) return;
+            double rise = (_moveKeys.Contains(Keys.E) ? 1 : 0) - (_moveKeys.Contains(Keys.Q) ? 1 : 0);
+            // The timer comes when it can, often half as often as it is asked to, so go by the clock.
+            double since = System.Diagnostics.Stopwatch.GetElapsedTime(_movedAt).TotalSeconds, step = since < 0.15 ? since : _moveTimer.Interval / 1000.0;
+            _movedAt = System.Diagnostics.Stopwatch.GetTimestamp();
+            _camera.DeepestDive = _glTerrain?.DeepestDive ?? 0;
+            if (!(_camera.Nudge(right, forward, step, sprint, _renderOptions) | _camera.Rise(rise, step, sprint, _renderOptions))) return;
 
             _refine.Stop();
             _previewDirty = true;
@@ -477,6 +489,11 @@ public sealed partial class MainForm : Form
             // Optional 19th value: hard octave cap for pyramid generation, for the parity bisect.
             int genOctaves = camera?.Length > 18 ? (int)camera[18] : 0;
 
+            // Optional 20th value: metres under the sea.
+            if (camera?.Length > 19) options.DiveMeters = camera[19];
+            // Turns to the nearest of a kind of animal, as somebody taken there by the panel is.
+            var aim = camera?.Length > 20 && camera[20] > 0 ? Rendering.Wildlife.Ecology.All.FirstOrDefault(h => (int)h.Kind == (int)camera[20] - 1 && (camera.Length < 22 || (int)h.Way == (int)camera[21])) : null;
+
             GlSurfaceRenderer? glTerrain = null;
             if (surface && canvas is GpuSkiaCanvas gpuCanvas)
             {
@@ -485,7 +502,7 @@ public sealed partial class MainForm : Form
                     try
                     {
                         glTerrain ??= new GlSurfaceRenderer(gl) { WaitForGround = true, CheckHeights = Environment.GetEnvironmentVariable("PLANETGEN_PARITY") == "1" };
-                        if (camera?.Length > 18) glTerrain.GenerationOctaveCap = genOctaves;
+                        if (genOctaves > 0) glTerrain.GenerationOctaveCap = genOctaves;
                         return glTerrain.Render(planet, options, w, h, probeScale,
                                                 waveTime + probeFrame++ * probeDt, probeDt);
                     }
@@ -502,6 +519,12 @@ public sealed partial class MainForm : Form
 
             // Warm up: shader compilation and pipeline setup land on the first few frames.
             for (int i = 0; i < 5; i++) { canvas.Invalidate(); canvas.Update(); }
+            void Aim()
+            {
+                if (aim is null || glTerrain?.Wildlife?.Towards(aim, Core.Maths.Vec3.FromLatLon(options.CameraLatitude * Math.PI / 180, options.CameraLongitude * Math.PI / 180)) is not { } way) return;
+                (options.HeadingDegrees, options.PitchDegrees) = (way.Heading > 180 ? way.Heading - 360 : way.Heading, way.Pitch);
+            }
+            Aim();
             glTerrain?.ResetTiming();
 
             const int frames = 30;
@@ -515,11 +538,13 @@ public sealed partial class MainForm : Form
                 canvas.Invalidate(); canvas.Update();
             }
             double ms = clock.Elapsed.TotalMilliseconds / frames;
+            Aim();
 
             report.AppendLine($"{regions:N0} regions at {canvas.Width}x{canvas.Height}: {ms:0.0} ms/frame ({1000 / ms:0} fps)");
             if (glTerrain is { } gt && !double.IsNaN(gt.GroundElevationField))
                 report.AppendLine($"gpuElevation {gt.GroundElevationField:R} octaveCap {gt.GroundOctaveCap:R}");
             if (glTerrain != null) report.AppendLine("ground: " + glTerrain.GroundTiming);
+            if (glTerrain != null) report.AppendLine("wildlife: " + glTerrain.WildlifeCensus);
             if (glTerrain?.Parity is { } parity) report.Append(parity);
             if (glTerrain?.GroundError is { } groundError) report.AppendLine("ground layer failed: " + groundError);
             // The moon's albedo map has failed to arrive in ways that only show up in a real
@@ -595,6 +620,7 @@ public sealed partial class MainForm : Form
         p.Slider("Point jitter", 0, 1, () => _planetOptions.Jitter, v => _planetOptions.Jitter = v, Regenerate, "0.00");
 
         BuildPlaces(p);
+        BuildWildlife(p);
         BuildTownLife(p);
         BuildWeather(p);
 
@@ -762,7 +788,7 @@ public sealed partial class MainForm : Form
         p.Section("Export");
         p.IntSlider("PNG size", 400, 8000, () => _exportSize, v => _exportSize = v, () => { }, logarithmic: true);
         p.Buttons(("Save PNG", SavePng), ("Save preset", SavePreset), ("Load preset", LoadPreset));
-        p.Note("Drag rotates; right-drag tilts; wheel zooms. Click\nsomebody to meet them. WASD moves (Shift sprints). F5 randomises,\nCtrl+S saves a PNG.");
+        p.Note("Drag rotates; right-drag tilts; wheel zooms. Click\nsomebody to meet them. WASD moves (Shift sprints), E goes up\nand Q down, also into the sea. F5 randomises,\nCtrl+S saves a PNG.");
     }
 
     // ------------------------------------------------------------------ generation
@@ -776,7 +802,7 @@ public sealed partial class MainForm : Form
     private void Rehearsed()
     {
         _rehearsed = true;
-        if (_rehearsal!.Needed && _canvas is GpuSkiaCanvas canvas) canvas.Renew();
+        if (_canvas is GpuSkiaCanvas canvas) canvas.Renew();
         InvalidateRender();
     }
 
@@ -851,7 +877,9 @@ public sealed partial class MainForm : Form
         if (_renderOptions.Projection == ProjectionKind.Surface && _glTerrain is not null)
         {
             double asl = _glTerrain.GroundMetersAboveSea + _renderOptions.EyeHeightMeters;
-            pos += _glTerrain.Caves is { Inside: { } cave } caves
+            pos += _glTerrain.Dived > 0
+                ? $"   {_glTerrain.Dived:0.0} m under the sea (bottom at {_glTerrain.SeaDepth:N0} m)"
+                : _glTerrain.Caves is { Inside: { } cave } caves
                 ? $"   alt {caves.EyeLevel:N0} m ASL, in a cave ({cave.Length:0} m deep)"
                 : $"   alt {asl:N0} m ASL (ground {_glTerrain.GroundMetersAboveSea:N0} m)";
         }
@@ -1191,6 +1219,7 @@ public sealed partial class MainForm : Form
 
     private void OnCanvasMouseWheel(object? sender, MouseEventArgs e)
     {
+        _camera.DeepestDive = _glTerrain?.DeepestDive ?? 0;
         if (!_camera.Wheel(e.Delta, _renderOptions)) return;
         _panel.RefreshAll();
         InvalidateRender();
@@ -1200,7 +1229,7 @@ public sealed partial class MainForm : Form
     {
         // WASD moves the camera (see CameraController.Nudge); the old R/S hotkeys moved to
         // F5/Ctrl+S so movement keys stay clean.
-        if (e.KeyCode is Keys.W or Keys.A or Keys.S or Keys.D && !e.Control)
+        if (e.KeyCode is Keys.W or Keys.A or Keys.S or Keys.D or Keys.Q or Keys.E && !e.Control)
         {
             if (_moveKeys.Add(e.KeyCode) && _moveKeys.Count == 1) _moveTimer.Start();
             e.Handled = true;
@@ -1227,7 +1256,7 @@ public sealed partial class MainForm : Form
 
     private void OnKeyUp(object? sender, KeyEventArgs e)
     {
-        if (e.KeyCode is Keys.W or Keys.A or Keys.S or Keys.D)
+        if (e.KeyCode is Keys.W or Keys.A or Keys.S or Keys.D or Keys.Q or Keys.E)
         {
             _moveKeys.Remove(e.KeyCode);
             if (_moveKeys.Count == 0)

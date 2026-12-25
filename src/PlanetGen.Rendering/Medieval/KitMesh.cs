@@ -6,7 +6,11 @@ namespace PlanetGen.Rendering.Medieval;
 public enum KitMaterial : byte
 {
     Plaster, Timber, Planks, Thatch, RoofTile, Slate, Rubble, Ashlar, Cobble, Brick,
-    Iron, Canvas, Rope, Hide, Cloth, Straw, Earth, Glass
+    Iron, Canvas, Rope, Hide, Cloth, Straw, Earth, Glass,
+
+    // Skins of the wild animals and of what grows under water. Drawn by WildlifeSkins, not photographed.
+    // The alpha of a tint is how little it shines by itself: 255 for nearly everything.
+    Fur, FurZebra, FurTiger, FurRosettes, FurSpots, FurGiraffe, Feather, Scale, Skin, Reptile, Coral, Weed
 }
 
 /// <summary>One corner of a kit model.</summary>

@@ -7,8 +7,8 @@ namespace PlanetGen.App;
 /// <summary>A cart or a ship seen in the last frame, by the way it is on and its number there.</summary>
 public readonly record struct Hauler(Vec3 At, double Level, double Radius, double Height, bool Sea, int Way, int Number, bool Outward);
 
-/// <summary>What is under the pointer: somebody, or something that carries goods.</summary>
-public readonly record struct Encounter(Figure? Person, Hauler? Hauler, double Distance);
+/// <summary>What is under the pointer: somebody, something that carries goods, or an animal.</summary>
+public readonly record struct Encounter(Figure? Person, Hauler? Hauler, double Distance, WildlifeScene.Met? Animal = null);
 
 /// <summary>Finds what a line of sight runs into, among what was drawn in the last frame.</summary>
 internal readonly struct SightLine

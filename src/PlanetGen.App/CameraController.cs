@@ -16,7 +16,8 @@ namespace PlanetGen.App;
 /// Surface: left-drag looks around (heading + pitch through the current roll, so the view follows
 /// the mouse in screen space). Right-drag vertical tilts; past straight-down it hands back to the
 /// globe and keeps zooming out in the same motion. Right-drag horizontal (axis-locked) rolls.
-/// WASD walks/strafes at a speed proportional to eye height; Shift sprints.
+/// WASD walks/strafes at a speed proportional to eye height; Shift sprints; E rises and Q sinks. Where there
+/// is sea under the camera, going down does not end at the surface: then W swims the way one looks.
 /// </summary>
 public sealed class CameraController
 {
@@ -74,6 +75,7 @@ public sealed class CameraController
         options.Zoom = Math.Clamp(EyeMetersPerInverseZoom / Math.Max(MinEyeMeters, eyeMeters), 0.2, TiltZoomThreshold);
         options.CameraRoll = Wrap180(-options.HeadingDegrees);
         options.SurfaceRollDegrees = 0;
+        options.DiveMeters = 0;
     }
 
     private const double MinEyeMeters = 2;
@@ -225,8 +227,18 @@ public sealed class CameraController
         double headingRad;
         double metersPerSecond;
 
-        if (options.Projection == ProjectionKind.Surface)
+        if (options.Projection == ProjectionKind.Surface && options.DiveMeters > 0 && DeepestDive > 0)
         {
+            double pitch = options.PitchDegrees * Math.PI / 180;
+            headingRad = options.HeadingDegrees * Math.PI / 180.0;
+            metersPerSecond = SwimSpeed(sprint, options);
+            // Up is a way to go like any other, but the surface only gives way to somebody who means it.
+            Sink(-forwardUnits * Math.Sin(pitch) * metersPerSecond * dtSeconds, options, surface: false);
+            forwardUnits *= Math.Cos(pitch);
+        }
+        else if (options.Projection == ProjectionKind.Surface)
+        {
+            options.DiveMeters = 0;
             headingRad = options.HeadingDegrees * Math.PI / 180.0;
             metersPerSecond = Math.Max(3, options.EyeHeightMeters) * 1.2 * (sprint ? 5 : 1);
         }
@@ -249,6 +261,32 @@ public sealed class CameraController
             options.CameraLatitude + dNorth * angle * 180.0 / Math.PI, -89.9, 89.9);
         options.CameraLongitude = Wrap180(
             options.CameraLongitude + dEast * angle / Math.Max(0.05, Math.Cos(latRad)) * 180.0 / Math.PI);
+        return true;
+    }
+
+    /// <summary>The deepest one can go where the camera is, metres, or 0 where there is no sea.</summary>
+    public double DeepestDive { get; set; }
+
+    /// <summary>Less than this and the head is out of the water, metres.</summary>
+    private const double Shallowest = 0.75;
+
+    /// <summary>At a diver's pace near the bottom or the surface, and faster with nothing around but water.</summary>
+    private double SwimSpeed(bool sprint, RenderOptions options)
+        => (2.4 + 0.05 * Math.Min(options.DiveMeters, Math.Max(0, DeepestDive - options.DiveMeters))) * (sprint ? 4 : 1);
+
+    private void Sink(double meters, RenderOptions options, bool surface)
+    {
+        double to = Math.Min(options.DiveMeters + meters, DeepestDive);
+        options.DiveMeters = to >= Shallowest ? to : surface ? 0 : Shallowest;
+    }
+
+    /// <summary>Straight up or down, <paramref name="units"/> from -1 to 1: through the air by a share of the height, in the sea by the metre.</summary>
+    public bool Rise(double units, double dtSeconds, bool sprint, RenderOptions options)
+    {
+        if (units == 0 || options.Projection != ProjectionKind.Surface) return false;
+        if (options.DiveMeters > 0 && DeepestDive > 0) Sink(-units * SwimSpeed(sprint, options) * dtSeconds, options, surface: true);
+        else if (units < 0 && options.EyeHeightMeters <= MinEyeMeters * 1.02 && DeepestDive > 0) options.DiveMeters = Math.Min(DeepestDive, Shallowest * 1.4);
+        else options.EyeHeightMeters = Math.Clamp(options.EyeHeightMeters * Math.Exp(units * (sprint ? 3 : 1) * dtSeconds), MinEyeMeters, MaxEyeMeters);
         return true;
     }
 
@@ -279,6 +317,13 @@ public sealed class CameraController
         // the planet looking down, zoom back out and you are in orbit again.
         if (options.Projection == ProjectionKind.Surface)
         {
+            // At the surface of the sea it goes on down, and up again the same way.
+            if (DeepestDive > 0 && (options.DiveMeters > 0 || delta > 0 && options.EyeHeightMeters <= MinEyeMeters * 1.02))
+            {
+                Sink(options.DiveMeters <= 0 ? Shallowest * 1.6 : (0.5 + 0.10 * options.DiveMeters) * delta / 120.0, options, surface: true);
+                return true;
+            }
+
             // One uninterrupted range. There is no longer a second renderer to hand over to, so
             // the wheel runs from standing on the ground to seeing the whole planet.
             options.EyeHeightMeters = Math.Clamp(

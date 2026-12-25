@@ -207,6 +207,107 @@ internal static class Things
             case Thing.Banner:
                 Banner(m, k, o, hand, lod);
                 break;
+
+            // ---- what children have ----
+            case Thing.HoopStick:
+                Shaft(-0.06f, 0.46f, 0.012f, Wood);
+                break;
+            case Thing.Switch:
+                m.With(KitMaterial.Timber, Tint.Rgb(0.70f, 0.62f, 0.42f));
+                m.Pole([new(0, -0.10f, 0), new(0, 0.50f, 0.01f), new(0, 1.05f, -0.05f)], [0.010f * thick, 0.008f * thick, 0.004f * thick], lod == 0 ? 4 : 3);
+                break;
+            case Thing.Hoop:
+            {
+                // Off a barrel. It stands on the ground and rolls to +Z.
+                const float R = 0.48f;
+                int n = lod == 0 ? 20 : lod == 1 ? 12 : 8;
+                float wide = 0.024f * (lod == 0 ? 1 : 1.4f), thin = 0.008f * thick;
+                m.With(KitMaterial.Timber, Tint.Rgb(0.86f, 0.70f, 0.48f));
+                for (int i = 0; i < n; i++)
+                {
+                    (float s0, float c0) = MathF.SinCos(MathF.Tau * i / n);
+                    (float s1, float c1) = MathF.SinCos(MathF.Tau * (i + 1) / n);
+                    m.QuadBothFaces(new(-wide, R - c0 * R, s0 * R), new(wide, R - c0 * R, s0 * R), new(wide, R - c1 * R, s1 * R), new(-wide, R - c1 * R, s1 * R), thin);
+                }
+                break;
+            }
+            case Thing.HobbyHorse:
+            {
+                // Held by the neck; the far end drags along behind.
+                Shaft(-1.32f, 0.14f, 0.014f, Wood);
+                uint coat = k.Look % 3 == 0 ? Tint.Rgb(0.52f, 0.32f, 0.18f) : k.Look % 3 == 1 ? Tint.Rgb(0.86f, 0.80f, 0.68f) : Tint.Rgb(0.30f, 0.24f, 0.21f);
+                m.With(KitMaterial.Cloth, coat);
+                m.Pole([new(0, 0.08f, -0.005f), new(0, 0.24f, 0.00f), new(0, 0.35f, 0.045f)], [0.040f, 0.062f, 0.056f], lod == 0 ? 7 : 4);
+                m.Pole([new(0, 0.34f, 0.01f), new(0, 0.335f, 0.12f), new(0, 0.285f, 0.225f)], [0.058f, 0.050f, 0.034f], lod == 0 ? 7 : 4);
+                if (lod == 2) break;
+                foreach (float s in (ReadOnlySpan<float>)[-1f, 1f])
+                    m.Pole(new Vector3(s * 0.028f, 0.375f, 0.015f), new Vector3(s * 0.036f, 0.455f, 0.005f), 0.018f, 0.004f, lod == 0 ? 4 : 3);
+                m.With(KitMaterial.Straw, k.Look % 3 == 1 ? Tint.Rgb(0.42f, 0.32f, 0.22f) : Tint.Rgb(0.92f, 0.84f, 0.62f));
+                m.QuadBothFaces(new(0, 0.10f, -0.035f), new(0, 0.10f, -0.095f), new(0, 0.42f, -0.070f), new(0, 0.40f, 0.000f), 0.016f);
+                if (lod > 0) break;
+                m.With(KitMaterial.Hide, Tint.Rgb(0.62f, 0.16f, 0.12f));
+                m.Lathe(new Vector3(0, 0.05f, 0), [new(0.046f, 0), new(0.048f, 0.04f)], 7);
+                m.With(KitMaterial.Iron, Tint.Grey(0.12f));
+                foreach (float s in (ReadOnlySpan<float>)[-1f, 1f]) m.Box(new Vector3(s * 0.048f - 0.006f, 0.345f, 0.075f), new Vector3(s * 0.048f + 0.006f, 0.362f, 0.092f));
+                break;
+            }
+            case Thing.Hornbook:
+                // A board with a handle, the letters toward whoever reads it.
+                Shaft(-0.05f, 0.06f, 0.016f, DarkWood);
+                m.With(KitMaterial.Planks, DarkWood);
+                m.Box(new Vector3(-0.095f, 0.05f, -0.010f), new Vector3(0.095f, 0.31f, 0.006f));
+                m.With(KitMaterial.Plaster, Tint.Rgb(0.93f, 0.88f, 0.74f));
+                m.Box(new Vector3(-0.078f, 0.068f, 0.006f), new Vector3(0.078f, 0.292f, 0.011f));
+                if (lod > 0) break;
+                m.With(KitMaterial.Cloth, Tint.Rgb(0.22f, 0.17f, 0.14f));
+                for (int i = 0; i < 6; i++) m.Box(new Vector3(-0.062f, 0.262f - i * 0.032f, 0.011f), new Vector3(0.062f - 0.022f * (i * 7 % 3), 0.268f - i * 0.032f, 0.0125f));
+                break;
+            case Thing.Doll:
+            {
+                // Of rags, with a wooden head; its back in the hand and its face up.
+                uint gown = k.Look % 2 == 0 ? Tint.Rgb(0.62f, 0.20f, 0.17f) : Tint.Rgb(0.25f, 0.38f, 0.58f);
+                m.With(KitMaterial.Cloth, gown);
+                m.Lathe(new Vector3(0, -0.20f, 0.045f), [new(0.075f, 0), new(0.052f, 0.12f), new(0.034f, 0.20f), new(0.042f, 0.25f), new(0.016f, 0.29f)], lod == 0 ? 8 : 4, true, true);
+                m.Pole([new(-0.115f, 0.00f, 0.075f), new(-0.040f, 0.055f, 0.050f), new(0.040f, 0.055f, 0.050f), new(0.115f, 0.00f, 0.075f)], [0.014f, 0.018f, 0.018f, 0.014f], 4);
+                m.With(KitMaterial.Plaster, Tint.Rgb(0.90f, 0.70f, 0.55f));
+                m.Lathe(new Vector3(0, 0.080f, 0.050f), [new(0.022f, 0), new(0.046f, 0.030f), new(0.044f, 0.065f), new(0.014f, 0.098f)], lod == 0 ? 8 : 4, true, true);
+                if (lod > 0) break;
+                m.With(KitMaterial.Cloth, Tint.Rgb(0.93f, 0.90f, 0.82f));
+                m.Lathe(new Vector3(0, 0.125f, 0.043f), [new(0.052f, 0), new(0.046f, 0.040f), new(0.012f, 0.066f)], 8, false, true);
+                m.With(KitMaterial.Iron, Tint.Grey(0.10f));
+                foreach (float s in (ReadOnlySpan<float>)[-1f, 1f]) m.Box(new Vector3(s * 0.017f - 0.005f, 0.122f, 0.088f), new Vector3(s * 0.017f + 0.005f, 0.132f, 0.097f));
+                break;
+            }
+            case Thing.Knuckles:
+                // A few on the ground, and one in the air.
+                m.With(KitMaterial.Plaster, Tint.Rgb(0.93f, 0.89f, 0.78f));
+                for (int i = 0; i < (hand == 1 ? 1 : lod == 0 ? 5 : 3); i++)
+                {
+                    float a = i * 2.4f, r = hand == 1 ? 0 : 0.035f + 0.022f * i, half = 0.013f * (lod == 0 ? 1 : 1.5f);
+                    var at = new Vector3(MathF.Sin(a) * r, half, MathF.Cos(a) * r);
+                    m.Push(at, a);
+                    m.Box(new Vector3(-half * 1.6f, -half, -half * 0.8f), new Vector3(half * 1.6f, half, half * 0.8f));
+                    m.Pop();
+                }
+                break;
+            case Thing.Faggot:
+            {
+                int sticks = lod == 0 ? 11 : lod == 1 ? 5 : 1;
+                m.With(KitMaterial.Timber, Tint.Rgb(0.55f, 0.42f, 0.30f));
+                if (sticks == 1) { m.Pole(new Vector3(0, -0.46f, 0), new Vector3(0, 0.46f, 0), 0.075f, 0.070f, 4); break; }
+                for (int i = 0; i < sticks; i++)
+                {
+                    float a = i * 2.4f, r = 0.070f * MathF.Sqrt((i + 0.3f) / sticks), over = 0.10f * MathF.Sin(i * 5.1f);
+                    var middle = new Vector3(MathF.Sin(a) * r, 0, MathF.Cos(a) * r);
+                    var splay = new Vector3(MathF.Sin(i * 3.3f), 0, MathF.Cos(i * 1.7f)) * 0.03f;
+                    float thickness = (lod == 0 ? 0.014f : 0.024f) * (0.8f + 0.4f * MathF.Abs(MathF.Sin(i * 7.7f)));
+                    m.Pole(middle - splay + new Vector3(0, -0.46f + over, 0), middle + splay + new Vector3(0, 0.46f + over, 0), thickness, thickness * 0.7f, lod == 0 ? 5 : 3);
+                }
+                if (lod > 0) break;
+                m.With(KitMaterial.Rope, Tint.Rgb(0.80f, 0.70f, 0.50f));
+                foreach (float s in (ReadOnlySpan<float>)[-0.20f, 0.18f]) m.Lathe(new Vector3(0, s, 0), [new(0.088f, 0), new(0.088f, 0.022f)], 8);
+                break;
+            }
         }
     }
 

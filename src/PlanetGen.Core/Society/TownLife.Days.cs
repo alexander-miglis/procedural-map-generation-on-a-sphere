@@ -30,7 +30,8 @@ public sealed partial class TownLife
         /// Off to do something, arriving at an hour if the way allows. Not if it would be all but over
         /// by the time they were there, unless it must be.
         /// </summary>
-        public bool Go(Spot to, double arrive, double until, Doing then, string why, Doing going = Doing.Walk, bool must = false, double speed = 0, float lane = float.NaN)
+        public bool Go(Spot to, double arrive, double until, Doing then, string why, Doing going = Doing.Walk, bool must = false, double speed = 0, float lane = float.NaN,
+                       Game? game = null, int seat = 0)
         {
             double walk = ReferenceEquals(to, Here) ? 0 : Walk(to, speed);
             if (double.IsInfinity(walk))
@@ -40,10 +41,18 @@ public sealed partial class TownLife
             }
             double depart = Math.Max(Free, arrive - walk), there = depart + walk;
             if (!must && (there > until - 0.05 || there > arrive + 1.2 && arrive > 0)) return false;
-            Legs.Add(new Leg(depart, there, Here, to, going, then, float.IsNaN(lane) ? _lane : lane, why));
+            Legs.Add(new Leg(depart, there, Here, to, going, then, float.IsNaN(lane) ? _lane : lane, why, game, seat));
             Here = to;
             Free = Math.Max(until, there);
             return true;
+        }
+
+        /// <summary>At somebody's side: off when they go, there when they are, and to be left when they leave.</summary>
+        public void With(Spot to, double depart, double arrive, double until, Doing then, string why, float lane)
+        {
+            Legs.Add(new Leg(depart, arrive, Here, to, Doing.Walk, then, lane, why));
+            Here = to;
+            Free = until;
         }
 
         /// <summary>Straight there, and stay for so long.</summary>
@@ -81,7 +90,7 @@ public sealed partial class TownLife
         int i = c.Index;
         double R(int what, int which = 0) => H(((long)day << 24) | (uint)i, what, which);
         double t0 = day * 24.0;
-        double speed = 1.25 * (0.86 + 0.3 * H(i, 61)) * (c.Role is Role.Elder or Role.Beggar ? 0.72 : c.Age < 9 ? 0.8 : 1);
+        double speed = 1.25 * (0.86 + 0.3 * H(i, 61)) * (c.Role is Role.Elder or Role.Beggar ? 0.72 : c.Age < Grown ? 0.68 + 0.025 * c.Age : 1);
         double lane = 0.35 + 1.5 * H(i, 62);
         Trouble? trouble = TroubleOf(c, day);
 
@@ -95,7 +104,7 @@ public sealed partial class TownLife
         Weekday week = WorldTime.WeekdayOf(day);
         bool sunday = week == Weekday.Sunday, market = week is Weekday.Wednesday or Weekday.Saturday;
 
-        if (c.Age < 5) { p.Go(c.House, t0 + 6.5, t0 + 27, Doing.Sit, "too small to go out alone"); return; }
+        if (c.Age < FirstOut) { p.Go(c.House, t0 + 6.5, t0 + 27, Doing.Sit, "too small to go out alone"); return; }
 
         switch (c.Living)
         {
@@ -105,6 +114,9 @@ public sealed partial class TownLife
             case Living.Steal: Prowl(c, day, p, t0, trouble, R); return;
             case Living.Cloister: InTheCloister(c, day, p, t0); return;
             case Living.Altar: AtTheAltar(c, day, p, t0, sunday, R); return;
+            case Living.Play: Childhood(c, day, pace, p, t0, week); return;
+            case Living.Apprentice: LearnTrade(c, day, p, t0, week); return;
+            case Living.Urchin: RunWild(c, day, p, t0); return;
         }
 
         if (sunday && c.Church != null && (c.Is(Temper.Pious) || R(64) < (c.Is(Temper.Worldly) ? 0.35 : 0.8)))
@@ -118,8 +130,7 @@ public sealed partial class TownLife
         switch (c.Living)
         {
             case Living.House: KeepHouse(c, day, p, t0, sunday, R); break;
-            case Living.Play: Play(c, day, p, t0, sunday, R); break;
-            case Living.Rest: TakeTheAir(c, day, p, t0, R); break;
+            case Living.Rest: TakeTheAir(c, day, p, t0, week, R); break;
             case Living.Leisure: Promenade(c, day, p, t0, R); break;
             case Living.School: Study(c, day, p, t0, sunday, R); break;
             case Living.Play4Pay: Sing(c, p, t0, market || sunday, R); break;
@@ -289,31 +300,9 @@ public sealed partial class TownLife
         p.Go(On(node, Among(c)), at, to, Doing.Talk, why);
     }
 
-    private void Play(Citizen c, int day, Itinerary p, double t0, bool sunday, Func<int, int, double> R)
+    private void TakeTheAir(Citizen c, int day, Itinerary p, double t0, Weekday week, Func<int, int, double> R)
     {
-        bool school = c.Church != null && !c.Woman && H(c.Index, 87) < 0.18 && !sunday && c.Age > 7;
-        if (school) p.Go(c.Church!, t0 + 8, t0 + 11, Doing.Sit, "learning letters from the priest");
-        // The children of a few houses run together, from one end of the street to the other.
-        long band = c.Home / 3 + 5_000_000L;
-        for (int half = school ? 1 : 0; half < 2; half++)
-        {
-            double from = t0 + (half == 0 ? 8.6 : 13.6), to = t0 + (half == 0 ? 11.2 : 17.2);
-            Spot home = c.House;
-            if (!Out(band, day, half)) { p.Go(home, to - 1, to + 0.8, Doing.Sit, "playing indoors"); continue; }
-            for (int k = 0; k < 14; k++)
-            {
-                int node = Around(home.X, home.Y, 60, band, day, half * 100 + k);
-                if (node < 0) break;
-                double at = from + (to - from) * (k + 0.5 * H(band, 88, k)) / 14 + 0.02 * R(89, half * 100 + k);
-                int stand = 3 + (c.Index + k) % (3 * Rounds);
-                p.Go(On(node, stand), at, at + 0.05, R(91, half * 100 + k) < 0.5 ? Doing.Cheer : Doing.Stand, "at play", R(92, half * 100 + k) < 0.7 ? Doing.Run : Doing.Walk, speed: 2.4);
-            }
-            p.Go(c.House, to, to + 0.8, Doing.Sit, half == 0 ? "at dinner" : "at supper");
-        }
-    }
-
-    private void TakeTheAir(Citizen c, int day, Itinerary p, double t0, Func<int, int, double> R)
-    {
+        if (c.School >= 0) AtSchool(c, day, p, t0, week, 0);
         if (c.Bench is { } bench)
         {
             p.Go(bench, t0 + 9 + R(93, 0), t0 + 11.6, Doing.Sit, "sitting in the sun");
@@ -368,7 +357,7 @@ public sealed partial class TownLife
 
     private void Evening(Citizen c, int day, Itinerary p, double t0, bool sunday, Func<int, int, double> R)
     {
-        if (c.Age < 14 || c.Living is Living.Inn or Living.Play4Pay) { p.Go(c.House, Math.Max(p.Free, t0 + 17.5), t0 + 26.9, Doing.Lie, c.Age < 14 ? "in bed" : "asleep", must: true); return; }
+        if (c.Living is Living.Inn or Living.Play4Pay) { p.Go(c.House, Math.Max(p.Free, t0 + 17.5), t0 + 26.9, Doing.Lie, "asleep", must: true); return; }
         if (sunday && c.Circle >= 0 && R(100, 0) < 0.5) Chat(c, day, p, t0 + 14.2, t0 + 16.4, "making the most of Sunday", c.House);
         if (c.Living != Living.House) p.Go(c.House, t0 + 17.8 + 0.6 * R(101, 0), t0 + 19, Doing.Sit, "at supper");
         double thirst = (c.Is(Temper.FondOfDrink) ? 0.75 : 0) + (c.Is(Temper.Sociable) ? 0.2 : 0) + (sunday ? 0.2 : 0) + (c.Is(Temper.Pious) ? -0.15 : 0) + 0.06;
@@ -410,7 +399,9 @@ public sealed partial class TownLife
     {
         Spot front = _fronts[c.House.Building] ?? c.House;
         if (sunday) p.Go(front, t0 + 8.1, t0 + 8.7, c.Role == Role.Servant ? Doing.Sweep : Doing.Talk, c.Role == Role.Servant ? "sweeping the porch" : "greeting the parish");
-        p.Go(c.House, t0 + 8.8, t0 + 11, Doing.Kneel, sunday ? "saying mass" : "at prayer");
+        if (c.School >= 0 && !sunday)
+            for (int half = 0; half < 3; half++) AtSchool(c, day, p, t0, WorldTime.WeekdayOf(day), half == 0 ? 0 : 3 - half);
+        else p.Go(c.House, t0 + 8.8, t0 + 11, Doing.Kneel, sunday ? "saying mass" : "at prayer");
         if (!sunday && Around(c.House.X, c.House.Y, 200, c.Index, day, 4) is >= 0 and var sick) p.Go(On(sick, 0), t0 + 13.5 + R(111, 0), t0 + 14.3 + R(111, 0), Doing.Talk, "visiting the sick");
         p.Go(front, t0 + 15.6 + R(112, 0), t0 + 16.3 + R(112, 0), c.Role == Role.Servant ? Doing.Sweep : Doing.Stand, c.Role == Role.Servant ? "sweeping the porch" : "taking the air by the door");
         p.Go(c.House, t0 + 17, t0 + 26.9, Doing.Lie, "at evening prayer, and then to bed", must: true);

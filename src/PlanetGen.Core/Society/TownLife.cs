@@ -58,6 +58,7 @@ public sealed partial class TownLife
         _plan = new Itinerary(this);
         FindSpots(fields);
         Settle();
+        Gather();
         foreach (Citizen c in _people) Reach = Math.Max(Reach, Math.Max(Far(c.House), Far(c.Work)) + 60);
         static double Far(Spot s) => Math.Sqrt(s.X * s.X + s.Y * s.Y);
     }
@@ -92,28 +93,43 @@ public sealed partial class TownLife
 
     private Moment? _moment;
     private Task<Moment>? _making;
+    /// <summary>The hour last asked for, how often the clock has been set until then, and which of those times the moment is of, and the one being made.</summary>
+    private double _seen = double.NaN;
+    private int _leaps, _momentOf = -1, _makingFor = -1;
     private readonly ConcurrentDictionary<(Spot, Spot), WalkRoute> _routes = new();
     private readonly ConcurrentQueue<(Moment, int, Leg)> _asked = new();
     private int _routing;
 
-    /// <summary>Adds everybody who can be seen within a distance.</summary>
+    /// <summary>Adds everybody who can be seen within a distance, and what children there have with them.</summary>
     /// <param name="wait">For a still picture: do not leave anything for the next frame.</param>
     /// <param name="ahead">The way the camera looks, or nothing to have those behind it too.</param>
     /// <param name="aside">Cosine of the widest angle from there that still matters.</param>
-    public void Collect(Vec3 eye, double meters, WorldTime now, List<Figure> to, bool wait = false, Vec3 ahead = default, double aside = -1)
+    public void Collect(Vec3 eye, double meters, WorldTime now, List<Figure> to, bool wait = false, Vec3 ahead = default, double aside = -1, List<Plaything>? toys = null)
     {
         double local = Local(now);
-        Moment? m = _moment;
+        _playing.Clear();
         // A clock set forward or back, or one that now runs at another rate, changes everybody's plans at once.
-        bool stale = m == null || local < m.At - 1e-6 || local - m.At > 0.4 || Math.Abs(now.Pace - m.Pace) > 1e-9;
-        if (stale && _making == null) _making = Task.Run(() => MomentAt(local, now.Pace));
-        if (_making != null && (wait || _making.IsCompleted))
+        // To catch up with half a day of a city takes a second, so that is never done here.
+        if (!(local >= _seen - 1e-6 && local - _seen <= 0.4)) _leaps++;
+        _seen = local;
+        void Take()
         {
-            m = _moment = _making.Result;
+            if (_makingFor == _leaps) (_moment, _momentOf) = (_making!.Result, _makingFor);
             _making = null;
         }
+        if (_making != null && (wait || _making.IsCompleted)) Take();
+        if (_making == null && (_moment == null || _momentOf != _leaps || Math.Abs(now.Pace - _moment.Pace) > 1e-9))
+        {
+            (double at, double pace) = (local, now.Pace);
+            _makingFor = _leaps;
+            _making = Task.Run(() => MomentAt(at, pace));
+            if (wait) Take();
+        }
+        Moment? m = _moment;
         if (m == null) return;
-        if (Math.Abs(now.Pace - m.Pace) <= 1e-9) KeepUp(m, local);
+        // Until it is known what they are at now, they stay as they were.
+        if (_momentOf != _leaps) local = m.At;
+        else if (Math.Abs(now.Pace - m.Pace) <= 1e-9) KeepUp(m, local);
 
         var (ex, ey) = _frame.ToLocal(eye);
         double ax = ahead.Dot(_frame.X), ay = ahead.Dot(_frame.Y), al = Math.Sqrt(ax * ax + ay * ay);
@@ -134,7 +150,14 @@ public sealed partial class TownLife
                 Citizen c = _people[i];
                 double x, y, heading, moved;
                 Doing doing;
-                if (local >= leg.Arrive)
+                if (local >= leg.Arrive && leg.Game is { } game)
+                {
+                    double at = now.Seconds(local - game.From);
+                    (x, y, heading, doing, moved) = Playing(leg, now.Seconds(local - leg.Arrive), now.Seconds(m.Until[i] - local), at);
+                    _playing[game] = at;
+                    if (Outside(x, y)) continue;
+                }
+                else if (local >= leg.Arrive)
                 {
                     if (leg.To.Indoors) continue;
                     (x, y, heading) = (leg.To.X, leg.To.Y, leg.To.Heading);
@@ -169,11 +192,17 @@ public sealed partial class TownLife
                     (doing, moved) = (leg.Going, s);
                 }
                 to.Add(new Figure(_key | (uint)i, c.Role, c.Woman, (int)(H(i, 8) * 1e6), c.Role is Role.Guard or Role.Sergeant ? Realm : -1,
-                                  _frame.ToWorld(x, y), heading, doing, moved));
+                                  _frame.ToWorld(x, y), heading, doing, moved) { Age = c.Age });
             }
             if (!asked || !wait || pass == 1) break;
             FindWays();
             to.RemoveRange(start, to.Count - start);
+        }
+        if (toys != null)
+        {
+            foreach (var (game, at) in _playing) game.Playthings(_frame, at, toys);
+            foreach (School s in _schools)
+                if (s.Forms is { } forms && !Outside(s.Ground.X, s.Ground.Y)) forms.Forms(_frame, toys);
         }
         if (asked && !wait && Interlocked.CompareExchange(ref _routing, 1, 0) == 0)
             Task.Run(() => { try { FindWays(); } finally { Volatile.Write(ref _routing, 0); } });
@@ -186,6 +215,22 @@ public sealed partial class TownLife
             double front = dx * ax + dy * ay;
             return aside > 0 ? front <= 0 || front * front < aside * aside * d2 : front < 0 && front * front > aside * aside * d2;
         }
+    }
+
+    /// <summary>What is being played in sight just now, and for how many seconds it has gone on.</summary>
+    private readonly Dictionary<Game, double> _playing = new();
+
+    /// <summary>Somebody in a game: running to join in at first, and at the end back to where they came from.</summary>
+    private static (double X, double Y, double Heading, Doing Doing, double Moved) Playing(in Leg leg, double since, double left, double seconds)
+    {
+        // Across all of it at a run, or a few steps to the side.
+        double joining = 1.5 + 0.62 * leg.Game!.Reach;
+        var there = leg.Game.At(leg.Seat, seconds);
+        double u = Math.Min(since, left) / joining, dx = there.X - leg.To.X, dy = there.Y - leg.To.Y, far = Math.Sqrt(dx * dx + dy * dy);
+        if (u >= 1 || far < 0.4) return there;
+        double k = Geo.Smooth(0, 1, u);
+        bool leaves = left < since;
+        return (leg.To.X + dx * k, leg.To.Y + dy * k, Math.Atan2(dx, dy) + (leaves ? Math.PI : 0), there.Doing is Doing.Hoop or Doing.Gallop or Doing.Drive ? there.Doing : far > 1.5 ? Doing.Run : Doing.Walk, far * (leaves ? 1 - k : k));
     }
 
     private void FindWays()
@@ -236,7 +281,7 @@ public sealed partial class TownLife
         Leg leg = m.Leg[i] = plan.Legs[at];
         double dx = leg.To.X - leg.From.X, dy = leg.To.Y - leg.From.Y;
         // Streets go round about, and so may they.
-        m.Within[i] = ((float)(leg.From.X + dx / 2), (float)(leg.From.Y + dy / 2), (float)(Math.Sqrt(dx * dx + dy * dy) * 0.85 + 3));
+        m.Within[i] = ((float)(leg.From.X + dx / 2), (float)(leg.From.Y + dy / 2), (float)(Math.Sqrt(dx * dx + dy * dy) * 0.85 + 3 + (leg.Game == null ? 0 : 2 * leg.Game.Reach)));
         m.Until[i] = at + 1 < plan.Legs.Count ? plan.Legs[at + 1].Depart : day * 24.0 + Dawn + 24;
         m.Route[i] = null;
     }
@@ -284,7 +329,7 @@ public sealed partial class TownLife
         if (!Knows(who)) return null;
         int i = (int)(who & 0xFFFFFF);
         double local = Local(now);
-        Leg leg = LegAt(_people[i], local, now.Pace);
+        var (leg, until) = LegAt(_people[i], local, now.Pace);
         var (x, y, heading) = (leg.To.X, leg.To.Y, leg.To.Heading);
         double moved = now.Seconds(local - leg.Arrive);
         Doing doing = leg.Then;
@@ -295,16 +340,18 @@ public sealed partial class TownLife
             (x, y, heading) = route.At(moved, leg.Lane);
             doing = leg.Going;
         }
+        else if (leg.Game is { } game) (x, y, heading, doing, moved) = Playing(leg, moved, now.Seconds(until - local), now.Seconds(local - game.From));
         Citizen c = _people[i];
-        return new Figure(who, c.Role, c.Woman, (int)(H(i, 8) * 1e6), c.Role is Role.Guard or Role.Sergeant ? Realm : -1, _frame.ToWorld(x, y), heading, doing, moved);
+        return new Figure(who, c.Role, c.Woman, (int)(H(i, 8) * 1e6), c.Role is Role.Guard or Role.Sergeant ? Realm : -1, _frame.ToWorld(x, y), heading, doing, moved) { Age = c.Age };
     }
 
-    private Leg LegAt(Citizen c, double local, double pace)
+    private (Leg Leg, double Until) LegAt(Citizen c, double local, double pace)
     {
         var plan = new Itinerary(this);
-        PlanDay(c, DayAt(local), pace, plan);
+        int day = DayAt(local);
+        PlanDay(c, day, pace, plan);
         int at = 0;
         while (at + 1 < plan.Legs.Count && plan.Legs[at + 1].Depart <= local) at++;
-        return plan.Legs[at];
+        return (plan.Legs[at], at + 1 < plan.Legs.Count ? plan.Legs[at + 1].Depart : day * 24.0 + Dawn + 24);
     }
 }

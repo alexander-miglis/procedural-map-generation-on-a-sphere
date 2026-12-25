@@ -180,7 +180,7 @@ public sealed partial class GlSurfaceRenderer
                      (float)s.Rain);
         bool inside = _caves?.Inside != null;
         double mist = 3.0 / 140 * s.Mist * s.Mist, falls = 3.0 / 9000 * s.Rain * (1 + 2.2 * s.Depth) + s.Snow * (3.0 / 3200 + 3.0 / 230 * Smooth(9, 20, s.Wind));
-        double thick = (mist + falls) * (1 - Smooth(3000, 14_000, above)) * (inside ? 0.2 : 1);
+        double thick = (mist + falls) * (1 - Smooth(3000, 14_000, above)) * (inside ? 0.2 : 1) * (_dive > 0 ? 0 : 1);
         double high = mist + falls > 1e-9 ? (mist * 52 + falls * 850) / (mist + falls) : 100;
         _gl.Uniform4(p.L("uBank"), (float)(thick * PlanetRadiusMeters), (float)(high / PlanetRadiusMeters), (float)(_weather.FogLevel / PlanetRadiusMeters), 0f);
         _gl.Uniform4(p.L("uShadeBox"), (float)(PlanetRadiusMeters / _shadeHalf), (float)(-above / PlanetRadiusMeters),

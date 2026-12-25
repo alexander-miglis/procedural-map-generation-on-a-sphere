@@ -36,18 +36,31 @@ public sealed partial class TownLife
         foreach (Leg leg in plan.Legs)
             if (today.Count == 0 || today[^1].Item2 != leg.Why) today.Add((WorldTime.HourOf(Math.Max(leg.Arrive, day * 24.0 + Dawn)), leg.Why));
 
-        Leg at = LegAt(c, local, now.Pace);
-        string doing = local >= at.Arrive ? at.To.Indoors || at.Why.Contains(at.To.Name) || at.To.Name is "home" or "the street" ? at.Why : $"{at.Why}, by {at.To.Name}"
+        Leg at = LegAt(c, local, now.Pace).Leg;
+        string doing = local >= at.Arrive ? at.To.Indoors || at.Why.Contains(at.To.Name) || at.To.Name is "home" or "the street" || at.Game?.Kind == Play.Doll ? at.Why : at.Game != null ? $"{at.Why} {(at.To.Name.StartsWith("the step") ? "on" : at.Game.Kind is Play.Flock or Play.Crows ? "in" : at.Game.Kind is Play.Lesson or Play.Choir ? "by" : "on")} {at.To.Name}" : $"{at.Why}, by {at.To.Name}"
             : at.Going == Doing.Run ? at.Why : $"on the way {(at.To == c.House ? "home" : "to " + at.To.Name)}: {at.Why}";
 
+        if (at.Game is { Players: > 1 } game && local >= at.Arrive) doing += Company(c, game);
+
         return new Person(NameOf(c), c.Age, c.Role, c.Trade, NatureOf(c), HomeOf(c), KinOf(c), doing, today, WeekOf(c));
+    }
+
+    /// <summary>With whom somebody is at it: two of them by name, and how many more there are.</summary>
+    private string Company(Citizen c, Game game)
+    {
+        string Given(int i) => PersonNames.Given(Place.Culture, _people[i].Woman, _key ^ i);
+        int teacher = game.Kind is Play.Lesson or Play.Choir ? game.Who[0] : -1;
+        if (teacher == c.Index) return $", {game.Players - 1} of them";
+        if (teacher >= 0) return $", from {NameOf(_people[teacher])}, with {game.Players - 2} others";
+        var others = game.Who.Where(i => i != c.Index).ToList();
+        return " with " + (others.Count == 1 ? Given(others[0]) : others.Count == 2 ? $"{Given(others[0])} and {Given(others[1])}" : $"{Given(others[0])}, {Given(others[1])} and {(others.Count == 3 ? Given(others[2]) : $"{others.Count - 2} more")}");
     }
 
     private static string NatureOf(Citizen c)
     {
         var words = new List<string>();
         foreach (Temper t in Enum.GetValues<Temper>())
-            if (t != Temper.None && c.Is(t)) words.Add(t switch { Temper.FondOfDrink => "fond of a drink", Temper.HotTempered => "hot-tempered", Temper.Early => "up with the lark", Temper.Late => "never up before the sun", Temper.Gossip => "a gossip", _ => t.ToString().ToLowerInvariant() });
+            if (t != Temper.None && c.Is(t) && !(t == Temper.FondOfDrink && c.Age < Grown)) words.Add(t switch { Temper.FondOfDrink => "fond of a drink", Temper.HotTempered => "hot-tempered", Temper.Early => "up with the lark", Temper.Late => "never up before the sun", Temper.Gossip => "a gossip", _ => t.ToString().ToLowerInvariant() });
         if (words.Count == 0) return "keeps to the middle of the road";
         return words.Count == 1 ? words[0] : string.Join(", ", words.Take(words.Count - 1)) + " and " + words[^1];
     }
@@ -96,7 +109,9 @@ public sealed partial class TownLife
         Living.Cloister or Living.Altar => "keeps the hours, and says mass on Sunday",
         Living.Stall => "market on Wednesday and Saturday, church on Sunday",
         Living.Field => "in the fields Monday to Saturday, church on Sunday",
-        Living.Play => "no cares yet",
+        Living.Play => c.School >= 0 ? "lessons every morning but Sunday, and church then" : c.Age < 8 ? "no cares yet" : "a hand with the beasts, the water and the wood, and the rest of the day to play",
+        Living.Apprentice => "at the master's side Monday to Saturday, church on Sunday",
+        Living.Urchin => "nobody asks where they have been",
         Living.Rest => "earned their rest",
         Living.Leisure => "does as they please",
         Living.House => "market on Wednesday and Saturday, church on Sunday",
