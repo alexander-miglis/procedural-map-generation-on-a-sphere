@@ -70,7 +70,7 @@ public static partial class Architecture
                     {
                         float y = 0.45f + j * 0.62f, z = z0 + 0.6f;
                         m.Box(KitMaterial.Planks, wood, new(x - 0.75f, y - 0.05f, z - 0.2f), new(x + 0.75f, y, z + 0.25f), m.Near ? Sides.None : Sides.Back, Vector3.UnitX);
-                        for (int i = 0; i < (m.Near ? 4 : 1); i++) Pot(x - 0.55f + i * 0.37f, y, z, 0.13f + (i + j + seed) % 3 * 0.02f, (i + j) % 3 == 0 ? Rgb(0.44f, 0.52f, 0.34f) : Rgb(0.76f, 0.44f, 0.28f));
+                        for (int i = 0; i < (m.Near ? 3 : 1); i++) Pot(x - 0.5f + i * 0.5f, y, z, 0.13f + (i + j + seed) % 3 * 0.02f, (i + j) % 3 == 0 ? Rgb(0.44f, 0.52f, 0.34f) : Rgb(0.76f, 0.44f, 0.28f));
                     }
                 }
                 for (int i = 0; i < m.Pick(3, 2, 0); i++) Pot(x0 + 0.5f + i * 0.5f, 0, z1 + 0.1f + i % 2 * 0.15f, 0.22f - i * 0.03f, i == 1 ? Rgb(0.42f, 0.50f, 0.32f) : Rgb(0.74f, 0.42f, 0.27f));

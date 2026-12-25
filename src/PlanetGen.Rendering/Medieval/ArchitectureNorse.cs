@@ -576,7 +576,7 @@ public static partial class Architecture
         if (m.Near)
             foreach (int s in (ReadOnlySpan<int>)[-1, 1])
                 for (int k = 0; k < 2; k++)
-                    m.Block(KitMaterial.Timber, c.Post, s * size * 0.42f, y + size * (0.12f + 0.24f * k), 0, 0.08f, 0.08f, size * 1.24f, Sides.None, Vector3.UnitZ);
+                    m.Block(KitMaterial.Timber, c.Post, s * size * 0.42f, y + size * (0.12f + 0.24f * k), 0, 0.08f, 0.08f, size * 1.24f, s > 0 ? Sides.Left : Sides.Right, Vector3.UnitZ);
         m.Roof(new RoofPlan(size * 0.9f, -size * 0.65f, size * 0.65f, y + size * 0.55f, size * 0.6f)
         {
             Material = KitMaterial.Slate, Tint = c.Shingle, EdgeTint = c.Post, Thick = 0.07f, Eave = size * 0.22f, VergeFront = size * 0.2f, VergeBack = size * 0.2f, Along = 1, Up = 1,

@@ -28,7 +28,7 @@ public static partial class Architecture
         {
             uint worn = East ? Choose(rng, [Rgb(0.98f, 0.92f, 0.80f), Rgb(0.90f, 0.82f, 0.70f), Rgb(0.92f, 0.74f, 0.60f)]) : (seed % 4) switch { 0 => Rgb(0.90f, 0.86f, 0.82f), 1 => Rgb(0.60f, 0.49f, 0.41f), 2 => Rgb(0.84f, 0.45f, 0.36f), _ => Rgb(0.92f, 0.76f, 0.55f) };
             uint wood = Times(Look.Post, 0.9f);
-            return this with { Main = Main.Stuff is NorseStuff.Round or NorseStuff.Framed or NorseStuff.FramedBrick or NorseStuff.Brick ? Main : new(East ? NorseStuff.Plaster : NorseStuff.Boards, Times(worn, Draw(rng, 0.88f, 1)), wood), Trim = seed % 3 == 1 ? Times(Trim, 0.86f) : wood, TrimWork = seed % 3 == 1 ? TrimWork : KitMaterial.Timber, Leaf = Times(Leaf, 0.85f), Roof = Roof with { Edge = wood, EdgeWork = KitMaterial.Timber } };
+            return this with { Main = Main.Stuff is NorseStuff.Round or NorseStuff.Framed or NorseStuff.FramedBrick or NorseStuff.Brick ? Main : new(East ? NorseStuff.Plaster : NorseStuff.Boards, Times(worn, Draw(rng, 0.88f, 1)), wood), Trim = seed % 3 == 1 ? Times(Trim, 0.86f) : wood, TrimWork = seed % 3 == 1 ? TrimWork : KitMaterial.Timber, Leaf = Times(Leaf, 0.85f), Roof = Roof with { Edge = wood, EdgeWork = KitMaterial.Timber }, Carve = Carve with { Plain = true, Thick = 0.4f, Paint = Times(Carve.Paint, 0.85f), Accent = Times(Carve.Accent, 0.8f) } };
         }
 
         /// <param name="salt">Another for every kind of house, so that they do not all hold the same cards.</param>

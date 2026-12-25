@@ -142,7 +142,7 @@ public static partial class Architecture
         {
             foreach (Opening o in open)
                 if (MathF.Abs(o.X - x) < (o.W + w) / 2 + o.Frame + 0.12f && o.Y - o.Frame < y1) y0 = Math.Max(y0, o.Top + o.Frame + 0.22f);
-            if (y1 - y0 < w * 1.15f || m.Middle && (y1 - y0) * w < 0.45f) return;
+            if (y1 - y0 < w * 1.15f || m.Middle && (y1 - y0) * w < 0.5f) return;
             if (m.Near && y1 - y0 > w * 5.2f)
             {
                 float room = y1 - y0;
@@ -161,6 +161,7 @@ public static partial class Architecture
             foreach (float x in (ReadOnlySpan<float>)[-0.52f, 0, 0.52f]) Blind(x * hw, 0.4f, (rise + 0.9f) * (x == 0 ? 0.74f : 0.50f), hw * 0.3f, arch);
         if (!pinnacles || kind == SlavicPeak.Keel) return;
         void Point(float x, float y) { Vector3 at = f.At(Math.Clamp(x, 0.24f - hw, hw - 0.24f), 0, mid); SlavicPinnacle(m, at.X, at.Z, 0.34f, f.Origin.Y + y - 0.05f, f.Origin.Y + y + 0.5f, 0.85f, coat); }
+        if (m.Middle && hw < 2.3f) return;
         if (m.Middle) Point(0, top[top.Count / 2].Y);
         else if (kind == SlavicPeak.Stepped) for (int i = 0; i < panels; i++) Point(-hw + (i + 0.5f) * wide, top[2 * i].Y);
         else foreach (int i in (ReadOnlySpan<int>)[0, top.Count / 2, top.Count - 1]) Point(i == top.Count / 2 ? 0 : top[i].X, top[i].Y);
@@ -176,7 +177,7 @@ public static partial class Architecture
         using var _ = m.At((b.X0 + b.X1) / 2, 0, 0);
         var f = new Facade(new(0, 0, b.Z1 + verge), Vector3.UnitX);
         SlavicBar(m, f, SlavicPaintwork, c.Carve.Accent, -0.13f, 0.13f, b.Ridge - 1.2f, b.Ridge - 0.12f, -0.02f, 0.075f);
-        SlavicHorse(m, b.Ridge + 0.02f, b.Z1 + verge - 0.1f, 1, c.Look.Post);
+        SlavicHorse(m, b.Ridge + 0.02f, Math.Min(b.Z1 + verge - 0.1f, b.Limit - 0.8f), 1, c.Look.Post);
     }
 
     /// <summary>A roof bent like the staves of a cask over a gable that looks at the street, instead of a straight one.</summary>
@@ -184,6 +185,7 @@ public static partial class Architecture
     private static void SlavicBarrelTop(Mason m, NorseFrame b, NorseHome c, float rise, SlavicArch kind, uint field, bool window)
     {
         b.Close();
+        b.Cap();
         float w = b.Width - (b.Blank != Sides.None && !m.Far ? 0.02f : 0);
         using (m.At((b.X0 + b.X1) / 2, 0, 0)) SlavicBarrelRoof(m, w, b.Y, b.Z0, b.Z1, rise, kind, c.Carve, field, window, 0.45f);
         (b.Ridge, b.Slope) = (b.Y + rise, rise / b.Width);

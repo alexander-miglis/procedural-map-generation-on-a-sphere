@@ -185,7 +185,7 @@ public static partial class Architecture
         /// <summary>The top of the roof, and how steep its front or right slope is.</summary>
         public float Ridge, Slope;
         private float _lift, _foot, _start;
-        private bool _open, _across, _logs;
+        private bool _open, _across, _logs, _onLogs, _capped;
         private NorseCoat _band;
 
         public float Width => X1 - X0;
@@ -200,7 +200,10 @@ public static partial class Architecture
         public void Raise(float h, NorseCoat c, Func<int, float, IEnumerable<Opening>>? holes = null, float reach = 0, int bays = 3, int style = 1, bool bare = false)
         {
             if (reach != 0) Reach(0, reach, c.Post);
+            _onLogs = _logs && reach == 0;
             _logs = c.Stuff == NorseStuff.Round;
+            if (_onLogs && !_logs) Cap(true);
+            _capped = !_logs;
             if (m.Far && _open && c != _band) Close();
             if (m.Far && !_open) { _foot = Y; _start = Z1; _band = c; _open = true; }
             for (int s = 0; s < 4; s++)
@@ -209,7 +212,7 @@ public static partial class Architecture
                 bool blind = Blind(s);
                 float w = s % 2 == 0 ? Width : Deep;
                 List<Opening> open = blind && Y < Clear || holes == null ? [] : [.. holes(s, w)];
-                Face(Side(s, Y), s, w, h, blind ? c.Plain : c, open, blind || bare, s == 0 ? bays : Math.Max(2, (int)(w / 1.7f)), style);
+                Face(Side(s, Y), s, w, h, blind ? c.Plain : c, open, blind || bare, s == 0 ? bays : Math.Max(2, (int)(w / 2.2f)), style);
             }
             Y += h;
         }
@@ -223,6 +226,7 @@ public static partial class Architecture
             float a = X0, b = X1, c = Z0, d = Z1;
             X0 -= sides; X1 += sides; Z1 += front; Z0 -= back;
             if (slight) return;
+            _logs = false;
             uint shade = Times(post, 0.7f);
             m.Quad(KitMaterial.Planks, shade, new(X0, Y, sides > 0 || back > 0 ? Z0 : d), new(X1, Y, sides > 0 || back > 0 ? Z0 : d), new(X1, Y, Z1), new(X0, Y, Z1), Vector3.UnitX);
             if (!m.Near || front < 0.1f) return;
@@ -231,6 +235,22 @@ public static partial class Architecture
             {
                 float x = a + 0.12f + (b - a - 0.24f) * i / (n - 1);
                 m.Box(KitMaterial.Timber, post, new(x - 0.08f, Y - 0.207f, d - 0.02f), new(x + 0.08f, Y + 0.002f, Z1 - 0.05f), Sides.Top | Sides.Back, Vector3.UnitZ);
+            }
+        }
+
+        /// <summary>Logs lie a little behind the line of the walls: closes the joint above them, and the underside of what stands on them.</summary>
+        public void Cap(bool under = false)
+        {
+            if (m.Far || _capped || m.Near && !under) return;
+            _capped = true;
+            for (int s = 0; s < 4; s++)
+            {
+                if (Skip.HasFlag((Sides)(1 << s)) || Blind(s)) continue;
+                Facade f = Side(s, Y);
+                float half = (s % 2 == 0 ? Width : Deep) / 2, back = m.Near ? -0.115f : Blank == Sides.None ? -0.05f : -0.012f;
+                if (m.Middle) m.Quad(KitMaterial.Timber, Times(Look.Log, 0.86f), f.At(-half - back, 0, back), f.At(half + back, 0, back), f.At(half + back, 0.05f, back), f.At(-half - back, 0.05f, back), f.Right);
+                float low = -0.003f - s % 2 * 0.003f;
+                if (under) m.Quad(KitMaterial.Planks, Times(Look.Log, 0.6f), f.At(-half, low, back), f.At(half, low, back), f.At(half, low), f.At(-half, low), f.Right);
             }
         }
 
@@ -268,10 +288,13 @@ public static partial class Architecture
             if (c.Stuff == NorseStuff.Round)
             {
                 bool row = Blank.HasFlag(Sides.Left) || Blank.HasFlag(Sides.Right);
-                SlavicLogs(m, f, w, h, open, Look, row ? 0 : 3, s % 2 == 1);
-                if (row) foreach (int t in (ReadOnlySpan<int>)[-1, 1]) m.Slab(f, SlavicPaintwork, Look.Paint, t * (half - 0.12f) - 0.115f, t * (half - 0.12f) + 0.115f, 0.01f, h - 0.006f, 0.05f, default, -0.11f);
+                SlavicLogs(m, f, w, h, open, s == 2 || row && s != 0 ? Look with { Plain = true } : Look, row ? 0 : 3, s % 2 == 1, 0, true);
+                if (row) foreach (int t in (ReadOnlySpan<int>)[-1, 1])
+                    if (m.Middle && s == 2) m.Quad(SlavicPaintwork, Look.Paint, f.At(t * (half - 0.12f) - 0.12f, 0, 0.001f), f.At(t * (half - 0.12f) + 0.12f, 0, 0.001f), f.At(t * (half - 0.12f) + 0.12f, h, 0.001f), f.At(t * (half - 0.12f) - 0.12f, h, 0.001f));
+                    else if (m.Middle) NorseStrip(m, f, SlavicPaintwork, Look.Paint, t * (half - 0.12f) - 0.112f, t * (half - 0.12f) + 0.112f, 0, h, 0.04f);
+                    else m.Slab(f, SlavicPaintwork, Look.Paint, t * (half - 0.12f) - 0.112f, t * (half - 0.12f) + 0.112f, 0.01f + s % 2 * 0.003f, h - 0.006f - s % 2 * 0.003f, 0.05f, default, -0.11f);
                 // They lie on a beam, for they are round below.
-                if (m.Middle && row && f.Origin.Y > 0.5f) m.Quad(KitMaterial.Timber, c.Tint, f.At(-half, 0), f.At(half, 0), f.At(half, 0, -0.013f), f.At(-half, 0, -0.013f), f.Right);
+                if (m.Middle && f.Origin.Y > 0.5f && !_onLogs) m.Quad(KitMaterial.Timber, c.Tint, f.At(-half, s % 2 * 0.002f), f.At(half, s % 2 * 0.002f), f.At(half, s % 2 * 0.002f, row ? -0.013f : -0.051f), f.At(-half, s % 2 * 0.002f, row ? -0.013f : -0.051f), f.Right);
                 if (m.Near && f.Origin.Y > 0.5f) m.Slab(f, SlavicPaintwork, Look.Accent, 0.012f - half, half - 0.012f, -0.05f - s % 2 * 0.004f, 0.10f + s % 2 * 0.004f, 0.02f, f.Right, -0.14f);
                 return;
             }
@@ -298,6 +321,7 @@ public static partial class Architecture
             }
             if (c.Timbered)
             {
+                if (m.Middle && s == 2) return;
                 Framing(m, f, w, h, open, bays, front ? style : 1, c.Post, true, !front && (Blank == Sides.None || m.Middle));
                 if (m.Middle && front && f.Origin.Y > 0.5f) m.Quad(KitMaterial.Timber, c.Post, f.At(-half, 0.22f, 0.042f), f.At(half, 0.22f, 0.042f), f.At(half, 0.22f), f.At(-half, 0.22f), f.Right);
                 return;
@@ -328,6 +352,7 @@ public static partial class Architecture
                            float verge = 0.4f, float lean = 0, float sag = 0)
         {
             Close();
+            Cap();
             if (clipBack < 0) clipBack = clip;
             if (gable.Stuff == NorseStuff.Round) gable = new(NorseStuff.Boards, Times(gable.Tint, 0.9f), gable.Post);
             Crowned = Crown != SlavicPeak.None && clip <= 0 && gable.Stuff is NorseStuff.Brick or NorseStuff.Plaster && !(across && Blank != Sides.None);
@@ -432,7 +457,7 @@ public static partial class Architecture
             if (m.Far) m.Wall(f, w, h, [], c.Material, c.Afar, false);
             else if (shed) m.Wall(f, w, h, open, c.Material, c.Tint);
             else m.Gable(f, w, h, rise, open, c.Material, c.Tint);
-            if (c.Timbered && w > 2) { Framing(m, f, w, h, open, 2, 0, c.Post, true); if (!shed) GableFraming(m, f, w, h, rise, c.Post); }
+            if (c.Timbered && w > 2) { Framing(m, f, w, h, open.Select(o => o.Top > h - 0.3f ? o with { H = h - 0.305f - o.Y } : o).ToList(), 2, 0, c.Post, true); if (!shed && open.All(o => o.Top < h)) GableFraming(m, f, w, h, rise, c.Post); }
             else if (c.Stuff is NorseStuff.Boards or NorseStuff.Painted && w > 2) foreach (int t in (ReadOnlySpan<int>)[-1, 1]) m.Bar(f, Trim, t * (hw - 0.08f), 0, t * (hw - 0.08f), h, 0.16f, 0.04f, false, TrimWork);
             uint cheek = m.Far ? c.Afar : c.Tint;
             float inset = h / Slope + 0.15f, tilt = shed ? Slope * 0.35f : 0, far = h / (Slope - tilt) + 0.1f;

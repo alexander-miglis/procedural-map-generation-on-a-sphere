@@ -22,7 +22,7 @@ public static partial class Architecture
     /// </summary>
     private static KitMesh NorseRookery(Mason m, int seed, Rng rng, NorseHome c)
     {
-        int kind = seed % 4, tall = NorseDeal(seed, 7, 2);
+        int kind = seed % 4, tall = c.Main.Stuff == NorseStuff.Round ? 0 : NorseDeal(seed, 7, 2);
         const float hw = 4.98f, hd = 6;
         float side = (seed / 4 & 1) == 0 ? 1 : -1, ground = Draw(rng, 2.45f, 2.65f), h = Draw(rng, 2.25f, 2.4f);
         uint wood = c.Look.Post;
@@ -40,11 +40,11 @@ public static partial class Architecture
                 float y0 = k == 1 ? 0 : ground + (k - 2) * h, y1 = ground + (k - 1) * h;
                 bool right = (k + (side > 0 ? 0 : 1)) % 2 == 1;
                 float a = right ? x0 : x1, e = right ? x0 + run : x1 - run;
-                NorseStairs(m, a, y0, e, y1, z + 0.075f, z + reach - 0.141f, wood, wood);
+                NorseStairs(m, a + (right ? 0.009f : -0.009f), y0, e, y1, z + 0.075f, z + reach - 0.141f, wood, wood);
                 // What the next gallery stands on where this one leaves room for the stairs.
                 if (k + 1 < floors && m.Near) m.Beam(KitMaterial.Timber, wood, new(right ? x0 + 0.08f : x1 - 0.08f, k == 1 ? 0 : y1 - 0.14f, z + reach - 0.05f), new(right ? x0 + 0.08f : x1 - 0.08f, y1 + h - 0.14f, z + reach - 0.05f), 0.15f, 0.15f, false);
                 float top = k == floors - 1 ? b.Y - reach * over + 0.04f : y1 + h - 0.14f;
-                NorseGallery(m, b.Side(0), (right ? e : x0) - (b.X0 + b.X1) / 2, (right ? x1 : e) - (b.X0 + b.X1) / 2, y1, reach, top, k == 1 ? 0 : y1 - 0.14f, 2, (seed + k) % 3 == 0 ? NorseRail.Boards : NorseRail.Bars, wood, wood, right ? 2 : 1);
+                NorseGallery(m, b.Side(0), (right ? e : x0) - (b.X0 + b.X1) / 2, (right ? x1 : e) - (b.X0 + b.X1) / 2, y1 + 0.005f, reach, top, k == 1 ? 0 : y1 - 0.14f, 2, (seed + k) % 3 == 0 ? NorseRail.Boards : NorseRail.Bars, wood, wood, right ? 2 : 1);
             }
         }
         IEnumerable<Opening> Doors(float w, int k, int salt) => [door with { X = -w * 0.3f }, door with { X = w * 0.3f }, .. Holes(2, w * 0.35f, salt + k), .. w > 7 ? [pane with { X = -w * 0.44f }, pane with { X = w * 0.44f }] : (IEnumerable<Opening>)[]];
@@ -72,6 +72,8 @@ public static partial class Architecture
         else if (kind == 1)
         {
             int n = 3 + tall;
+            // Behind galleries nobody shows his studs.
+            if (c.Main.Timbered) c = c with { Main = c.Main with { Stuff = c.Main.Stuff == NorseStuff.Framed ? NorseStuff.Plaster : NorseStuff.Brick } };
             NorseFrame b = c.Frame(m, -hw, hw, -5.6f, 4.3f, NorseBothSides);
             float pitch = Draw(rng, 0.62f, 0.8f), last = h + 0.45f;
             b.Raise(ground, c.Foot, (s, w) => s == 0 ? Doors(w, 0, 1) : s == 2 ? Holes(4, w, 2) : []);
@@ -165,6 +167,7 @@ public static partial class Architecture
         const float hw = 8.48f, z1 = 9.55f, z0 = 4.3f, gate = 1.55f, high = 3.1f;
         int kind = seed % 4, n = 2 + NorseDeal(seed, 7, 2), yard = seed / 4 % 2;
         float side = (seed / 2 & 1) == 0 ? 1 : -1, g = kind is 1 or 3 ? 0 : side * 4.1f, h = Draw(rng, 2.55f, 2.8f), ground = high + 0.15f;
+        if (c.Main.Stuff == NorseStuff.Round) n = 2;
         bool shutters = seed % 3 != 1;
         uint wood = c.Look.Post;
         Opening pane = c.Pane(0.95f, 1.2f, shutters), small = c.Pane(0.75f, 0.95f), light = c.Round(0.8f, 1.35f), hatch = c.Hatch(0.2f, 1.1f, 1.8f);
@@ -233,11 +236,13 @@ public static partial class Architecture
             }
             default:
             {
-                NorseFrame l = House(-hw, -gate - 0.5f, n, 3, false, 0.3f), r = House(gate + 0.5f, hw, n, 3, false, 0.3f), t = c.Frame(m, -gate - 0.5f, gate + 0.5f, z0, z1 + 0.35f);
-                t.Y = ground;
+                NorseFrame l = House(-hw, -gate - 0.5f, n, 3, false, 0.3f), r = House(gate + 0.5f, hw, n, 3, false, 0.3f), t = c.Frame(m, -gate - 0.5f, gate + 0.5f, z0, z1 + 0.36f, c.Main.Stuff == NorseStuff.Round ? NorseBothSides : Sides.None);
+                (t.Y, t.Clear) = (ground + 0.003f, 0);
+                NorseSoffit(m, t.X0, t.X1, z1, t.Z1, ground + 0.01f, wood);
                 t.Raise(h * (n - 1) + 1.6f, c.Main, (s, w) => s == 0 ? [pane with { Shutters = 0, Uprights = 2, W = 1.8f }, .. n > 2 ? [pane with { Y = h + 0.95f, Shutters = 0, Uprights = 2, W = 1.8f }] : (IEnumerable<Opening>)[]] : s == 2 ? [small] : []);
                 t.Reach(0.25f, 0.25f, wood, 0.25f);
-                t.Raise(2.4f, c.Boards, (s, w) => Row(s % 2 == 0 ? 3 : 4, w, light with { Y = 0.65f }));
+                t.Blank = Sides.None;
+                t.Raise(2.4f, c.Boards, (s, w) => Row(3, w, light with { Y = 0.65f }));
                 t.Cover(false, Draw(rng, 3.6f, 5.4f), c.Roof, c.Boards, null, 1, 1, 0.4f);
                 using (m.At(0, 0, (t.Z0 + t.Z1) / 2)) NorseVane(m, t.Ridge - 0.1f, 1.1f, c.Look);
                 l.Dormer(-5.2f, 0.7f, 1.5f, 1.1f, 0.8f, c.Main, little, [small with { Y = 0.18f, H = 0.8f }]); r.Dormer(5.2f, 0.7f, 1.5f, 1.1f, 0.8f, c.Main, little, [small with { Y = 0.18f, H = 0.8f }]);
@@ -255,11 +260,11 @@ public static partial class Architecture
             bool loggia = s == side || seed / 8 % 2 == 0;
             NorseFrame b = c.Frame(m, s < 0 ? -hw + 0.02f : inner, s < 0 ? -inner : hw - 0.02f, end, z0, s < 0 ? Sides.Left : Sides.Right);
             b.Raise(walk, c.Foot, (q, w) => q == face ? [c.Door(-2.4f, 1.0f, 2.0f), new Opening(1.6f, 0, 2.2f, 2.3f, Head.Flat, Fill.Boards) { Tint = c.Leaf, FrameMaterial = c.TrimWork, FrameTint = c.Trim, Frame = 0.16f, Depth = 0.2f }] : [], 0, 3, 1, true);
-            b.Raise(up, c.Main, (q, w) => q == face ? loggia ? [c.Door(0.5f, 0.95f, 1.95f) with { Y = 0.03f }, small with { X = -2.6f }, small with { X = 3.0f }] : Row(3, w, pane) : [], 0, 3, 1, true);
-            float rise = b.Width / 2 * 0.95f, fall = rise / (b.Width / 2);
+            b.Raise(up, c.Main, (q, w) => q == face ? loggia ? [c.Door(0.5f, 0.95f, 1.95f) with { Y = 0.03f }, small with { X = -2.6f }, small with { X = 3.0f }] : Row(3, w, pane with { Head = Head.Flat }) : [], 0, 3, 1, true);
+            float rise = b.Width / 2 * 0.955f, fall = rise / (b.Width / 2);
             b.Cover(false, rise, c.Roof, c.Main, null, 0, 0, loggia ? 1.3f : 0.4f, 0.2f);
             if (loggia) NorseGallery(m, b.Side(face), -4.4f, 4.4f, walk, 1.15f, b.Y - 1.1f * fall + 0.05f, 0, 4, (NorseRail)(1 + (seed / 4 + (s > 0 ? 1 : 0)) % 3), wood, c.Trim, 0, c.TrimWork);
-            b.Stack(s * 7.2f, -0.6f, 0.6f, 0.7f, c.FlueWork, c.Flue);
+            b.Stack(s * 7.2f, -0.6f, 0.6f, 0.7f, c.FlueWork, c.Flue, true);
         }
 
         // The hall across the back, with its own stair and porch.
@@ -267,7 +272,7 @@ public static partial class Architecture
         hall.Clear = 0;
         hall.Raise(ground - 0.3f, stone, (s, w) => s == 0 ? [c.Door(-side * 2.4f, 1.0f, 1.9f), small with { X = side * 2.6f, Y = 1.3f }] : s == 2 ? Row(2, w, small) : []);
         float floor = ground - 0.3f;
-        hall.Raise(4.0f, c.Main, (s, w) => s == 0 ? [c.Door(0, 1.3f, 2.4f, true) with { Y = 0.02f }, light with { X = -2.93f, W = 1.0f, H = 2.1f }, light with { X = 2.93f, W = 1.0f, H = 2.1f }] : s == 2 ? Row(4, w, pane with { H = 1.7f, Shutters = 0 }) : []);
+        hall.Raise(4.0f, c.Main, (s, w) => s == 0 ? [c.Door(0, 1.33f, 2.4f, true) with { Y = 0.02f }, light with { X = -2.93f, W = 1.0f, H = 2.1f }, light with { X = 2.93f, W = 1.0f, H = 2.1f }] : s == 2 ? Row(3, w, pane with { H = 1.7f, Shutters = 0, Head = Head.Flat }) : []);
         hall.Cover(true, hall.Deep / 2 * Draw(rng, 1.25f, 1.5f), c.Roof, c.Main, s => [light with { Y = 0.9f }], seed / 4 % 3 == 1 ? 0.4f : 0, -1, 0.45f, 0.014f);
         hall.Stack(-side * 5, -7.6f, 0.7f, 1.1f, c.FlueWork, c.Flue); hall.Stack(side * 5.4f, -7.0f, 0.5f, 0.9f, c.FlueWork, c.Flue);
         uint step = c.East ? c.Look.Dressed : c.Look.Stone;
@@ -285,7 +290,7 @@ public static partial class Architecture
             NorseShell(m, little with { Thick = 0.08f }, [[new(-1.5f, 2.1f, 0.9f), new(1.5f, 2.1f, 0.9f), new(1.5f, 2.9f, 0), new(-1.5f, 2.9f, 0)], [new(1.5f, 2.1f, -0.9f), new(-1.5f, 2.1f, -0.9f), new(-1.5f, 2.9f, 0), new(1.5f, 2.9f, 0)]], 0.1f, 2.2f, KitMaterial.Planks, wood);
         }
         else NorseTree(m, wx, 0.4f, 6.2f, Choose(rng, [Rgb(0.42f, 0.62f, 0.28f), Rgb(0.55f, 0.62f, 0.26f), Rgb(0.36f, 0.55f, 0.30f)]));
-        for (int i = 0; i < 3 && m.Near; i++) NorseCask(m, side * (3.1f - i % 2 * 0.5f), 0, z0 - 0.6f - i * 0.62f, 0.32f, 0.85f, wood);
+        for (int i = 0; i < (c.East ? 1 : 3) && m.Near; i++) NorseCask(m, side * (3.1f - i % 2 * 0.5f), 0, z0 - 0.6f - i * 0.62f, 0.32f, 0.85f, wood);
         NorseSign(m, g + gate + 0.5f, high + 0.1f, z1 + 0.02f, 0.85f, (NorseEmblem)(seed * 5 % 12), c.Trim, c.Look.Trim);
         m.Anchor("torch", new(g - gate - 0.35f, 2.4f, z1 + 0.15f), Vector3.UnitZ); m.Anchor("torch", new(g + gate + 0.35f, 2.4f, z1 + 0.15f), Vector3.UnitZ);
         m.Mesh.Footprint = new(8.5f, 10);

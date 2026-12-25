@@ -148,7 +148,12 @@ public static partial class Architecture
         {
             bool front = z > z0;
             if (solid && (!front || m.Middle)) Side(z, front, [new(x0, y0, z), new(x1, y0, z), new(x1, y1, z)]);
-            else if (solid) Side(z, front, [new(x0, y0, z), new(x1, y0, z), new(x1, y1 + 0.02f, z), new(last, y1 + 0.02f, z), new(x0, y0 + over + 0.02f, z)]);
+            else if (solid)
+            {
+                Side(z, front, [new(x0, y0, z), new(x1, y0, z), new(x1, y1 + 0.02f, z), new(last, y1 + 0.02f, z), new(x0, y0 + over + 0.02f, z)]);
+                // It rises a little over the treads.
+                Side(z, !front, [new(x0, y0, z), new(x1, y1 - over, z), new(x1, y1 + 0.02f, z), new(last, y1 + 0.02f, z), new(x0, y0 + over + 0.02f, z)]);
+            }
             else
             {
                 Side(z, front, [new(x0, y0, z), new(x0 + way * 0.3f, y0, z), new(x1, y1 - 0.3f, z), new(x1, y1 + 0.02f, z), new(last, y1 + 0.02f, z), new(x0, y0 + over + 0.02f, z)]);
@@ -345,12 +350,12 @@ public static partial class Architecture
     private static void NorseTree(Mason m, float x, float z, float h, uint leaf)
     {
         m.Lathe(KitMaterial.Timber, Rgb(0.8f, 0.72f, 0.64f), x, z, m.Pick(6, 4, 3), [new(0.24f, 0), new(0.15f, h * 0.5f)]);
-        int sides = m.Pick(8, 6, 4);
+        int sides = m.Pick(8, 5, 4);
         void Ball(float dx, float y, float dz, float r, uint tint) => m.Lathe(KitMaterial.Thatch, tint, x + dx, z + dz, sides, m.Far ? [new(0.02f, y - r * 0.8f), new(r, y), new(0.02f, y + r)] : [new(0.02f, y - r * 0.8f), new(r * 0.85f, y - r * 0.35f), new(r, y + r * 0.15f), new(r * 0.6f, y + r * 0.75f), new(0.02f, y + r)]);
         Ball(0, h * 0.72f, 0, h * 0.28f, leaf);
         if (m.Far) return;
         Ball(h * 0.16f, h * 0.58f, h * 0.08f, h * 0.19f, Times(leaf, 0.86f));
-        Ball(-h * 0.15f, h * 0.62f, -h * 0.06f, h * 0.18f, Times(leaf, 0.93f));
+        if (m.Near) Ball(-h * 0.15f, h * 0.62f, -h * 0.06f, h * 0.18f, Times(leaf, 0.93f));
     }
 
     /// <summary>A gateway cut into a front that does not go through: a deep reveal with a pair of doors at its back.</summary>
