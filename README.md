@@ -414,7 +414,7 @@ however the fractal detail falls.
   right-drag vertical tilts (past straight-down it hands back to the globe and keeps zooming out
   in the same motion); right-drag horizontal rolls. Wheel raises/lowers the eye.
   In the air it keeps its height above the sea, and hills pass by below (`Altitude`); from 3 m down it walks.
-  **WASD walks and strafes** (speed goes by the height over the ground, Shift sprints) — works on the globe
+  **WASD walks and strafes** (speed goes by the height one chose, Shift sprints) — works on the globe
   too, panning at the visible scale. F5 randomises the seed; Ctrl+S saves a PNG.
 - **Under water:** over the sea, keep going down with the wheel or **Q** and you dive. **W** then swims the
   way you look, **E** rises and leaves the water at the top, **Q** sinks, and Shift swims faster.

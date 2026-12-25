@@ -126,13 +126,14 @@ public sealed class CameraController
 
     /// <summary>
     /// The height, metres, that belongs to the speed one goes at. In the air the ground comes and goes, and to speed up
-    /// and slow down with every hill is as bad as to go up and down with it. So it follows at leisure, and not all the way.
+    /// and slow down with every hill is as bad as to go up and down with it. So where the ground falls away one goes on as
+    /// fast as before, and only a hill that comes near slows one down, at leisure and not all the way.
     /// </summary>
     private double _pace;
 
     private void Pace(double dt, RenderOptions options)
     {
-        double eye = options.EyeHeightMeters, want = ChosenHeight <= Altitude.Afoot ? eye : Math.Clamp(eye, 0.4 * ChosenHeight, 2.5 * ChosenHeight);
+        double eye = options.EyeHeightMeters, want = ChosenHeight <= Altitude.Afoot ? eye : Math.Clamp(eye, 0.5 * ChosenHeight, ChosenHeight);
         _pace = _pace <= 0 || ChosenHeight <= Altitude.Afoot ? want : _pace * Math.Pow(want / _pace, 1 - Math.Exp(-dt / 0.8));
     }
 
