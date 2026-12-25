@@ -57,43 +57,4 @@
       <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
     </Content>
   </ItemGroup>
-  <ItemGroup>
-    <!-- Scanned plants: glTF plus its .bin and textures. RecursiveDir keeps the textures
-         subfolder intact, because the glTF references them by relative path.
-         Not in git (61 MB); fetched by the target below on first build. -->
-    <Content Include="$(MSBuildThisFileDirectory)..\..\assets\plants\**">
-      <Link>assets\plants\%(RecursiveDir)%(Filename)%(Extension)</Link>
-      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
-    </Content>
-  </ItemGroup>
-
-  <!--
-    First build after a clone has no assets/plants, so fetch it and copy it out by hand.
-
-    The Content glob above cannot do that job on the same build: globs are expanded during
-    evaluation, long before any target runs, so it expanded to nothing. Adding items to Content
-    from inside a target is not the fix either, because %(RecursiveDir) in a target's ItemGroup
-    means task batching rather than a per-item transform, and the links come out wrong. So the
-    copy is explicit here, where the -> transform gives %(RecursiveDir) its ordinary meaning.
-    Every later build finds the files on disk, the static glob picks them up, and this target is
-    skipped.
-
-    Never fatal. The app treats a missing prop set as "scatter nothing", so a build with no
-    network still produces a working app; hence WarnAndContinue rather than an error. Pass
-    FetchAssets=false as a build property to skip the check entirely.
-  -->
-  <Target Name="FetchPlantAssets"
-          AfterTargets="Build"
-          Condition="'$(FetchAssets)' != 'false' AND !Exists('$(MSBuildThisFileDirectory)..\..\assets\plants')">
-    <Message Importance="high" Text="assets/plants is missing; fetching the prepared prop set..." />
-    <Exec Command="powershell -NoProfile -ExecutionPolicy Bypass -File &quot;$(MSBuildThisFileDirectory)..\..\tools\fetch-assets.ps1&quot;"
-          ContinueOnError="WarnAndContinue" />
-    <ItemGroup>
-      <FetchedPlantFile Include="$(MSBuildThisFileDirectory)..\..\assets\plants\**\*" />
-    </ItemGroup>
-    <Copy SourceFiles="@(FetchedPlantFile)"
-          DestinationFiles="@(FetchedPlantFile->'$(OutDir)assets\plants\%(RecursiveDir)%(Filename)%(Extension)')"
-          SkipUnchangedFiles="true" />
-    <Message Importance="high" Text="Copied @(FetchedPlantFile->Count()) prop asset files to $(OutDir)assets\plants" />
-  </Target>
 </Project>

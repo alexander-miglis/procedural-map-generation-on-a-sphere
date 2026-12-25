@@ -116,10 +116,10 @@
 
 > **December 2026: the planet is inhabited, and parts of this plan are overtaken.** The README
 > describes what is there now; in short:
-> - The scatter of 3.3 (`Scatter.cs`, `PropRenderer.cs`) and its scanned plants are no longer drawn.
->   What grows is grown in code and sown by `Nature/Wilderness.cs`; the density of woodland is one
->   formula, `Woodland.cs`, that the ground shader shares, so that a wood seen from far off is where
->   its trees are.
+> - The scatter of 3.3 (`Scatter.cs`, `PropRenderer.cs`), its scanned plants and the table of 3.1
+>   (`BiomeSpec.cs`), which only the scatter read, are gone. What grows is grown in code and sown by
+>   `Nature/Wilderness.cs`; the density of woodland is one formula, `Woodland.cs`, that the ground
+>   shader shares, so that a wood seen from far off is where its trees are.
 > - Phase 4's weather, seasons and precipitation are done (`WeatherMap.cs`, `WeatherGlsl.cs`),
 >   and rivers, lakes and canals are surfaces of their own.
 > - Not in this plan at all: settlements, roads, trade, armies, caves and ruins. They live in

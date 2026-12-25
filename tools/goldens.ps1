@@ -93,9 +93,9 @@ $vantages = @(
     # the timing loop only simulates half a second, so without the settle these read as empty.
     @('sea-swash', $true, 1280, 720, $P, 100, 12345, 28.745142, -34.329051, 68, -25, 12, 2, 1, 0, 0, 10, 96.1, 180, 0.12, 0, 11, 0, 25),
 
-    # Scattered props. The forest is deterministic from seed and cell, its density comes from the
-    # biome table, and every trunk stands on ground the GPU supplied -- so a drift in the scatter,
-    # the biome table or the height pyramid all show up here.
+    # Plants and stones. The forest is deterministic from seed and cell, its density comes from
+    # Woodland.cs, and every trunk stands on ground the GPU supplied -- so a drift in the sowing,
+    # the density or the height pyramid all show up here.
     @('props-forest',  $true, 1280, 720, 8000, 100, 12345,   0.0,  -6.8, 20, -12, 60),
     @('props-savanna', $true, 1280, 720, 8000, 100, 12345, -28.6, -14.46, 10, -6, 12),
 

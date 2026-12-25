@@ -18,6 +18,5 @@
   <Folder Name="/tools/">
     <File Path="tools/goldens.ps1" />
     <File Path="tools/pan-test.ps1" />
-    <File Path="tools/prep-plant.py" />
   </Folder>
 </Solution>

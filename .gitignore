@@ -54,15 +54,12 @@ _ReSharper*/
 # ---- Claude Code ----
 .claude/settings.local.json
 
-# ---- Assets fetched by the build ----
-# The processed prop set (61 MB) is published as a release asset and pulled in by
-# tools/fetch-assets.ps1 on first build, so it stays out of git history.
-# assets/nasa-moon is committed: it's 868 KB, and re-deriving it means downloading a multi-GB
-# NASA TIFF and resampling it.
+# ---- Assets ----
+# Scanned plants that older builds downloaded. Nothing reads them any more and the folder can be
+# deleted; it is listed so that it does not show up as new files where it still exists.
 assets/plants/
 
-# tools/prep-plant.py downloads raw scans here before decimating them into assets/plants.
-# ~289 MB of re-fetchable intermediates.
+# Raw downloads of tools/prep-nature.py, which can be fetched again.
 tools/.plant-cache/
 
 # ---- Rendered output ----
