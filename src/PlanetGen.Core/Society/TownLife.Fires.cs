@@ -30,7 +30,7 @@ public sealed partial class TownLife
         long who = ((long)building << 8) | (uint)flue;
 
         // What there is one of in a street smokes for as long as there is work.
-        if (flue == 0 && Trade(building, what) is (var from, var to))
+        if (flue == 0 && AtWork(building, what) is (var from, var to))
         {
             double hour = WorldTime.HourOf(local);
             if (WorldTime.WeekdayOf(WorldTime.DayOf(local)) != Weekday.Sunday && hour > from - 0.2 && hour < to + 0.3)
@@ -51,7 +51,7 @@ public sealed partial class TownLife
     }
 
     /// <summary>The hours of somebody who cannot work without a fire.</summary>
-    private (double From, double To)? Trade(int building, Structure what) => what switch
+    private (double From, double To)? AtWork(int building, Structure what) => what switch
     {
         Structure.Smithy => (6.5, 18),
         Structure.Bakery => (3.3, 11),

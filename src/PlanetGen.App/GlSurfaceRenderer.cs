@@ -4586,7 +4586,7 @@ public sealed partial class GlSurfaceRenderer : IDisposable
     private uint _moonSeen;
     private readonly Dictionary<(uint Program, string Name), int> _generatorAt = new();
 
-    private double _footing;
+    private double _footing, _tread;
     private Vec3 _footed;
 
     /// <summary>Milliseconds the graphics card has worked on the last frame of which that is known, or 0.</summary>
@@ -4597,17 +4597,20 @@ public sealed partial class GlSurfaceRenderer : IDisposable
 
     /// <summary>
     /// The level the eye is carried over, metres above the sea. Somebody who walks does not go up and down with every
-    /// stone, and whoever flies over a town does not jump over its roofs: it follows the ground a little late, and the
-    /// later the higher one is.
+    /// stone, and whoever flies over a town does not jump over its terraces: it follows the ground a little late, and the
+    /// later the higher one is. Twice over, for once would still pass on every kink of the ground as a jolt.
     /// </summary>
     private double Footing(Vec3 position, double ground, double height, double dt)
     {
         double went = (position - _footed).Length * PlanetRadiusMeters;
         _footed = position;
-        if (WaitForGround || _dive > 0 || _caves?.Inside != null || went > Math.Max(30, height)) return _footing = ground;
-        double high = Math.Clamp(Math.Log10(Math.Max(1, height / 2)) / 1.4, 0, 1), late = 0.10 + 0.40 * high, slack = 0.25 * height;
-        _footing = ground + (_footing - ground) * Math.Exp(-Math.Clamp(dt, 0, 0.1) / late);
-        return _footing = Math.Clamp(_footing, ground - slack, ground + slack);
+        if (WaitForGround || _dive > 0 || _caves?.Inside != null || went > Math.Max(30, height)) return _footing = _tread = ground;
+        double high = Math.Clamp(Math.Log10(Math.Max(1, height / 2)) / 1.4, 0, 1), late = 0.06 + 0.50 * high, slack = 0.35 * height;
+        double keep = Math.Exp(-Math.Clamp(dt, 0, 0.1) / late);
+        _tread = Math.Clamp(ground + (_tread - ground) * keep, ground - 3 * slack, ground + 3 * slack);
+        _footing = _tread + (_footing - _tread) * keep;
+        // However steep it gets, the ground stays well below, without a corner where that begins to tell.
+        return ground + slack * Math.Tanh((_footing - ground) / slack);
     }
 
     /// <summary>
