@@ -24,20 +24,6 @@ public static partial class Architecture
         Cluny
     }
 
-    private static KitMesh FrenchTownHouse(int seed, int lod)
-    {
-        int v = (seed & 0xFFFF) % 12;
-        FrenchManner[] manners = [FrenchManner.Stone, FrenchManner.Timber, FrenchManner.Washed, FrenchManner.Stone, FrenchManner.Eaves, FrenchManner.Cluny, FrenchManner.Washed, FrenchManner.Timber, FrenchManner.Stone, FrenchManner.Washed, FrenchManner.Eaves, FrenchManner.Timber];
-        return FrenchHouse("french town house", seed, lod, manners[v], 6.4f, 9.6f, v % 5 == 1 || v % 4 == 3 ? 3 : 2, false);
-    }
-
-    private static KitMesh FrenchTerracedHouse(int seed, int lod)
-    {
-        int v = (seed & 0xFFFF) % 12;
-        FrenchManner[] manners = [FrenchManner.Washed, FrenchManner.Timber, FrenchManner.Stone, FrenchManner.Eaves, FrenchManner.Washed, FrenchManner.Stone, FrenchManner.Timber, FrenchManner.Cluny, FrenchManner.Stone, FrenchManner.Timber, FrenchManner.Washed, FrenchManner.Eaves];
-        return FrenchHouse("french terraced house", seed, lod, manners[v], 5.5f, 9.6f, v % 3 == 0 ? 2 : 3, true);
-    }
-
     /// <summary>A house on a street, its front to +z.</summary>
     /// <param name="terraced">Blank party walls at exactly half the width, and nothing that reaches past them.</param>
     private static KitMesh FrenchHouse(string name, int seed, int lod, FrenchManner manner, float w, float d, int floors, bool terraced)
@@ -175,18 +161,18 @@ public static partial class Architecture
     /// Dressed stones up the two corners of a front, long and short by turns.
     /// </summary>
     /// <param name="around">Whether they are seen on the sides of the house as well.</param>
-    private static void FrenchQuoins(Mason m, in FrenchTown t, float hw, float front, float top, bool around)
+    private static void FrenchQuoins(Mason m, in FrenchTown t, float hw, float front, float top, bool around, float foot = 0)
     {
         if (m.Far) return;
-        int count = m.Near ? (int)(top / 0.62f) : 1;
+        int count = m.Near ? (int)((top - foot) / 0.62f) : 1;
         for (int i = 0; i < count; i++)
         {
-            float a = top * i / count, b = top * (i + 1) / count, w = m.Middle ? 0.34f : i % 2 == 0 ? 0.46f : 0.28f, u = m.Middle ? 0.34f : 0.74f - w, o = 0.05f;
+            float a = foot + (top - foot) * i / count, b = foot + (top - foot) * (i + 1) / count, w = m.Middle ? 0.34f : i % 2 == 0 ? 0.46f : 0.28f, u = m.Middle ? 0.34f : 0.74f - w, o = 0.05f;
             foreach (int s in (ReadOnlySpan<int>)[-1, 1])
             {
                 float x = s * hw, e = around ? s * o : 0;
-                if (around) m.Box(KitMaterial.Ashlar, t.Dressed, new(Math.Min(x - s * w, x + e), a, front - u), new(Math.Max(x - s * w, x + e), b, front + o), i == 0 ? Sides.Bottom : Sides.None);
-                else m.Box(KitMaterial.Ashlar, t.Dressed, new(Math.Min(x - s * w, x), a, front), new(Math.Max(x - s * w, x), b, front + o), i == 0 ? Sides.Bottom | Sides.Back : Sides.Back);
+                if (around) m.Box(KitMaterial.Ashlar, t.Dressed, new(Math.Min(x - s * w, x + e), a, front - u), new(Math.Max(x - s * w, x + e), b, front + o), a == 0 ? Sides.Bottom : Sides.None);
+                else m.Box(KitMaterial.Ashlar, t.Dressed, new(Math.Min(x - s * w, x), a, front), new(Math.Max(x - s * w, x), b, front + o), a == 0 ? Sides.Bottom | Sides.Back : Sides.Back);
             }
         }
     }
