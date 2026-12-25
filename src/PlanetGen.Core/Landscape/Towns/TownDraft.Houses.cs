@@ -226,7 +226,7 @@ internal sealed partial class TownDraft
         if (_blocks != null && !street.Outside && _open.Count > 0 && _open.Contains(_blocks.NumberAt(box.Middle))) return false;
         skip = 2;
         if (InLot(box, 0.5)) return false;
-        if (Math.Abs(_site.Height(box.Middle) - LevelOf(street, s)) > 3.0) { skip = 6; return false; }
+        if (Math.Abs(_site.Height(box.Middle) - LevelOf(street, s)) > 3.0 || Steep(box.Middle)) { skip = 6; return false; }
         skip = 0.9;
         if (!Free(box) || !_ways.Clear(box, 0.15) || !_site.Roads.Clear(box, 0.4)) return false;
         if (!Dry(box, 3)) { skip = 4; return false; }

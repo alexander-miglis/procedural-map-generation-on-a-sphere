@@ -34,6 +34,11 @@ public sealed class GroundLayer : IDisposable
     /// <summary>How far the camera goes before the next piece of country is worked out, metres.</summary>
     private const double Stride = 2200;
 
+    /// <summary>How far off a town may be for its people to be counted, metres: as far as the camera goes before this is done again, and as far as people are seen.</summary>
+    private const double PeopleRange = Stride + 700;
+
+    private static readonly System.Runtime.CompilerServices.ConditionalWeakTable<SettledLand, Core.Society.TownRegister> Registers = new();
+
     private const int WorkFloats = 24, WayFloats = WorkFloats, PatchFloats = 9;
 
     private readonly GL _gl;
@@ -63,6 +68,7 @@ public sealed class GroundLayer : IDisposable
     /// <summary>What has been built on it.</summary>
     public SettlementScene? Scene => _built?.Scene;
     public TrafficScene? Traffic => _built?.Traffic;
+    public PeopleScene? People => _built?.People;
 
     /// <summary>The same country for whoever sows it: where nothing wild may grow, and the swamps.</summary>
     public WorkedLand? Worked => _built?.Worked;
@@ -77,8 +83,8 @@ public sealed class GroundLayer : IDisposable
 
     private sealed record Lake(float[] Data, float[] Size, float[] Phase);
 
-    private sealed record Built(SettledLand Land, LocalFrame Frame, float[] Works, List<Run> WorkRuns, float[] Ways,
-                                List<Run> WayRuns, float[] Patches, List<Run> PatchRuns, List<Lake> Lakes, SettlementScene Scene, TrafficScene Traffic,
+    private sealed record Built(SettledLand Land, Core.Society.WorldTime At, LocalFrame Frame, float[] Works, List<Run> WorkRuns, float[] Ways,
+                                List<Run> WayRuns, float[] Patches, List<Run> PatchRuns, List<Lake> Lakes, SettlementScene Scene, TrafficScene Traffic, PeopleScene People,
                                 IReadOnlyList<Earthwork> Shaped, WorkedLand Worked, IReadOnlyList<Seamark> FarLights, string Timing);
 
     /// <summary>Everything dug and piled around the camera as it is on the card now. For checking one against the other.</summary>
@@ -125,11 +131,13 @@ public sealed class GroundLayer : IDisposable
             _key = key;
         }
 
-        bool stale = _built == null || Geo.Meters(_built.Frame.Origin, camera) > Stride * Math.Clamp(altitudeMeters / 1500, 1, 6);
+        var now = Core.Society.WorldTime.Of(options.ClockDay, options.ClockHours, options.ClockSpeed);
+        // Ground is cleared for camps and battles for a fortnight around, so once a week that is looked at again.
+        bool stale = _built == null || Math.Abs(now.Hours - _built.At.Hours) > 6.5 * 24 || Geo.Meters(_built.Frame.Origin, camera) > Stride * Math.Clamp(altitudeMeters / 1500, 1, 6);
         if (_pending == null && stale && altitudeMeters < 60_000)
         {
             RenderOptions copy = options.Clone();
-            _pending = Task.Run(() => Build(_kit, planet, copy, camera));
+            _pending = Task.Run(() => Build(_kit, planet, copy, camera, now));
         }
         if (wait) _pending?.Wait();
         if (_pending is not { IsCompleted: true } done) return changed;
@@ -142,12 +150,14 @@ public sealed class GroundLayer : IDisposable
         return true;
     }
 
-    private static Built Build(KitRenderer kit, Planet planet, RenderOptions options, Vec3 camera)
+    private static Built Build(KitRenderer kit, Planet planet, RenderOptions options, Vec3 camera, Core.Society.WorldTime now)
     {
         var clock = System.Diagnostics.Stopwatch.StartNew();
         var spent = new List<string>();
         void Lap(string what) { spent.Add($"{what} {clock.ElapsedMilliseconds}"); clock.Restart(); }
         SettledLand land = Inhabitants.LandFor(planet, options);
+        // Who trades what with whom takes a few seconds, once. By the time there are carts to load it is known.
+        if (Core.Society.TradeNetwork.Known(land) == null) Task.Run(() => Core.Society.TradeNetwork.Of(land));
         Lap("land");
         var frame = new LocalFrame(camera);
         var channels = land.Rivers.ChannelsNear(camera, WaterRange);
@@ -159,6 +169,8 @@ public sealed class GroundLayer : IDisposable
         Lap("fields");
         var plans = land.Towns.Near(camera, FieldRange);
         Lap("towns");
+        var cleared = WarScene.Of(land).Clearings(camera, FieldRange / 2, now);
+        Lap("camps");
 
         var works = new Pile(WorkFloats);
         var shaped = channels.SelectMany(LocalWorks.WorksOf)
@@ -200,8 +212,12 @@ public sealed class GroundLayer : IDisposable
                     Way(lane.Points[i - 1], lane.Points[i], lane.HalfWidth + (plan.Place.Walled ? 2.6 : 1.0), 2.4, 0.72, 0);
 
         var patches = new Pile(PatchFloats * 3);
-        foreach (Patch patch in holdings.SelectMany(h => h.Fields).Concat(plans.SelectMany(t => t.Patches)))
+        IEnumerable<(Patch, int)> In(int layer, IEnumerable<Patch> some) => some.Select(p => (p, layer));
+        foreach (var (patch, layer) in In(0, plans.SelectMany(t => t.Pastures)).Concat(In(1, holdings.SelectMany(h => h.Fields)))
+                                       .Concat(In(2, plans.SelectMany(t => t.Patches))).Concat(In(3, cleared)))
         {
+            if (patch.Cover == Cover.Wild) continue;
+            patches.Layer = layer;
             float kind = (int)patch.Cover, seed = (patch.Seed & 255) / 255f;
             double turn = patch.Heading / Math.PI;
             float heading = (float)(turn - Math.Floor(turn));
@@ -240,11 +256,15 @@ public sealed class GroundLayer : IDisposable
         Lap("models");
         var traffic = TrafficScene.Compose(kit, land, camera, holdings, plans, roads, canals, channels, lakes);
         Lap("traffic");
+        var places = Registers.GetValue(land, _ => new Core.Society.TownRegister()).Near(land, camera, PeopleRange, holdings, plans, roads);
+        scene.Kindle(places);
+        var people = PeopleScene.Compose(land, camera, now, places, [.. roads, .. holdings.SelectMany(h => h.Byways)]);
+        Lap("people");
         var farLights = land.Lights.Near(camera, Seamarks.Seen + Stride).Where(l => Geo.Meters(l.At, camera) > FieldRange).ToList();
         Lap("lights");
         string timing = $"{string.Join(", ", spent)} ms; {plans.Count} plans, {scene.Count} things built, {works.Count} works, {patches.Count} patches; {traffic.Census}";
-        var worked = new WorkedLand(frame, FieldRange, holdings, plans, roads, canals, channels, lakes, swamps);
-        return new Built(land, frame, w0, w1, y0, y1, p0, p1, basins, scene, traffic,
+        var worked = new WorkedLand(frame, FieldRange, holdings, plans, roads, canals, channels, lakes, swamps, cleared);
+        return new Built(land, now, frame, w0, w1, y0, y1, p0, p1, basins, scene, traffic, people,
                          shaped.Concat(lakes.Select(l => l.Basin)).ToList(), worked, farLights, timing);
     }
 
@@ -296,7 +316,10 @@ public sealed class GroundLayer : IDisposable
     {
         private const double Cell = 1000;
         private readonly int _floats;
-        private readonly Dictionary<(int, int), (List<float[]> Items, double Radius)> _cells = new();
+        private readonly Dictionary<(int Layer, int X, int Y), (List<float[]> Items, double Radius)> _cells = new();
+
+        /// <summary>What is added from now on is drawn over everything in the layers below.</summary>
+        public int Layer { get; set; }
 
         public Pile(int floats) => _floats = floats;
 
@@ -306,7 +329,7 @@ public sealed class GroundLayer : IDisposable
         {
             if (item.Length != _floats) throw new ArgumentException($"{item.Length} numbers where {_floats} belong", nameof(item));
             var (x, y) = frame.ToLocal(at);
-            var key = ((int)Math.Floor(x / Cell), (int)Math.Floor(y / Cell));
+            var key = (Layer, (int)Math.Floor(x / Cell), (int)Math.Floor(y / Cell));
             var (items, radius) = _cells.TryGetValue(key, out var cell) ? cell : (new List<float[]>(), 0.0);
             items.Add(item);
             _cells[key] = (items, Math.Max(radius, extent + Cell * 0.71));
@@ -319,7 +342,7 @@ public sealed class GroundLayer : IDisposable
             int next = 0;
             foreach (var (key, cell) in _cells.OrderBy(c => c.Key))
             {
-                runs.Add(new Run((key.Item1 + 0.5) * Cell, (key.Item2 + 0.5) * Cell, cell.Radius, next, cell.Items.Count));
+                runs.Add(new Run((key.X + 0.5) * Cell, (key.Y + 0.5) * Cell, cell.Radius, next, cell.Items.Count));
                 foreach (float[] item in cell.Items) item.CopyTo(data, _floats * next++);
             }
             return (data, runs);

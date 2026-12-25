@@ -180,6 +180,45 @@ internal sealed partial class TownDraft
         Put(what, box).Level = level;
     }
 
+    // ---- Pastures ---------------------------------------------------------------------------------
+
+    private readonly List<Patch> _pastures = new();
+
+    /// <summary>
+    /// The woods near a town went into its stoves long ago. Fields are laid out in blocks that keep
+    /// clear of it, so all around is grass as far as the first of them.
+    /// </summary>
+    private void LayPastures()
+    {
+        // As far out as a block of fields may be missing: see Countryside.LayFields.
+        double reach = 1.12 * _radius + 25 + 230;
+        int around = Math.Clamp((int)Math.Round(2 * Math.PI * (_radius + 120) / 105), 8, 160);
+        double Turn(int i) => 2 * Math.PI * (i + 0.3 * (Geo.Hash(_place.Seed, i % around, 811) - 0.5)) / around;
+        P2 Point(int i, double t)
+        {
+            double angle = Turn(i), rim = _rim.At(angle) + 1;
+            double far = Math.Max(rim + 100, reach) * (0.94 + 0.16 * Geo.Hash(_place.Seed, i % around, 812));
+            return P2.Polar(angle, rim + (far - rim) * t);
+        }
+        for (int i = 0; i < around; i++)
+        {
+            double depth = Point(i, 1).Length - Point(i, 0).Length;
+            int rings = Math.Clamp((int)Math.Round(depth / 120), 1, 6);
+            for (int k = 0; k < rings; k++)
+            {
+                double near = k / (double)rings, far = (k + 1) / (double)rings;
+                P2[] c = { Point(i, near), Point(i, far), Point(i + 1, far), Point(i + 1, near) };
+                P2 middle = Shape.Middle(c);
+                if (c.Append(middle).Any(p => Math.Max(Math.Abs(p.X), Math.Abs(p.Y)) > _site.Extent - 2 * _site.Step || _site.Wet(p, 4) || _site.Height(p) < 2.5)) continue;
+                if (_site.Slope(middle, design: false).Length > 0.38) continue;
+                double pick = Geo.Hash(_place.Seed, i, 813 + k);
+                Cover cover = pick < 0.62 ? Cover.Pasture : pick < 0.86 ? Cover.Meadow : k == 0 && _walled ? Cover.Garden : Cover.Fallow;
+                // Counter-clockwise from above, like every patch.
+                _pastures.Add(new Patch(cover, World(new[] { c[0], c[1], c[2], c[3] }), _site.Heading(middle, middle.Left), (int)(Geo.Hash(_place.Seed, i, 830 + k) * (1 << 30))));
+            }
+        }
+    }
+
     // ---- Paving -----------------------------------------------------------------------------------
 
     private void LayPaving()

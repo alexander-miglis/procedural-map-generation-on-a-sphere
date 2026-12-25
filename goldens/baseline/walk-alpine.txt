@@ -1,4 +1,9 @@
 GPU (AMD Radeon RX 9070 XT)
 GPU accelerated: True
-120 000 regions at 1280x720: 1,4 ms/frame (729 fps)
-frame saved: C:\Users\alexa\AppData\Local\Temp\claude\c--Users-alexa-source-repos-procedural-map-generation-on-a-sphere\ec714152-7f3d-4e92-a27b-65949b61ba3a\scratchpad\current\walk-alpine.png
+120 000 regions at 1280x720: 400,9 ms/frame (2 fps)
+gpuElevation 0,5317091345787048 octaveCap 11,903716560799191
+ground: land 0, ways 0, fields 0, towns 0, camps 0, swamps 0, shapes 0, models 0, traffic 0, people 0, lights 0 ms; 0 plans, 0 things built, 142 works, 0 patches; 0 parties, 0 vessels under way, 0 fishing, 0 ferries, 0 cattle and sheep, 0 standing or moored; drawn 0 of them, 0 k triangles, queued in 0,0 ms; nature: 15651 tiles sown in 137083 ms of one processor, 8817304 plants, drawn 0 models of 0 k triangles and 4746 pictures, picked in 0,2 ms, handed over in 0,2 ms
+gpu ms: ground 161,2, foam 0,0, sky maps 1,4, shadows 0,3, sky 0,0, terrain 3,9, caves 0,0, buildings 0,0, people 0,0, plants 0,1, rivers 0,1, cave water 0,0, sea 0,3, vapour 0,0
+moonTexture ok
+rockTextures ok
+frame saved: walk-alpine.png

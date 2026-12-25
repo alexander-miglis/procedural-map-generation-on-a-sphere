@@ -56,7 +56,9 @@ $vantages = @(
     # Ground level, looking along the surface. The nadir vantages above all sit high enough that
     # only coarse, stable clipmap levels are in play, which is why they passed while the ground
     # view rippled: near the camera the fine levels dominate and their boundaries are metres away.
-    @('pan-ground', -13.2, -28.8,     60)
+    # It hangs over a dune: on a mountainside the near slope moves farther than the far one, and
+    # perspective alone fails the test.
+    @('pan-ground',  16.77312, 59.97839, 60)
 )
 
 # Ground metres per pixel, calibrated against a measured frame (107 m of easting produced a 17 px

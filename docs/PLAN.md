@@ -114,6 +114,21 @@
 >   57 km from the nearest baked coast at one test beach. So the shore field is data for biomes and
 >   broad wave energy; the surf has to keep reading the pyramid, which is the surface it breaks on.
 
+> **December 2026: the planet is inhabited, and parts of this plan are overtaken.** The README
+> describes what is there now; in short:
+> - The scatter of 3.3 (`Scatter.cs`, `PropRenderer.cs`) and its scanned plants are no longer drawn.
+>   What grows is grown in code and sown by `Nature/Wilderness.cs`; the density of woodland is one
+>   formula, `Woodland.cs`, that the ground shader shares, so that a wood seen from far off is where
+>   its trees are.
+> - Phase 4's weather, seasons and precipitation are done (`WeatherMap.cs`, `WeatherGlsl.cs`),
+>   and rivers, lakes and canals are surfaces of their own.
+> - Not in this plan at all: settlements, roads, trade, armies, caves and ruins. They live in
+>   `PlanetGen.Core/Civilization`, `Landscape` and `Society`, and all of it can be asked for any
+>   place and any hour without having run what came before.
+> - The height function has new terms (escarpments, mesas, sea cliffs, stacks). The C# side in
+>   `SurfaceQuery.cs` has them too, and the parity check of 3.2 is still how to find out whether the
+>   two agree.
+
 Goal: dramatic, diverse landscapes with continuously increasing detail down to ground level
 ("zooming into a fractal"), on a foundation that later carries trees, waves, grass and weather —
 which is why biome zones become first-class data, not just colours.

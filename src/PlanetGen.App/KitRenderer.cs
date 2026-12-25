@@ -35,6 +35,8 @@ public sealed class KitModel
     internal Vector3[] Chimneys = [];
     /// <summary>Where its signal fire burns, if it is a lighthouse.</summary>
     internal Vector3? Beacon;
+    /// <summary>Fires to cook on, and torches that are lit after dark.</summary>
+    internal Vector3[] Hearths = [], Torches = [];
 }
 
 /// <summary>Where a model stands, and how.</summary>
@@ -96,7 +98,7 @@ public sealed class KitRenderer : IDisposable
 
     private readonly ConcurrentDictionary<object, KitModel> _models = new();
     private readonly ConcurrentQueue<(KitModel Model, int Lod)> _wanted = new();
-    private readonly ConcurrentQueue<(KitModel Model, int Lod, int Poses, byte[] Vertices, uint[] Indices, int LidCount, float Radius, Vector3[] Chimneys, Vector3? Beacon)> _made = new();
+    private readonly ConcurrentQueue<(KitModel Model, int Lod, int Poses, byte[] Vertices, uint[] Indices, int LidCount, float Radius, Vector3[] Chimneys, Vector3? Beacon, Vector3[] Hearths, Vector3[] Torches)> _made = new();
     private Task? _maker;
 
     private readonly List<KitModel> _queue = new();
@@ -189,7 +191,9 @@ public sealed class KitRenderer : IDisposable
                 _made.Enqueue((job.Model, job.Lod, poses.Length, Pack(poses), [.. poses[0].Indices, .. poses[0].Lid], poses[0].Lid.Count,
                                poses[0].Vertices.Count == 0 ? 0 : MathF.Sqrt(poses.Max(p => p.Vertices.Max(v => v.Position.LengthSquared()))),
                                poses[0].Anchors.Where(a => a.Kind == "chimney").Select(a => a.Position).ToArray(),
-                               poses[0].Anchors.Where(a => a.Kind == "beacon").Select(a => (Vector3?)a.Position).FirstOrDefault()));
+                               poses[0].Anchors.Where(a => a.Kind == "beacon").Select(a => (Vector3?)a.Position).FirstOrDefault(),
+                               poses[0].Anchors.Where(a => a.Kind == "fire").Select(a => a.Position).ToArray(),
+                               poses[0].Anchors.Where(a => a.Kind == "torch").Select(a => a.Position).ToArray()));
             });
         }
         if (now) { _maker?.Wait(); _maker = null; Run(); }
@@ -207,6 +211,8 @@ public sealed class KitRenderer : IDisposable
             Upload(m.Model, m.Lod, m.Poses, m.Vertices, m.Indices, m.LidCount, m.Radius);
             if (m.Chimneys.Length > m.Model.Chimneys.Length) m.Model.Chimneys = m.Chimneys;
             m.Model.Beacon ??= m.Beacon;
+            if (m.Hearths.Length > m.Model.Hearths.Length) m.Model.Hearths = m.Hearths;
+            if (m.Torches.Length > m.Model.Torches.Length) m.Model.Torches = m.Torches;
         }
     }
 
@@ -354,26 +360,27 @@ public sealed class KitRenderer : IDisposable
         return v.Length;
     }
 
-    /// <summary>About half the hearths of a town have a fire going.</summary>
-    private void Smoke(KitModel model, in KitPlace place, double size)
+    /// <summary>What comes out of the chimneys of a house with a fire of some size in it.</summary>
+    private void Smoke(KitModel model, in KitPlace place, double size, double fire)
     {
-        if (Sees(place.At, place.Level, size + 30) is < 0 or > 1400) return;
+        if (fire <= 0.04 || Sees(place.At, place.Level, size + 30) is < 0 or > 1400) return;
         for (int i = 0; i < model.Chimneys.Length; i++)
         {
-            double fire = Geo.Hash(BitConverter.SingleToInt32Bits(place.Seed), (long)(place.At.X * 1e9), i);
-            if (fire > 0.5) continue;
+            // The kitchen first; the other rooms only have a fire when it is worth it.
+            double here = i == 0 ? fire : Math.Clamp((fire - 0.45) * 1.8, 0, 1);
+            if (here <= 0.04) continue;
+            double seed = Geo.Hash(BitConverter.SingleToInt32Bits(place.Seed), (long)(place.At.X * 1e9), i) * 0.5;
             Vector3 c = model.Chimneys[i] * place.Scale;
             Vec3 side = place.Up.Cross(place.Forward);
-            Vapour!.Chimney(place.At * (Geo.Radius + place.Level) + side * (c.X * place.StretchX) + place.Up * c.Y + place.Forward * c.Z, (float)fire);
+            Vapour!.Chimney(place.At * (Geo.Radius + place.Level) + side * (c.X * place.StretchX) + place.Up * c.Y + place.Forward * c.Z, (float)seed, (float)here);
         }
     }
 
-    /// <summary>A lighthouse's fire: seen from much farther off than the tower, and mirrored in the sea when it is out of view.</summary>
-    private void Burn(Vector3 fire, in KitPlace place)
+    /// <summary>Where a point of a model is, in metres from the planet's middle.</summary>
+    private static Vec3 Point(in KitPlace place, Vector3 of)
     {
-        Vector3 c = fire * place.Scale;
-        Vec3 side = place.Up.Cross(place.Forward);
-        Vapour!.Beacon(place.At * (Geo.Radius + place.Level) + side * (c.X * place.StretchX) + place.Up * c.Y + place.Forward * c.Z, place.Seed);
+        Vector3 c = of * place.Scale;
+        return place.At * (Geo.Radius + place.Level) + place.Up.Cross(place.Forward) * (c.X * place.StretchX) + place.Up * c.Y + place.Forward * c.Z;
     }
 
     /// <summary>The fire in three numbers of the instance's one spare: its place in the model, to a decimetre. 0 for none.</summary>
@@ -382,11 +389,18 @@ public sealed class KitRenderer : IDisposable
                                      + 640 * (Math.Clamp((int)MathF.Round((f.X + 5) * 10), 0, 99) + 100 * Math.Clamp((int)MathF.Round((f.Z + 5) * 10), 0, 99));
 
     /// <summary>Queues a model for this frame if it is in view and large enough to matter.</summary>
-    public void Add(KitModel model, in KitPlace place, double range = double.MaxValue)
+    /// <param name="fire">How much of a fire there is under its chimneys, 0..1.</param>
+    public void Add(KitModel model, in KitPlace place, double range = double.MaxValue, double fire = 0)
     {
         double size = model.Radius * place.Scale * Math.Max(1, place.StretchX);
-        if (Vapour != null && model.Chimneys.Length > 0) Smoke(model, place, size);
-        if (Vapour != null && model.Beacon is { } fire) Burn(fire, place);
+        if (Vapour != null && model.Chimneys.Length > 0) Smoke(model, place, size, fire);
+        if (Vapour != null)
+        {
+            if (model.Beacon is { } brazier) Vapour.Beacon(Point(place, brazier), place.Seed);
+            foreach (Vector3 hearth in model.Hearths) Vapour.Campfire(Point(place, hearth), place.Seed);
+            if (Vapour.Dark > 0.02)
+                for (int i = 0; i < model.Torches.Length; i++) Vapour.Torch(Point(place, model.Torches[i]), place.Seed + i * 0.37f);
+        }
         double distance = Sees(place.At, place.Level, size, 25);
         if (distance < 0 || distance - size > range || size < distance * _pixelAngle * 0.8) return;
 
@@ -752,8 +766,9 @@ public sealed class KitRenderer : IDisposable
             float open = mix(0.72, 1.0, smoothstep(0.0, 1.3, vFoot)) * (0.62 + 0.38 * smoothstep(-0.9, 0.6, dot(n, up)));
             float lambert = max(dot(n, sunWorld), 0.0);
             float amb = ambientAt(up) * open;
-            float sunlit = lambert * objectShadow(vRel * 6371000.0, normalize(vNormal));
-            vec3 color = albedo * (vec3(amb + (1.0 - ambientAt(up)) * sunlit) + moonLight(n, up));
+            // From under the horizon the sun reaches no eaves.
+            float sunlit = lambert * objectShadow(vRel * 6371000.0, normalize(vNormal)) * smoothstep(-0.04, 0.02, dot(sunWorld, up));
+            vec3 color = albedo * (daylit(amb, sunlit) + moonLight(n, up) + fireLight(vRel * 6371000.0, n, up));
             color += skyGlow(reflect(view, n)) * (0.12 * max(dot(n, up), 0.0)) * albedo;
 
             if (laid.x > 0.0) color += skyGlow(reflect(view, n)) * (laid.x * (0.05 + 0.55 * pow(1.0 - max(dot(-view, n), 0.0), 4.0)) * 0.6);

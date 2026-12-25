@@ -26,7 +26,8 @@ internal static class CivilizationOverlay
         if (options.ShowRealms) DrawBorders(canvas, planet, civ, projection, Hidden, scale);
         if (options.ShowSeaLanes) DrawLanes(canvas, planet, civ, projection, Hidden, scale);
         if (options.ShowRoads) DrawRoads(canvas, planet, civ, projection, Hidden, scale);
-        if (options.ShowSettlements) DrawSettlements(canvas, civ, projection, Hidden, scale, zoom);
+        List<SKRect>? lettered = options.ShowTradeRoutes ? TradeOverlay.Draw(canvas, planet, projection, options, Hidden, scale, zoom) : null;
+        if (options.ShowSettlements) DrawSettlements(canvas, civ, projection, Hidden, scale, zoom, lettered);
     }
 
     private static void DrawBorders(SKCanvas canvas, Planet planet, Civilization civ, MapProjection projection,
@@ -87,14 +88,14 @@ internal static class CivilizationOverlay
     }
 
     private static void DrawSettlements(SKCanvas canvas, Civilization civ, MapProjection projection,
-                                        Func<Vec3, bool> hidden, float scale, double zoom)
+                                        Func<Vec3, bool> hidden, float scale, double zoom, List<SKRect>? lettered)
     {
         using var fill = new SKPaint { IsAntialias = true, Style = SKPaintStyle.Fill };
         using var edge = Stroke(Ink, 0.8f * scale);
         using var halo = Stroke(Parchment.WithAlpha(215), 2.6f * scale);
         using var text = new SKPaint { IsAntialias = true, Color = Ink };
         using var face = SKTypeface.FromFamilyName("Georgia");
-        var taken = new List<SKRect>();
+        List<SKRect> taken = lettered ?? new();
 
         foreach (Settlement s in civ.Settlements.OrderByDescending(s => s.Rank).ThenByDescending(s => s.Population))
         {

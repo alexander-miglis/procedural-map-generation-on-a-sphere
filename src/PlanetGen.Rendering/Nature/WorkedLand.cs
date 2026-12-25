@@ -59,7 +59,8 @@ public sealed class WorkedLand
     public IReadOnlyList<Swamp> Swamps { get; }
 
     public WorkedLand(LocalFrame frame, double range, IEnumerable<Holding> holdings, IEnumerable<TownPlan> plans, IEnumerable<Carriageway> roads,
-                      IEnumerable<Canal> canals, IEnumerable<Channel> channels, IEnumerable<Mere> lakes, IReadOnlyList<Swamp> swamps)
+                      IEnumerable<Canal> canals, IEnumerable<Channel> channels, IEnumerable<Mere> lakes, IReadOnlyList<Swamp> swamps,
+                      IEnumerable<Patch>? cleared = null)
     {
         Frame = frame;
         Range = range;
@@ -119,6 +120,8 @@ public sealed class WorkedLand
         foreach (Mere lake in lakes) Line(What.Lake, lake.Center, lake.Center, lake.Radius, lake.Radius, 0, lake.Seed);
         foreach (Pool pool in swamps.SelectMany(s => s.Pools)) Line(What.Pool, pool.A, pool.B, pool.Half, pool.Half);
 
+        // First, for the first to claim a spot has it: no crops stand where a camp is to be.
+        foreach (Patch p in cleared ?? []) Ground(p.Cover, false, p.Corners, p);
         foreach (Holding h in holdings)
         {
             foreach (Patch p in h.Fields) Ground(p.Cover, false, p.Corners, p);
@@ -134,6 +137,8 @@ public sealed class WorkedLand
             foreach (Earthwork w in plan.Earthworks.Where(w => w.Kind == EarthworkKind.Lake)) Line(What.Lake, w.A, w.A, w.HalfA, w.HalfA, 0, w.Seed);
             Ground(Cover.Dirt, true, plan.Outline, null);
         }
+        // Last, so that whatever else is there has the better claim.
+        foreach (Patch p in plans.SelectMany(t => t.Pastures)) Ground(p.Cover, false, p.Corners, p);
     }
 
     private void Enter(double x0, double y0, double x1, double y1, Action<(List<int> Strips, List<int> Areas, List<int> Hedges)> put)

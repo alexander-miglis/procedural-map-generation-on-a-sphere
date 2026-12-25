@@ -54,8 +54,9 @@ internal sealed class CivilizationBuilder
         Time("Fertility", Survey);
         var sites = Time("Sites", ChooseSites);
         sites = Time("Siting", () => PlaceOnGround(sites));
-        var (realms, regionRealm, siteRealm) = Time("Realms", () => FoundRealms(sites));
-        var settlements = Time("Names", () => Christen(sites, realms, siteRealm));
+        Time("Reach", () => GiveUpTheUnreachable(sites));
+        var (realms, regionRealm) = Time("Realms", () => FoundRealms(sites.Where(s => !s.GivenUp).ToList()));
+        var settlements = Time("Names", () => Christen(sites, regionRealm));
         var roads = Time("Roads", () => BuildRoads(settlements));
         var lanes = Time("Sea lanes", () => BuildSeaLanes(settlements));
 
@@ -161,7 +162,7 @@ internal sealed class CivilizationBuilder
         public SettlementRank Rank;
         public double Pull;
         public Vec3 Position, Seaward, Riverward;
-        public bool Placed;
+        public bool Placed, GivenUp;
     }
 
     private List<Site> ChooseSites()
@@ -245,6 +246,39 @@ internal sealed class CivilizationBuilder
             kept.Add(site);
         }
         return kept;
+    }
+
+    /// <summary>
+    /// Nobody builds a town above this, metres. It is high because the planet is: half of its people live
+    /// above two thousand.
+    /// </summary>
+    private const double HighestTownMeters = 7000;
+
+    /// <summary>
+    /// Nobody stays where nobody can come. A place needs a road to some others, or ships: a few alone on an
+    /// island with no harbour among them have neither.
+    /// </summary>
+    private void GiveUpTheUnreachable(List<Site> sites)
+    {
+        foreach (Site site in sites) site.GivenUp = _ground.At(site.Position, 60).HeightMeters > HighestTownMeters;
+        var left = sites.Where(s => !s.GivenUp).ToList();
+        var (owner, _, _) = Spread(left.Select(s => (s.Region, 0.0)).ToList(), RoadCost, LongestRoad);
+
+        var leader = Enumerable.Range(0, left.Count).ToArray();
+        int Lead(int i)
+        {
+            while (leader[i] != i) i = leader[i] = leader[leader[i]];
+            return i;
+        }
+        for (int a = 0; a < owner.Length; a++)
+        {
+            if (owner[a] < 0) continue;
+            foreach (int b in _mesh.NeighborsOf(a))
+                if (owner[b] > owner[a] && !double.IsInfinity(RoadCost(a, b))) leader[Lead(owner[a])] = Lead(owner[b]);
+        }
+        foreach (var country in Enumerable.Range(0, left.Count).GroupBy(Lead))
+            if (country.Count() < 5 && !country.Any(i => left[i].Seaward.LengthSquared > 0))
+                foreach (int i in country) left[i].GivenUp = true;
     }
 
     /// <summary>
@@ -371,15 +405,23 @@ internal sealed class CivilizationBuilder
         Vec3 home = _mesh.RegionXyz[site.Region];
         double cell = Math.Sqrt(4 * Math.PI / _mesh.RegionCount) * RadiusM;
         var fields = new List<(double Cost, Vec3 Square)>();
-        for (int attempt = 0; attempt < 20; attempt++)
+        for (int attempt = 0; attempt < 20; attempt++) Try(rng, 0.42);
+        // In the mountains there is a level place somewhere, but it takes some finding.
+        if (fields.Count == 0 || fields.Min(f => f.Cost) > 60)
         {
-            Vec3 p = Offset(home, rng.Range(0, 2 * Math.PI), cell * 0.42 * Math.Sqrt(rng.NextDouble()));
+            var search = new Rng(_planet.Options.Seed * 7919 + site.Region);
+            for (int attempt = 0; attempt < 90 && (fields.Count == 0 || fields.Min(f => f.Cost) > 60); attempt++) Try(search, 0.55);
+        }
+        void Try(Rng rng, double reach)
+        {
+            Vec3 p = Offset(home, rng.Range(0, 2 * Math.PI), cell * reach * Math.Sqrt(rng.NextDouble()));
             double relief = Roughness(p, 450, out double height);
-            if (height < 4) continue;
+            if (height < 4) return;
             // Level ground first; of two level places, the lower one has the water.
-            double cost = relief + 0.02 * height;
+            double cost = relief + 0.02 * height + (height > HighestTownMeters ? 150 : 0);
             if (cost < 260) fields.Add((cost, p));
         }
+
         site.Seaward = site.Riverward = Vec3.Zero;
         foreach (var (_, square) in fields.OrderBy(f => f.Cost))
         {
@@ -414,7 +456,7 @@ internal sealed class CivilizationBuilder
 
     // ---------------------------------------------------------------- realms
 
-    private (List<Realm>, int[] RegionRealm, int[] SiteRealm) FoundRealms(List<Site> sites)
+    private (List<Realm>, int[] RegionRealm) FoundRealms(List<Site> sites)
     {
         var rng = new Rng(_planet.Options.Seed * 104729 + 5);
         var capitals = new List<int>();
@@ -450,13 +492,13 @@ internal sealed class CivilizationBuilder
             };
         }).ToList();
 
-        return (realms, owner, sites.Select(s => owner[s.Region]).ToArray());
+        return (realms, owner);
     }
 
     private int TongueOf(int realm)
         => realm < 0 ? 0 : new Rng(_planet.Options.Seed * 613 + realm).NextInt(PlaceNames.TongueCount);
 
-    private List<Settlement> Christen(List<Site> sites, List<Realm> realms, int[] siteRealm)
+    private List<Settlement> Christen(List<Site> sites, int[] regionRealm)
     {
         var names = new PlaceNames(_planet.Options.Seed * 131 + 3);
         var rng = new Rng(_planet.Options.Seed * 257 + 11);
@@ -464,6 +506,7 @@ internal sealed class CivilizationBuilder
         for (int i = 0; i < sites.Count; i++)
         {
             Site s = sites[i];
+            int realm = regionRealm[s.Region];
             double size = Math.Clamp(s.Pull, 0.15, 1.4) * rng.Range(0.7, 1.4);
             int population = s.Rank switch
             {
@@ -472,12 +515,13 @@ internal sealed class CivilizationBuilder
                 _ => (int)(500 + 3600 * size * size)
             };
             bool river = s.Riverward.LengthSquared > 0;
+            string name = names.Settlement(TongueOf(realm), s.Seaward.LengthSquared > 0, river, _planet.RegionElevation[s.Region] > 0.25);
+            // It has had its name all the same, so that the others keep theirs.
+            if (s.GivenUp) continue;
             result.Add(new Settlement
             {
-                Id = i, Region = s.Region, Position = s.Position, Rank = s.Rank, Population = population,
-                Realm = siteRealm[i], Culture = (Culture)TongueOf(siteRealm[i]), Seaward = s.Seaward, Riverward = s.Riverward,
-                Name = names.Settlement(TongueOf(siteRealm[i]), s.Seaward.LengthSquared > 0, river,
-                                        _planet.RegionElevation[s.Region] > 0.25)
+                Id = result.Count, Region = s.Region, Position = s.Position, Rank = s.Rank, Population = population,
+                Realm = realm, Culture = (Culture)TongueOf(realm), Seaward = s.Seaward, Riverward = s.Riverward, Name = name
             });
         }
         return result;
@@ -485,19 +529,22 @@ internal sealed class CivilizationBuilder
 
     // ---------------------------------------------------------------- routes
 
+    /// <summary>How far a road goes from a place before it gives up, in kilometres of easy going.</summary>
+    private const double LongestRoad = 700;
+
+    private double RoadCost(int a, int b)
+    {
+        if (!IsLand(b) || IsFrozen(b)) return double.PositiveInfinity;
+        // Desert and jungle are slow going as well as slopes.
+        double wild = 1 + 0.6 * (1 - Math.Min(1, _fertility[b] * 2.5));
+        return Km(a, b) * wild * (1 + 1.2 * Steepness(b));
+    }
+
     private List<Route> BuildRoads(List<Settlement> settlements)
     {
         var seeds = settlements.Select(s => (s.Region, 0.0)).ToList();
-        double Cost(int a, int b)
-        {
-            if (!IsLand(b) || IsFrozen(b)) return double.PositiveInfinity;
-            // Desert and jungle are slow going as well as slopes.
-            double wild = 1 + 0.6 * (1 - Math.Min(1, _fertility[b] * 2.5));
-            return Km(a, b) * wild * (1 + 1.2 * Steepness(b));
-        }
-
         double directness = Math.Clamp(1 + 0.55 / Math.Clamp(_options.RoadDensity, 0.1, 5), 1.05, 6);
-        var roads = Connect(settlements.Count, seeds, Cost, 700, directness);
+        var roads = Connect(settlements.Count, seeds, RoadCost, LongestRoad, directness);
         Travel(roads, settlements, s => s.Population, 7);
 
         // What gets paved is decided by rank among roads, so every planet has all three kinds.

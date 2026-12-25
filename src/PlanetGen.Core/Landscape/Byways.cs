@@ -54,7 +54,7 @@ internal sealed class Byways
     /// <param name="gap">How far the nearest road is, if there is one.</param>
     /// <param name="joins">Places it may as well end at, and whether that would lead anywhere.</param>
     /// <returns>Null if there is no way out of there, or none within a few hours' walk.</returns>
-    public Found? From(Vec3 door, Vec3 gate, double yard, double gap, IReadOnlyList<(Vec3 At, Func<bool> Leads)> joins)
+    public Found? From(Vec3 door, Vec3 gate, double yard, double gap, IReadOnlyList<(Vec3 At, Func<bool> Leads)> joins, double half = HalfWidth)
     {
         // Strides to suit the distance, so that a near road is found by a path that is worth looking at.
         double near = joins.Select(j => Geo.Meters(j.At, door)).Append(gap).Min();
@@ -62,12 +62,12 @@ internal sealed class Byways
         for (double stride = Math.Clamp(near / 18, 22, double.IsInfinity(near) ? Finest : 110); stride <= 260; stride *= 2.2)
         {
             var (path, landing, penned) = Spread(door, gate, yard, gap, joins, stride, false);
-            if (path != null) return new Found(Tread(path, stride), landing);
+            if (path != null) return new Found(Tread(path, stride, half), landing);
             if (penned || double.IsInfinity(near)) break;
         }
         // Then there has to be some way off, if it takes steps in the rock or a jetty over the shallows.
         var (poor, place, _) = Spread(door, gate, yard, gap, joins, Finest, true);
-        return poor == null ? null : new Found(Tread(poor, Finest), place);
+        return poor == null ? null : new Found(Tread(poor, Finest, half), place);
     }
 
     private (List<Vec3>? Path, Landing? Landing, bool Penned) Spread(Vec3 door, Vec3 gate, double yard, double gap,
@@ -161,7 +161,7 @@ internal sealed class Byways
 
     /// <summary>A jetty near a point of the shore, if the beach is low there and deep water not too far out.</summary>
     /// <param name="anywhere">Whether a poor place will do, for want of a better one.</param>
-    private Landing? LandingBy(Vec3 near, double within, bool anywhere)
+    internal Landing? LandingBy(Vec3 near, double within, bool anywhere)
     {
         double enough = anywhere ? 0.55 : 1.15, longest = anywhere ? 150 : 72;
         double Height(Vec3 p, double detail = 8) => _ground.At(p, detail).HeightMeters;
@@ -183,7 +183,7 @@ internal sealed class Byways
             if (back > 36) return null;
             head = Geo.Offset(edge, way + Math.PI, back);
         }
-        if (Height(Geo.Offset(head, way + Math.PI, 14)) > (anywhere ? 16 : 6.5)) return null;
+        if (Height(Geo.Offset(head, way + Math.PI, 14)) > (anywhere ? 30 : 6.5)) return null;
         for (double d = 4; d <= longest; d += 4)
         {
             if (-Height(Geo.Offset(head, way, d), 6) < enough) continue;
@@ -195,13 +195,16 @@ internal sealed class Byways
     }
 
     /// <summary>The path as a track: smooth, lying on the ground as it is, with bridges where it has to have them.</summary>
-    private Carriageway Tread(List<Vec3> path, double stride)
+    /// <param name="levelled">Dug and filled as a road is, and not only trodden.</param>
+    internal Carriageway Tread(List<Vec3> path, double stride, double half = HalfWidth, bool levelled = false, double spacing = 9)
     {
-        List<Vec3> points = Course.Smooth(new(), path, new(), Math.Clamp(stride * 1.1, 25, 120), 9);
+        List<Vec3> points = Course.Smooth(new(), path, new(), Math.Clamp(stride * 1.1, 25, 120), spacing);
         Vec3 middle = points[points.Count / 2], door = points[0], end = points[^1];
         double reach = points.Max(p => Geo.Meters(p, middle)) + 200;
         // A number of its own, below those that towns give to their streets.
-        int road = -2 - (int)(Geo.Hash((long)(door.X * 1e8) ^ (long)(end.X * 1e8), (long)(door.Y * 1e8), (long)(end.Z * 1e8)) * 2e9);
-        return RoadNetwork.Lay(road, 0, points, 0, points.Count - 1, RoadGrade.Track, HalfWidth, _roads.WetGround(middle, reach), _canals.Near(middle, reach));
+        double own = Geo.Hash((long)(door.X * 1e8) ^ (long)(end.X * 1e8), (long)(door.Y * 1e8), (long)(end.Z * 1e8));
+        // One that is levelled has it far above those of the roads between towns.
+        int road = levelled ? 1_500_000_000 + (int)(own * 6e8) : -2 - (int)(own * 2e9);
+        return RoadNetwork.Lay(road, 0, points, 0, points.Count - 1, RoadGrade.Track, half, _roads.WetGround(middle, reach), _canals.Near(middle, reach));
     }
 }

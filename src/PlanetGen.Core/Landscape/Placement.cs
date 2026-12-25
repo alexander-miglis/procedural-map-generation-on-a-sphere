@@ -55,6 +55,7 @@ public readonly record struct Placement(Structure What, Vec3 At, double Heading,
 /// <summary>What covers a piece of worked ground.</summary>
 public enum Cover : byte
 {
+    /// <summary>As nature left it; but somebody keeps the trees off it.</summary>
     Wild,
     // Fields
     Wheat, Barley, Stubble, Ploughed, Fallow, Pasture, Meadow, Beans, Flax, Rice, Vineyard, Orchard, Garden,

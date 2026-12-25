@@ -84,12 +84,24 @@ public static class Landforms
 
     // ---- tablelands ----
 
-    /// <summary>Full height of a tableland above the country around it, field units.</summary>
-    public const double TableHeight = 0.0135;
+    /// <summary>Height of a tableland's two steps above the country around it, metres.</summary>
+    public const double TableLower = 260, TableUpper = 180;
 
-    /// <summary>Mask value at which the lower tier starts; the upper one starts TableTier above it.</summary>
-    public const double TableOnset = 0.06;
-    public const double TableTier = 0.17;
+    /// <summary>Mask value at which the lower step starts; the upper one starts TableTier above it.</summary>
+    public const double TableOnset = -0.02;
+    public const double TableTier = 0.20;
+
+    /// <summary>
+    /// How far the mask rises over one step before water has cut into it. A gentle ramp is cut far back
+    /// by its streams, into deep bays with spurs and lone buttes between them.
+    /// </summary>
+    public const double TableRamp = 0.16;
+
+    /// <summary>Half the width of a gorge, in values of the noise whose zero line it follows.</summary>
+    public const double GorgeWidth = 0.20;
+
+    /// <summary>How deep the canyons of layered dry country are, metres.</summary>
+    public const double CanyonDepth = 480;
 
     // ---- coast ----
 
@@ -130,6 +142,12 @@ public static class Landforms
     }
 
     /// <summary>
+    /// How much height a metre of headland is worth where the waterline is drawn, rise over run: the
+    /// slope on which <see cref="OctaveForm"/>'s headlands and coves reach exactly as far as they say.
+    /// </summary>
+    public const double HeadlandSlope = 0.07;
+
+    /// <summary>
     /// What each detail octave contributes to the landforms, four values per octave: mountain
     /// amplitude (field units), wobble of an escarpment's edge (metres), wobble of the coastline
     /// (unitless), and crag relief (metres). The noise is the one the detail already evaluates, so
@@ -139,19 +157,20 @@ public static class Landforms
         cell <= MountainCell * 1.9 ? MountainHeight * Math.Pow(cell / MountainCell, MountainRoughness) : 0,
         cell is < 5000 and >= 600 ? 0.26 * cell : 0,
         cell is < CoastCell and >= CoastFinest ? cell / CoastCell : 0,
-        cell < 130 ? 4.5 * Math.Pow(cell / 130, 0.85) : 0));
+        cell < 400 ? 0.075 * cell * Math.Pow(cell / 130, -0.1) : 0));
 
     /// <summary>
     /// How deep running water cuts at each octave, metres: gullies on mountainsides, gullies in
     /// badlands, valleys in dissected lowland; and last, how far a cliff's face steps in and out
-    /// between buttress and gully. Depth goes with width, so a slope cut at one scale is as steep as
-    /// one cut at another and the whole reads as one drainage.
+    /// between buttress and gully, down to the blocks that have broken out of it. Depth goes with
+    /// width, so a slope cut at one scale is as steep as one cut at another and the whole reads as
+    /// one drainage.
     /// </summary>
     public static float[] OctaveCarve(double detailFrequency) => PerOctave(detailFrequency, cell => (
-        cell is < 5000 and >= 40 ? 0.165 * cell : 0,
-        cell is < 1300 and >= 45 ? 0.13 * cell : 0,
-        cell is < 9000 and >= 200 ? 0.050 * cell : 0,
-        cell is < 700 and >= 50 ? 0.75 * cell * Math.Pow(cell / 480, 0.2) : 0));
+        cell is < 5000 and >= 40 ? (cell > 1500 ? 0.18 : 0.25) * cell : 0,
+        cell is < 1300 and >= 45 ? 0.21 * cell : 0,
+        cell is < 9000 and >= 80 ? 0.084 * cell : 0,
+        cell is < 700 and >= 12 ? 0.80 * cell * Math.Pow(cell / 480, cell < 50 ? 0.25 : 0.5) : 0));
 
     /// <summary>
     /// The larger shapes, per octave: how much of the mountain octave survives inland, where the
@@ -160,11 +179,11 @@ public static class Landforms
     /// or in the octaves finer than the coast's, sea stacks (metres across).
     /// </summary>
     public static float[] OctaveForm(double detailFrequency) => PerOctave(detailFrequency, cell => (
-        cell >= 3000 ? 2.1 : cell >= 1500 ? 1.2 : cell >= 400 ? 0.7 : cell >= 200 ? 0.35 : 0,
+        cell >= 7000 ? 2.15 : cell >= 3000 ? 0.85 : 0,
         cell is < 4500 and >= 400 ? 0.9 * Math.Pow(cell / 3800, 0.5) : 0,
         cell is < 2200 and >= CoastCell ? 7.5 * Math.Sqrt(cell) : 0,
-        cell is < 9000 and >= 1500 ? 330 * Math.Pow(cell / 7600, 0.6)
-            : cell is < CoastCell and >= 100 ? 0.75 * cell : 0));
+        cell is < 9000 and >= 1500 ? 430 * Math.Pow(cell / 7600, 0.4)
+            : cell is < CoastCell and >= 180 ? 0.75 * cell : 0));
 
     private static float[] PerOctave(double detailFrequency, Func<double, (double X, double Y, double Z, double W)> of)
     {
@@ -199,13 +218,17 @@ public static class Landforms
     // ---- dunes ----
 
     /// <summary>
-    /// Wavelength in metres, crest height in metres, and the share of the wavelength the slip face
-    /// and the windward slope take up, for the big dunes and the two sizes that ride on them.
+    /// From one crest to the next and from foot to crest, metres, and the share of the wavelength the
+    /// slip face takes up: great dunes, those that ride on them, and the smallest. Dry sand lies at
+    /// 32 degrees and no steeper, which ties the three together.
     /// </summary>
-    public static readonly (double Cell, double Height, double Slip, double Windward)[] Dunes =
+    public static readonly (double Wave, double Height, double Slip)[] Dunes =
     {
-        (1900, 135, 0.150, 0.44), (520, 28, 0.130, 0.36), (150, 5.0, 0.130, 0.30),
+        (1250, 145, 0.23), (330, 24, 0.14), (100, 5.0, 0.11),
     };
+
+    /// <summary>Dunes to a lattice cell. The more there are, the longer they stay in step.</summary>
+    public const double DuneTrain = 1.6;
 
     /// <summary>
     /// How far the dune lattice is squeezed along the planet's axis. The wind blows along the
@@ -213,9 +236,9 @@ public static class Landforms
     /// apart. The axis is fixed in space: stretching along anything of the camera's makes the dunes
     /// travel with it.
     /// </summary>
-    public const double DuneSqueeze = 0.30;
+    public const double DuneSqueeze = 0.45;
 
-    public static double DuneFrequency(int i) => PlanetRadiusMeters / Dunes[i].Cell;
+    public static double DuneFrequency(int i) => PlanetRadiusMeters / (Dunes[i].Wave * DuneTrain);
 
     /// <summary>The dune lattices at a point, split like the masks'.</summary>
     public static void ComputeDuneAnchors(Vec3 camera, int seed, out float[] cell, out float[] frac)

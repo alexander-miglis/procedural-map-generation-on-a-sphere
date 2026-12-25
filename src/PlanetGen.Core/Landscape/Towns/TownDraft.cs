@@ -205,6 +205,8 @@ internal sealed partial class TownDraft
         LayPaving();
         LayApproaches();
         LayYards();
+        LayPastures();
+        Furnish();
         return Issue();
     }
 
@@ -282,7 +284,7 @@ internal sealed partial class TownDraft
             if (!b.Gone)
                 placed.Add(new Placement(b.What, _site.World(b.Box.Middle), _site.Heading(b.Box.Middle, b.Box.Front), b.Level, b.Length, b.Seed, _place.Culture));
         return new TownPlan(_place, placed, _patches, _lanes, _boundaries, _terraces,
-                            _wards.Select(World).ToList(), World(_rim.Points())) { Commons = _commons };
+                            _wards.Select(World).ToList(), World(_rim.Points())) { Commons = _commons, Pastures = _pastures };
     }
 
     private Vec3[] World(IReadOnlyList<P2> line)

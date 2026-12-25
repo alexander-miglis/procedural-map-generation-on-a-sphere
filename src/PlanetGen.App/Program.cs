@@ -12,10 +12,23 @@ internal static class Program
         // Diagnostic: report which rendering backend this machine resolves to, then exit. Useful
         // for support questions and for checking GPU availability without opening the window.
         int probe = Array.IndexOf(args, "--probe-backend");
-        if (probe >= 0)
+        if (probe >= 0) { Probe(args.Skip(probe + 1).ToArray()); return; }
+
+        // Many of them in one go, a line of the file for each, its words parted by '|'. Working out who
+        // lives where takes half a minute, and one planet does for all.
+        int list = Array.IndexOf(args, "--probe-list");
+        if (list >= 0)
         {
-            // --probe-backend [reportFile] [surface] [shotFile.png] [width height [regions]]
-            var rest = args.Skip(probe + 1).ToArray();
+            foreach (string line in File.ReadLines(args[list + 1]))
+                if (line.Length > 0) Probe(line.Split('|'));
+            return;
+        }
+
+        Application.Run(new MainForm());
+
+        static void Probe(string[] rest)
+        {
+            // [reportFile] [surface] [shotFile.png] [width height [regions]]
             bool surface = rest.Contains("surface", StringComparer.OrdinalIgnoreCase);
             var words = rest.Where(a => !int.TryParse(a, out _)
                                      && !a.Equals("surface", StringComparison.OrdinalIgnoreCase)).ToArray();
@@ -34,9 +47,6 @@ internal static class Program
             string report = MainForm.ProbeBackend(w, h, regions, scalePercent, surface, shot, camera);
             if (file != null) File.WriteAllText(file, report);
             else MessageBox.Show(report, "PlanetGen rendering backend");
-            return;
         }
-
-        Application.Run(new MainForm());
     }
 }

@@ -63,6 +63,8 @@ public sealed class SettledLand
     public SeaWays Sea { get; }
     /// <summary>The fires on the headlands.</summary>
     public Seamarks Lights { get; }
+    /// <summary>What older people left, in odd places.</summary>
+    public Ruins Ruins { get; }
     public IGround Ground { get; }
 
     public SettledLand(Planet planet, IReadOnlyList<RiverPolyline> rivers, IGround ground, CivilizationOptions options)
@@ -73,7 +75,8 @@ public sealed class SettledLand
         Canals = new CanalNetwork(People, ground, Rivers);
         Roads = new RoadNetwork(People, ground, Rivers, Canals);
         Lights = new Seamarks(People, ground);
-        Country = new Countryside(People, ground, Rivers, Roads, Canals, Lights);
+        Ruins = new Ruins(People, ground, Rivers, Roads);
+        Country = new Countryside(People, ground, Rivers, Roads, Canals, Lights, Ruins);
         Towns = new TownAtlas(ground, Rivers, Roads, Canals, Country);
         Sea = new SeaWays(People, ground);
         foreach (Settlement s in People.Settlements) _settlements.Add(s.Position, s);

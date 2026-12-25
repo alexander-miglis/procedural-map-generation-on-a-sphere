@@ -1,5 +1,9 @@
 GPU (AMD Radeon RX 9070 XT)
 GPU accelerated: True
-8 000 regions at 1280x720: 1,5 ms/frame (648 fps)
-gpuElevation 0,10366389155387878 octaveCap 15,857161858603451
-frame saved: goldens/baseline/props-forest.png
+8 000 regions at 1280x720: 8,3 ms/frame (120 fps)
+gpuElevation 0,14753520488739014 octaveCap 15,857161858603451
+ground: land 5767, ways 169, fields 564, towns 0, camps 1, swamps 120, shapes 10, models 0, traffic 7, people 0, lights 0 ms; 0 plans, 69 things built, 657 works, 82 patches; 0 parties, 54 vessels under way, 0 fishing, 0 ferries, 0 cattle and sheep, 0 standing or moored; drawn 0 of them, 0 k triangles, queued in 0,0 ms; nature: 878 tiles sown in 17735 ms of one processor, 2476431 plants, drawn 112 models of 110 k triangles and 247571 pictures, picked in 0,6 ms, handed over in 0,2 ms
+gpu ms: ground 1,8, foam 0,0, sky maps 0,0, shadows 1,2, sky 0,0, terrain 3,7, caves 0,0, buildings 0,0, people 0,0, plants 0,5, rivers 0,1, cave water 0,0, sea 0,2, vapour 0,0
+moonTexture ok
+rockTextures ok
+frame saved: props-forest.png

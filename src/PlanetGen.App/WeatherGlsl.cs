@@ -22,13 +22,19 @@ public static class WeatherGlsl
         uniform float uAskedShare;
 
         /// The weather over a place: x cover, y depth of the clouds, z damp, w frozen. See Sky.cs.
-        vec4 weatherAt(vec3 up) { return mix(textureLod(weatherMap, up, 0.0), uAsked, uAskedShare); }
+        /// The upper half of the map's last channel is the snow of a winter, which stays between showers.
+        vec4 weatherAt(vec3 up) {
+            vec4 s = textureLod(weatherMap, up, 0.0);
+            return mix(vec4(s.xyz, min(s.w * 2.0, 1.0)), uAsked, uAskedShare);
+        }
 
         /// x how wet the ground is, y how much snow lies on it.
         vec2 laidAt(vec3 up) {
             if (uWeatherOn < 0.5) return vec2(0.0);
-            vec4 s = weatherAt(up);
-            return vec2(smoothstep(0.35, 0.55, s.z) * (1.0 - s.w), smoothstep(0.35, 0.72, s.z) * s.w);
+            vec4 s = textureLod(weatherMap, up, 0.0);
+            float winter = max(s.w * 2.0 - 1.0, 0.0);
+            s = mix(vec4(s.xyz, min(s.w * 2.0, 1.0)), uAsked, uAskedShare);
+            return vec2(smoothstep(0.35, 0.55, s.z) * (1.0 - s.w), max(smoothstep(0.35, 0.72, s.z) * s.w, 0.92 * winter));
         }
 
         vec4 domeOf(vec3 dir) {
@@ -544,7 +550,7 @@ public static class WeatherGlsl
             float body = uDrop.w > 0.5 ? smoothstep(1.0, 0.35, r) : (1.0 - vAt.x * vAt.x) * (1.0 - pow(abs(vAt.y), 3.0));
             float a = vAlpha * body;
             if (a < 0.004) discard;
-            vec3 c = uDrop.w > 0.5 ? vec3(0.96, 0.975, 1.0) * (ambientAt(camPos) + 0.28 * daylightAt(camPos)) : hazeColor(vDir) * 1.25 + vec3(0.05);
+            vec3 c = uDrop.w > 0.5 ? vec3(0.96, 0.975, 1.0) * (ambientAt(camPos) + 0.36 * daylightAt(camPos)) : hazeColor(vDir) * 1.25 + vec3(0.05);
             fragColor = vec4(min(c, vec3(1.0)), a);
         }
         """;

@@ -73,6 +73,9 @@ frames/
 goldens/current/
 goldens/pan/
 
+# What tools/prep-people.py fetches and makes on the way.
+tools/.people-cache/
+
 # ---- Misc ----
 *.log
 *.tmp

@@ -278,7 +278,7 @@ internal sealed partial class TownDraft
         if (best == double.MaxValue) return;
         Building arch = Put(Structure.TriumphalArch, found.Box);
         arch.Keep = arch.Leveled = true;
-        arch.Level = LevelOf(found.Street, found.At);
+        arch.Level = LevelOf(found.Street!, found.At);
     }
 
     // ---- Monuments --------------------------------------------------------------------------------

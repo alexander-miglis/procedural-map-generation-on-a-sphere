@@ -24,7 +24,7 @@ public sealed record WayOut(IReadOnlyList<Carriageway> Tracks, Landing? Landing)
 /// Steep blocks are grazed or, where it is warm, planted with vines. What nobody works stays wild,
 /// so the wood comes right down between the furlongs.
 /// </summary>
-public sealed class Countryside
+public sealed partial class Countryside
 {
     private const double FarthestField = 5200, HamletSpacing = 2400, FarmSpacing = 1500;
 
@@ -46,9 +46,12 @@ public sealed class Countryside
     private readonly Dictionary<(double, double, double), Lazy<WayOut?>> _waysOut = new();
     private readonly int _seed;
 
-    public Countryside(Civilization.Civilization people, IGround ground, RiverNetwork rivers, RoadNetwork roads, CanalNetwork canals, Seamarks lights)
+    public Countryside(Civilization.Civilization people, IGround ground, RiverNetwork rivers, RoadNetwork roads, CanalNetwork canals, Seamarks lights, Ruins ruins)
     {
         _lights = lights;
+        _ruins = ruins;
+        ruins.Country = this;
+        _roadsBy = new Lazy<SphereIndex<int>>(IndexRoads);
         _byways = new Byways(ground, roads, canals);
         _people = people;
         _ground = ground;
@@ -100,7 +103,9 @@ public sealed class Countryside
             Vec3 at = places[i].Position;
             result[i] = Kept((at.X, at.Y, at.Z), () => LayOut(places[i]));
         });
-        return result.Concat(_lights.Near(p, meters).Select(light => Kept(new(light.At.X, light.At.Y, light.At.Z), () => LayOut(light)))).ToList();
+        return result.Concat(_lights.Near(p, meters).Select(light => Kept(new(light.At.X, light.At.Y, light.At.Z), () => LayOut(light))))
+                     // A path begins well before what it leads to.
+                     .Concat(_ruins.Near(p, meters + 4000).Select(ruin => Kept(new(ruin.At.X, ruin.At.Y, ruin.At.Z), () => LayOut(ruin)))).ToList();
     }
 
     private Holding Kept((double, double, double) key, Func<Holding> make)
@@ -114,7 +119,7 @@ public sealed class Countryside
 
     // ---------------------------------------------------------------- who lives where
 
-    private int RegionAt(Vec3 p)
+    internal int RegionAt(Vec3 p)
     {
         for (double reach = 90_000; reach < 3_000_000; reach *= 2)
         {
@@ -230,6 +235,7 @@ public sealed class Countryside
 
     private IEnumerable<Place> FarmsNear(Vec3 p, double meters, List<Place> hamlets)
     {
+        List<RuinSite> ruins = _ruins.Near(p, meters + 1200);
         foreach (var (at, key) in Geo.Strewn(p, meters, 2300, _seed ^ 0x5f3))
         {
             double town = ToNearestTown(at, out Place? near);
@@ -248,7 +254,7 @@ public sealed class Countryside
                 best = steep;
                 yard = q;
             }
-            if (yard is { } place && _lights.Near(place, 120).Count == 0) yield return Settle(PlaceKind.Farm, place, 5 + (int)(9 * Geo.Hash(key, _seed, 23)), key);
+            if (yard is { } place && _lights.Near(place, 120).Count == 0 && ruins.All(r => Geo.Meters(r.At, place) > r.Extent + 70)) yield return Settle(PlaceKind.Farm, place, 5 + (int)(9 * Geo.Hash(key, _seed, 23)), key);
         }
     }
 
@@ -260,7 +266,7 @@ public sealed class Countryside
     }
 
     /// <summary>Whoever rules the land; where nobody does, whoever would feel at home in its weather.</summary>
-    private Culture CultureOf(int region)
+    internal Culture CultureOf(int region)
     {
         int realm = _people.RegionRealm[region];
         if (realm >= 0) return _people.Realms[realm].Culture;
@@ -317,6 +323,8 @@ public sealed class Countryside
             if (Geo.Meters(o.Position, place.Position) < reach + 600)
                 foreach (Vec3 q in (WayFrom(o)?.Tracks ?? []).SelectMany(t => t.Points))
                     if (Geo.Meters(q, place.Position) < reach) ways.Add(q, Byways.HalfWidth);
+        foreach (Vec3 q in RuinWays(place.Position, reach + 6000).SelectMany(t => t.Points))
+            if (Geo.Meters(q, place.Position) < reach) ways.Add(q, Byways.HalfWidth);
         var rivals = neighbours
             .Select(o => (o.Position, Radius: FieldRadiusOf(o)))
             .Where(o => Geo.Meters(o.Position, place.Position) < reach + o.Radius * 1.3).ToArray();
@@ -354,7 +362,7 @@ public sealed class Countryside
     {
         if (OnRoad(place.Position)) return [];
         var tracks = PlacesNear(place.Position, Neighbourly).Where(o => o.Settlement == null).Select(WayFrom)
-            .Concat(_lights.Near(place.Position, Neighbourly).Select(WayFrom))
+            .Concat(_lights.Near(place.Position, Neighbourly).Select(WayFrom)).Concat(_ruins.Near(place.Position, Neighbourly).Select(WayFrom))
             .SelectMany(w => w?.Tracks ?? []);
         return tracks.Where(t => Geo.Meters(t.Points[0], place.Position) < 5 || Geo.Meters(t.Points[^1], place.Position) < 5).DistinctBy(t => t.Road).ToList();
     }
@@ -466,6 +474,7 @@ public sealed class Countryside
 
         double limit = radius * 1.3;
         List<Seamark> lights = _lights.Near(place.Position, limit + across);
+        List<RuinSite> ruins = _ruins.Near(place.Position, limit + across + 250);
         int ni = (int)Math.Ceiling(limit / across) + 1, nj = (int)Math.Ceiling(limit / along) + 1;
         double inner = farm ? 34 : place.BuiltRadius * 1.12 + 25;
         var kept = new bool[2 * ni, 2 * nj];
@@ -491,6 +500,7 @@ public sealed class Countryside
                 foreach (var o in rivals)
                     if (Geo.Meters(o.Position, middle) / o.Radius < r / radius * 1.06) { ours = false; break; }
                 foreach (Seamark light in lights) ours &= Geo.Meters(light.At, middle) > across;
+                foreach (RuinSite ruin in ruins) ours &= Geo.Meters(ruin.At, middle) > 0.8 * across + ruin.Extent;
                 if (!ours) continue;
 
                 double low = double.MaxValue, high = double.MinValue;

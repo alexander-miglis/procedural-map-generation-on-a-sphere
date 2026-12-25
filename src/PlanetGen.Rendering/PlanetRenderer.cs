@@ -74,7 +74,7 @@ public static class PlanetRenderer
         // The shader draws its own (detail-refined) coast, which the mesh coastline would contradict.
         if (options.ShowCoastline && !continuous) DrawCoastline(canvas, planet, projection, options, lineScale);
         if (options.ShowRivers) DrawRivers(canvas, planet, projection, options, lineScale);
-        if (options.ShowRealms || options.ShowSeaLanes || options.ShowRoads || options.ShowSettlements)
+        if (options.ShowRealms || options.ShowSeaLanes || options.ShowRoads || options.ShowSettlements || options.ShowTradeRoutes)
             CivilizationOverlay.Draw(canvas, planet, projection, options, lineScale);
         if (options.ShowPlateBoundaries) DrawPlateBoundaries(canvas, planet, projection, options, lineScale);
         if (options.ShowGraticule) DrawGraticule(canvas, projection, options, lineScale);
@@ -84,6 +84,7 @@ public static class PlanetRenderer
         canvas.Restore();
 
         DrawOutlineStroke(canvas, outline, options, lineScale);
+        if (options.ShowTradeRoutes) TradeOverlay.DrawKey(canvas, width, height, lineScale);
         if (options.ShowLegend) DrawLegend(canvas, planet, options, width, height, lineScale);
     }
 

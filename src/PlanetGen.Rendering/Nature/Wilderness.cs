@@ -453,7 +453,7 @@ public sealed class Wilderness
     private void SowBush(Bed bed, Here h, WorkedLand.Neighbourhood near, in Luck luck, WoodNoise noise)
     {
         h.Spot = near.At(h.At);
-        if (h.Spot.Field != null || h.Spot.Way < 0.8 || h.Height < 0.15) return;
+        if (h.Spot.Field is { Cover: not Cover.Wild } || h.Spot.Way < 0.8 || h.Height < 0.15) return;
         double water = h.Spot.Water;
 
         // In a river bed the stones lie in the water too.
@@ -527,7 +527,7 @@ public sealed class Wilderness
         h.Spot = near.At(h.At, 0.4);
         if (h.Spot.Way < 0.1 || h.Height < 0.05) return;
         double water = h.Spot.Water, patches = noise.Patches(h.At, 8, 1);
-        if (h.Spot.Field is { } field)
+        if (h.Spot.Field is { Cover: not Cover.Wild } field)
         {
             // Hay stands high, and what is grazed is short with a tuft left here and there.
             double grass = field.Town || water < 0.5 ? 0 : field.Cover switch { Cover.Meadow => 0.80, Cover.Orchard => 0.40, Cover.Pasture => 0.30, Cover.Park => 0.16, Cover.Fallow => 0.14, _ => 0 };

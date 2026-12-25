@@ -100,7 +100,9 @@ internal sealed class Growth
                 return pace[n] = double.PositiveInfinity;
             double gx = site.Worked(n + 1) - site.Worked(n - 1), gy = site.Worked(n + size) - site.Worked(n - size);
             double slope = Math.Sqrt(gx * gx + gy * gy) / (2 * _step);
-            double k = 1 + Math.Min(12, Math.Pow(slope / 0.13, 2));
+            // Above this it is a cliff, and only a road that has been cut into it goes on.
+            if (!road[n] && slope > TownDraft.TooSteep * 1.15) return pace[n] = double.PositiveInfinity;
+            double k = 1 + Math.Min(20, Math.Pow(slope / 0.13, 2));
             return pace[n] = k * (alongRoads + (1 - alongRoads) * Geo.Smooth(8, 40, toRoad));
         }
 

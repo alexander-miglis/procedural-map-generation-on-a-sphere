@@ -65,6 +65,7 @@ public sealed class ControlPanel
 
     public void Note(string text)
     {
+        int lines = text.Count(c => c == '\n') + 1;
         var label = new Label
         {
             Text = text,
@@ -72,7 +73,7 @@ public sealed class ControlPanel
             Font = new Font("Segoe UI", 8f),
             AutoSize = false,
             Width = RowWidth,
-            Height = 32,
+            Height = 2 + 15 * lines,
             Margin = new Padding(2, 0, 2, 4)
         };
         _flow.Controls.Add(label);
@@ -290,6 +291,26 @@ public sealed class ControlPanel
         combo.SelectionChangeCommitted += (_, _) => chosen();
         _flow.Controls.Add(combo);
         return combo;
+    }
+
+    /// <summary>A list whose contents the caller fills. <paramref name="chosen"/> runs with the number of the line clicked on.</summary>
+    public ListBox List(int height, Action<int> chosen)
+    {
+        var list = new ListBox
+        {
+            Width = RowWidth,
+            Height = height,
+            BorderStyle = BorderStyle.FixedSingle,
+            BackColor = Color.FromArgb(22, 24, 31),
+            ForeColor = PanelText,
+            Font = new Font("Segoe UI", 8.25f),
+            HorizontalScrollbar = true,
+            IntegralHeight = false,
+            Margin = new Padding(2, 4, 2, 4)
+        };
+        list.MouseClick += (_, e) => { if (list.IndexFromPoint(e.Location) is >= 0 and var i) chosen(i); };
+        _flow.Controls.Add(list);
+        return list;
     }
 
     /// <summary>A row of equally sized buttons.</summary>

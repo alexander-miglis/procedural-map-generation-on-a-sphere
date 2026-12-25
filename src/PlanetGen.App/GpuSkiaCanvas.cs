@@ -69,6 +69,17 @@ public sealed class GpuSkiaCanvas : SkiaCanvasBase
         }
     }
 
+    /// <summary>
+    /// Starts over with a new context. A context knows only the shaders that had been compiled when it was
+    /// made; what another has had compiled since, it would have compiled again. Everything that was made
+    /// with the old one is gone.
+    /// </summary>
+    public bool Renew()
+    {
+        ReleaseGpu();
+        return TryInitialize();
+    }
+
     /// <summary>Attempts to bring up a GPU context. Returns false if the machine cannot provide one.</summary>
     public bool TryInitialize()
     {

@@ -274,11 +274,37 @@ public sealed class RenderOptions
     /// <summary>Time of day, 0..24. Planet time: 12:00 puts the sun overhead at longitude 0.</summary>
     public double ClockHours { get; set; } = 10;
 
+    /// <summary>Whole days gone by. It decides the day of the week, the season, and what happens in the towns.</summary>
+    /// It starts on a Monday at the spring equinox of the eighth year, so that there is a past to go back to.
+    public int ClockDay { get; set; } = 7 * YearDays;
+
+    /// <summary>Days in a year: short enough to see a winter come, long enough for a month to feel like one.</summary>
+    public const int YearDays = 96;
+
     /// <summary>
-    /// Clock rate as a multiple of real time. 1 is a real 24-hour day; 360 compresses it into
-    /// four minutes. Applied while the clock is running.
+    /// How far into the year it is, 0..1. The year begins when spring does in the north: 0.25 is
+    /// midsummer there and midwinter in the south.
     /// </summary>
-    public double ClockSpeed { get; set; } = 360;
+    public double Season
+    {
+        get { double years = (ClockDay + ClockHours / 24) / YearDays; return years - Math.Floor(years); }
+        set => ClockDay = (int)Math.Floor(ClockDay / (double)YearDays) * YearDays + Math.Clamp((int)Math.Floor(value * YearDays), 0, YearDays - 1);
+    }
+
+    /// <summary>Winds the clock on, or back, over midnight if need be.</summary>
+    public void WindClock(double hours)
+    {
+        double clock = ClockHours + hours;
+        int days = (int)Math.Floor(clock / 24);
+        ClockDay += days;
+        ClockHours = clock - days * 24;
+    }
+
+    /// <summary>
+    /// Clock rate as a multiple of real time. 1 is a real 24-hour day; 30 makes it 48 minutes, at
+    /// which people still have the time to walk to work. Applied while the clock is running.
+    /// </summary>
+    public double ClockSpeed { get; set; } = Core.Society.WorldTime.UsualRate;
 
     /// <summary>
     /// The world's time transport: while true, the clock advances at <see cref="ClockSpeed"/> x
@@ -288,17 +314,21 @@ public sealed class RenderOptions
     public bool ClockRunning { get; set; } = true;
 
     /// <summary>
-    /// Sun direction in world space for the current clock reading: an equinox sun in the
-    /// equatorial plane, at the subsolar longitude the clock implies.
+    /// Sun direction in world space for the current clock reading: at the subsolar longitude the
+    /// clock implies, and as far north or south as the season has it.
     /// </summary>
     public Vec3 SunWorldFromClock() => SunWorldAt(ClockHours);
 
+    /// <summary>How far the axis leans, radians: as much as the Earth's.</summary>
+    private const double AxisTilt = 23.44 * Math.PI / 180;
+
     /// <summary>The same, for a hypothetical time -- used to ask when a moon will next be up.</summary>
-    public static Vec3 SunWorldAt(double clockHours)
+    public Vec3 SunWorldAt(double clockHours)
     {
         // Noon = sun over longitude 0; the subsolar point then travels west (the planet spins east).
         double subsolarLon = -(clockHours - 12.0) * Math.PI / 12.0;
-        return new Vec3(Math.Cos(subsolarLon), Math.Sin(subsolarLon), 0);
+        double declination = AxisTilt * Math.Sin(2 * Math.PI * Season);
+        return new Vec3(Math.Cos(subsolarLon) * Math.Cos(declination), Math.Sin(subsolarLon) * Math.Cos(declination), Math.Sin(declination));
     }
 
     /// <summary>
@@ -389,6 +419,9 @@ public sealed class RenderOptions
 
     /// <summary>Draw the shipping routes between ports on the maps.</summary>
     public bool ShowSeaLanes { get; set; }
+
+    /// <summary>Draw what is traded between towns, by road and by sea, on the maps.</summary>
+    public bool ShowTradeRoutes { get; set; }
 
     /// <summary>Draw the borders between realms on the maps.</summary>
     public bool ShowRealms { get; set; }

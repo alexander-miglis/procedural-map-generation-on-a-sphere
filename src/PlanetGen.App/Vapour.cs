@@ -27,7 +27,7 @@ public sealed class Vapour : IDisposable
     }
 
     private readonly GL _gl;
-    private readonly Batch _chimneys = new(12, 2500), _craters = new(56, 32), _wakes = new(1, 400), _fires = new(FireParts, 64);
+    private readonly Batch _chimneys = new(12, 2500), _craters = new(56, 32), _wakes = new(1, 400), _fires = new(FireParts, 400);
     private Batch[] All => [_chimneys, _craters, _wakes, _fires];
     private Vec3 _eye, _camera;
     private double _pixelAngle;
@@ -70,6 +70,7 @@ public sealed class Vapour : IDisposable
         _pixelAngle = pixelAngle;
         foreach (Batch b in All) b.Queued.Clear();
         _lamps.Clear();
+        _glows.Clear();
     }
 
     private static void Add(Batch to, Vec3 rel, float kind, Vec3 up, float seed, Vec3 aim, float reach, Vector4 look, Vector4 tint)
@@ -91,7 +92,7 @@ public sealed class Vapour : IDisposable
     }
 
     /// <summary>A hearth's smoke. <paramref name="mouth"/> is in metres from the planet's middle.</summary>
-    public void Chimney(Vec3 mouth, float seed)
+    public void Chimney(Vec3 mouth, float seed, float fire = 1)
     {
         Vec3 rel = mouth - _eye;
         double away = rel.Length;
@@ -99,7 +100,7 @@ public sealed class Vapour : IDisposable
         Vec3 up = mouth.Normalized();
         // A breeze lays the smoke over; in a gale there is hardly any to see.
         double rise = 15 / (1 + WindSpeed * 0.12), drift = 4 + WindSpeed * 1.5;
-        float thick = (float)(0.34 * (1 - Geo.Smooth(900, 1400, away)) * (0.6 + 0.7 * Geo.Hash((long)(seed * 1e6), 3)));
+        float thick = (float)(0.34 * (1 - Geo.Smooth(900, 1400, away)) * (0.6 + 0.7 * Geo.Hash((long)(seed * 1e6), 3)) * (0.25 + 0.75 * fire));
         Add(_chimneys, rel, 0, up, seed, Downwind(up) * drift, (float)rise, new(0.22f, 2.6f, thick, 11), new(0.80f, 0.80f, 0.83f, 0));
     }
 
@@ -138,6 +139,57 @@ public sealed class Vapour : IDisposable
         // By day it is the smoke that ships see, so the keeper throws on something wet.
         double rise = 46 / (1 + WindSpeed * 0.10), drift = 12 + WindSpeed * 4.5;
         Add(_chimneys, rel + up * 1.4, 0, up, seed, Downwind(up) * drift, (float)rise, new(0.45f, 7.5f, (float)(0.55 * (1 - Geo.Smooth(6000, 9000, away))), 17), new(0.50f, 0.48f, 0.47f, 0.5f));
+    }
+
+    /// <summary>Fires near enough to light what is around them: from the eye, metres, and a number to flicker by.</summary>
+    private readonly List<(Vec3 Rel, float Seed)> _glows = new();
+
+    /// <summary>How many of them anything is lit by, and from how far off that can be seen.</summary>
+    public const int MostGlows = 8;
+    private const double GlowSeen = 260;
+
+    /// <summary>Writes the nearest fires for the light they throw: from the eye in metres, and how brightly each burns just now.</summary>
+    public int Glows(Span<float> to, double seconds)
+    {
+        int n = 0;
+        foreach (var (rel, seed) in _glows.OrderBy(g => g.Rel.LengthSquared).Take(MostGlows))
+        {
+            double t = seconds * 1.7 + seed * 40, faint = 1 - Geo.Smooth(GlowSeen * 0.6, GlowSeen, rel.Length);
+            to[n * 4] = (float)rel.X;
+            to[n * 4 + 1] = (float)rel.Y;
+            to[n * 4 + 2] = (float)rel.Z;
+            to[n * 4 + 3] = (float)(faint * (0.86 + 0.08 * Math.Sin(t * 5.3) + 0.06 * Math.Sin(t * 12.7 + 1.3)));
+            n++;
+        }
+        return n;
+    }
+
+    /// <summary>How far into the night it is under the camera, 0..1. Torches are lit by it.</summary>
+    public double Dark;
+
+    /// <summary>A torch by a gate or a door. <paramref name="head"/> is in metres from the planet's middle.</summary>
+    public void Torch(Vec3 head, float seed)
+    {
+        Vec3 rel = head - _eye;
+        double away = rel.Length;
+        if (away > 2600) return;
+        if (away < GlowSeen) _glows.Add((rel, seed));
+        Vec3 up = head.Normalized();
+        Add(_fires, rel, 3, up, seed, Downwind(up) * Math.Min(WindSpeed * 0.02, 0.25), 0.34f, new((float)_pixelAngle, 0.105f, (float)(Dark * (1 - Geo.Smooth(1400, 2600, away))), 0), new(1, 0.52f, 0.17f, 1));
+    }
+
+    /// <summary>A fire on the ground, to cook on and sit by. <paramref name="grate"/> is in metres from the planet's middle.</summary>
+    public void Campfire(Vec3 grate, float seed)
+    {
+        Vec3 rel = grate - _eye;
+        double away = rel.Length;
+        if (away > 9000) return;
+        if (away < GlowSeen) _glows.Add((rel, seed));
+        Vec3 up = grate.Normalized();
+        Add(_fires, rel, 3, up, seed, Downwind(up) * Math.Min(WindSpeed * 0.03, 0.4), 0.62f, new((float)_pixelAngle, 0.21f, (float)(1 - Geo.Smooth(5000, 9000, away)), 0), new(1, 0.52f, 0.17f, 1));
+        if (away > 1400) return;
+        double rise = 13 / (1 + WindSpeed * 0.12), drift = 3 + WindSpeed * 1.4;
+        Add(_chimneys, rel + up * 0.7, 0, up, seed, Downwind(up) * drift, (float)rise, new(0.16f, 2.1f, (float)(0.30 * (1 - Geo.Smooth(900, 1400, away))), 11), new(0.72f, 0.72f, 0.74f, 0.35f));
     }
 
     /// <summary>The plumes of the volcanoes in reach.</summary>
@@ -296,8 +348,9 @@ public sealed class Vapour : IDisposable
                     vLook = vec4(iLook.z * smoothstep(0.0, 0.12, age) * (1.0 - smoothstep(0.55, 1.0, age)), age, 0.0, away);
                     vPattern = vec2(hashV(id + 9.7) * 40.0, uClock * 2.2 + hashV(id));
                 } else {
-                    float size = part == 7 ? 4.8 : max(2.2, 5.5 * iLook.x * away);
-                    p = iFrom.xyz + iUp.xyz * 0.5 + (right * corner.x + over * corner.y) * size - view * (part == 7 ? min(0.8, away * 0.1) : 4.0);
+                    // A camp fire is the same thing, only smaller.
+                    float size = (part == 7 ? 4.8 : max(2.2, 5.5 * iLook.x * away)) * min(1.0, iLook.y * 2.0);
+                    p = iFrom.xyz + iUp.xyz * min(0.5, iLook.y) + (right * corner.x + over * corner.y) * size - view * (part == 7 ? min(0.8, away * 0.1) : 4.0);
                     vLook = vec4(iLook.z, 0.0, float(part - 6), away);
                     vPattern = vec2(uClock, iUp.w * 91.0);
                 }
@@ -388,7 +441,7 @@ public sealed class Vapour : IDisposable
                 vec3 right = normalize(cross(view, up + view.yzx * 1e-3)), over = cross(right, view);
                 vec3 n = normalize(right * vAt.x + over * vAt.y - view * sqrt(max(1.0 - r * r, 0.05)) + (cloud - 0.5) * up);
                 float sunlit = clamp(dot(n, sunWorld) * 0.6 + 0.4, 0.0, 1.0) * daylightAt(up) * cloudSun(vRel * 6371000.0);
-                light = vec3(ambientAt(up) * 1.15 + 0.75 * sunlit) + moonLight(n, up);
+                light = daylit(ambientAt(up) * 1.30, sunlit) * 1.08 + moonLight(n, up);
                 light += vec3(1.0, 0.34, 0.08) * (2.2 * vTint.w * vLook.y * (1.0 - 0.75 * daylightAt(up)));
             } else {
                 if (underLid(dist)) discard;
@@ -410,7 +463,7 @@ public sealed class Vapour : IDisposable
                 float web = abs(billow(vPattern * 1.3) - 0.5) * 2.0, small = abs(billow(vPattern * 4.1 + 31.0) - 0.5) * 2.0;
                 float strings = 1.0 - mix(web, 0.6 * web + 0.6 * small, fine);
                 alpha = vLook.x * smoothstep(1.02 - much, 1.45 - 0.55 * much, strings) * mix(0.55, 0.95, much);
-                light = vec3(ambientAt(up) + 0.72 * daylightAt(up) * max(dot(up, sunWorld), 0.0) * mix(0.24, 1.0, cloudSun(vRel * 6371000.0))) + moonLight(up, up);
+                light = daylit(ambientAt(up), daylightAt(up) * max(dot(up, sunWorld), 0.0) * mix(0.24, 1.0, cloudSun(vRel * 6371000.0))) + moonLight(up, up);
             }
             if (alpha < 0.003) discard;
             vec3 color = mix(vTint.rgb * light, hazeColor(view), fogOf(dist, cameraAltitude(), cameraAltitude() + dot(vRel, camPos)));

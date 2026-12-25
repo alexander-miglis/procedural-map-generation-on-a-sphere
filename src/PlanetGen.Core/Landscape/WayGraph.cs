@@ -117,6 +117,49 @@ public sealed class WayGraph
         return best >= 0 && least <= within ? (best, Math.Max(0, least - _half[best])) : (-1, double.PositiveInfinity);
     }
 
+    private const int Landmarks = 8;
+    private float[][]? _from;
+
+    /// <summary>
+    /// About how long the way between two points of it is, without looking for it: from how far each is
+    /// from a few chosen corners. Never longer than it really is. Infinite where there is none.
+    /// </summary>
+    public double Estimate(int a, int b)
+    {
+        if (a < 0 || b < 0 || _part[a] != _part[b]) return double.PositiveInfinity;
+        double least = Math.Sqrt((_x[a] - _x[b]) * (_x[a] - _x[b]) + (_y[a] - _y[b]) * (_y[a] - _y[b]));
+        foreach (float[] far in _from ??= Survey())
+            if (far[a] < float.MaxValue && far[b] < float.MaxValue) least = Math.Max(least, Math.Abs(far[a] - far[b]));
+        return least;
+    }
+
+    /// <summary>How far everything is from corners that lie as far from one another as can be.</summary>
+    private float[][] Survey()
+    {
+        var all = new List<float[]>();
+        int corner = 0;
+        for (int k = 0; k < Landmarks && Count > 0; k++)
+        {
+            var far = new float[Count];
+            Array.Fill(far, float.MaxValue);
+            var queue = new PriorityQueue<int, float>();
+            far[corner] = 0;
+            queue.Enqueue(corner, 0);
+            while (queue.TryDequeue(out int at, out float cost))
+            {
+                if (cost > far[at]) continue;
+                foreach (var (next, meters) in _links[at])
+                    if (cost + (float)meters is var there && there < far[next]) { far[next] = there; queue.Enqueue(next, there); }
+            }
+            all.Add(far);
+            // The next is the one that is farthest from all so far, on the largest piece.
+            double most = -1;
+            for (int i = 0; i < Count; i++)
+                if (far[i] < float.MaxValue && all.Min(f => f[i]) is var d && d < float.MaxValue && d > most) (most, corner) = (d, i);
+        }
+        return all.ToArray();
+    }
+
     /// <summary>The shortest way between two points of it, both included; null if there is none.</summary>
     public List<int>? Path(int from, int to)
     {

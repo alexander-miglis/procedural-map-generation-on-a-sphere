@@ -24,6 +24,9 @@ public sealed class SettlementScene
         public required KitPlace Place;
         public required double Range;
         public double Spin;          // turns about its own front, radians a second
+        public Core.Society.TownLife? Home;     // whose house it is, and which of theirs
+        public int Hearth;
+        public double Fire, Lit = double.NaN;
     }
 
     private sealed class Patch
@@ -37,7 +40,18 @@ public sealed class SettlementScene
 
     public int Count => _patches.Sum(p => p.Items.Count);
 
-    public void Queue(KitRenderer kit, double seconds)
+    /// <summary>Tells the houses who lives in them, so that there is smoke when somebody cooks.</summary>
+    public void Kindle(IReadOnlyList<Core.Society.Inhabited> places)
+    {
+        var homes = new Dictionary<Vec3, (Core.Society.TownLife, int)>();
+        foreach (var place in places)
+            for (int i = 0; i < place.Buildings.Count; i++) homes.TryAdd(place.Buildings[i].At, (place.Life, i));
+        foreach (Item item in _patches.SelectMany(p => p.Items))
+            if (homes.TryGetValue(item.Place.At, out var home)) (item.Home, item.Hearth) = home;
+    }
+
+    /// <param name="chill">0 on a mild day .. 1 in hard frost.</param>
+    public void Queue(KitRenderer kit, double seconds, Core.Society.WorldTime now, double chill)
     {
         foreach (Patch patch in _patches)
         {
@@ -45,7 +59,9 @@ public sealed class SettlementScene
             if (distance < 0 || distance - patch.Radius > patch.Range) continue;
             foreach (Item item in patch.Items)
             {
-                if (item.Spin == 0) { kit.Add(item.Model, item.Place, item.Range); continue; }
+                if (item.Home != null && distance < 1400 + patch.Radius && !(Math.Abs(now.Hours - item.Lit) < 0.02))
+                    (item.Fire, item.Lit) = (item.Home.Hearth(item.Hearth, now, chill), now.Hours);
+                if (item.Spin == 0) { kit.Add(item.Model, item.Place, item.Range, item.Fire); continue; }
                 KitPlace turned = item.Place;
                 turned.Up = item.Place.Up.RotatedAround(item.Place.Forward, item.Spin * seconds + item.Place.Seed);
                 kit.Add(item.Model, turned, item.Range);
@@ -108,10 +124,10 @@ public sealed class SettlementScene
 
     // ---------------------------------------------------------------- one building
 
-    private static void Build(KitRenderer kit, in Placement p, Placer add)
+    /// <summary>What to draw for something that stands somewhere, and how it stands there.</summary>
+    internal static (KitModel Model, KitPlace Place) ModelOf(KitRenderer kit, in Placement p)
     {
-        // Houses come in a dozen sorts each; what a town has one or two of, in a few.
-        int variant = (p.Seed & 0xFFFF) % (p.What <= Structure.Warehouse ? 12 : 5);
+        int variant = VariantOf(p);
         int length = Math.Max(1, (int)Math.Round(p.Length));
         double seed = (p.Seed & 1023) / 1024.0;
         KitPlace at = KitPlace.On(p.At, p.Heading, p.Level, (float)seed);
@@ -125,11 +141,23 @@ public sealed class SettlementScene
 
         Culture culture = p.Culture;
         KitModel model = kit.Model((what, culture, variant, measured ? length : 0), lod => Make(what, culture, variant, length, lod), RadiusOf(what, length));
-        add(model, at);
+        return (model, at);
+    }
+
+    private static void Build(KitRenderer kit, in Placement p, Placer add)
+    {
+        var (model, at) = ModelOf(kit, p);
+        int variant = VariantOf(p);
+        Structure what = p.What;
+        // Stones that lie in the grass are soon too small to see.
+        add(model, at, what is Structure.Rubble or Structure.FallenColumn or Structure.Stela or Structure.RuneStone ? 6000 : 30_000);
 
         if (what == Structure.Windmill) Hang(kit, at, variant, "sail", lod => Architecture.WindmillSails(variant, lod), 0.9, Architecture.Windmill(variant, 2), add);
         else if (what == Structure.Watermill) Hang(kit, at, variant, "wheel", lod => Architecture.WatermillWheel(variant, lod), 0.7, Architecture.Watermill(variant, 2), add);
     }
+
+    /// <summary>Houses come in a dozen sorts each; what a town has one or two of, in a few.</summary>
+    private static int VariantOf(in Placement p) => (p.Seed & 0xFFFF) % (p.What <= Structure.Warehouse ? 12 : 5);
 
     /// <summary>Sails and water wheels: a turning part, hung where the building says.</summary>
     private static void Hang(KitRenderer kit, KitPlace at, int variant, string kind, Func<int, KitMesh> make, double spin, KitMesh body, Placer add)
@@ -150,7 +178,8 @@ public sealed class SettlementScene
     private static float RadiusOf(Structure what, int length)
     {
         var (w, d) = Footprint.Of(what, length);
-        return (float)Math.Max(6, Math.Sqrt(w * w + d * d) * 0.6 + 4);
+        // A colossus or a broken tower is taller than it is wide.
+        return (float)Math.Max(6, Math.Sqrt(w * w + d * d) * 0.6 + (what >= Structure.Pyramid ? 14 : 4));
     }
 
     private static KitMesh Make(Structure what, Culture culture, int variant, int length, int lod)

@@ -20,6 +20,9 @@ public sealed class WeatherMap
     private const double Slow = 3000;
     public const int Texels = 6 * Res * Res;
 
+    private const float Sea = 0.62f;
+    public const double Freezing = Biomes.IceTemperature + 0.22;
+
     /// <summary>Seconds between two worked-out moments.</summary>
     private const double Step = 8;
 
@@ -29,14 +32,14 @@ public sealed class WeatherMap
     private readonly double _freezing;
     private readonly Dictionary<long, Task<byte[]>> _moments = new();
     private readonly byte[] _now = new byte[Texels * 4];
-    private double _shown = double.NaN;
+    private double _shown = double.NaN, _season, _asked = double.NaN;
     private readonly byte[] _land = new byte[CubeMap.AtlasWidth * CubeMap.AtlasHeight];
 
     /// <param name="fields">The atlas of <see cref="FieldTexture.BakeFields"/>: G moisture, B temperature.</param>
     public WeatherMap(Planet planet, SKBitmap fields)
     {
         _noise = new SimplexNoise3D(planet.Options.Seed ^ 0x5EA7);
-        _freezing = Biomes.IceTemperature + 0.22;
+        _freezing = Freezing;
         ReadOnlySpan<byte> pixels = fields.GetPixelSpan();
         for (int i = 0; i < _land.Length; i++) _land[i] = pixels[i * 4];
         for (int i = 0; i < Texels; i++)
@@ -47,7 +50,7 @@ public sealed class WeatherMap
             SKColor c = fields.GetPixel(ox + Math.Clamp((int)CubeMap.ToTilePixel(u), 0, CubeMap.FaceRes - 1),
                                         oy + Math.Clamp((int)CubeMap.ToTilePixel(v), 0, CubeMap.FaceRes - 1));
             // The sea has all the water it wants, whatever the moisture field says of it.
-            _moisture[i] = c.Red < 127 ? 0.62f : c.Green / 255f;
+            _moisture[i] = c.Red < 127 ? Sea : c.Green / 255f;
             _warmth[i] = c.Blue / 255f;
         }
     }
@@ -91,10 +94,33 @@ public sealed class WeatherMap
         return t * t * (3 - 2 * t);
     }
 
-    private Sky Work(int i, double seconds)
+    /// <summary>
+    /// How much warmer or colder than on average it is at some time of the year. The sea keeps its
+    /// warmth, so winters are mild there.
+    /// </summary>
+    /// <param name="season">0..1 from the northern spring.</param>
+    private static double Swing(Vec3 p, double season, bool sea)
+    {
+        double sun = Math.Sin(2 * Math.PI * season) * Math.Clamp(p.Z * 1.35, -1, 1);
+        // Winters differ more from place to place than summers do.
+        return sun * (sea ? 0.12 : sun < 0 ? 0.40 : 0.18);
+    }
+
+    /// <summary>
+    /// How cold it is to live somewhere now, 0 on a mild day .. 1 in hard frost.
+    /// </summary>
+    public double Chill(Vec3 direction, double season, bool night)
+    {
+        (int face, double s, double t) = Texel(direction);
+        int i = (face * Res + Math.Clamp((int)((t + 1) / 2 * Res), 0, Res - 1)) * Res + Math.Clamp((int)((s + 1) / 2 * Res), 0, Res - 1);
+        double warm = _warmth[i] + Swing(direction, season, false) - (night ? 0.03 : 0);
+        return 1 - Smooth(_freezing - 0.02, _freezing + 0.13, warm);
+    }
+
+    private (Sky Sky, double Winter) Work(int i, double seconds, double season)
     {
         Vec3 p = _at[i];
-        double turn = seconds / Slow, m = _moisture[i], warm = _warmth[i];
+        double turn = seconds / Slow, m = _moisture[i], swing = Swing(p, season, m == Sea), warm = _warmth[i] + swing;
         // Bent by a slower field first: air goes round in whirls, not in blobs.
         var drift = new Vec3(turn * 0.35, -turn * 0.2, turn * 0.9);
         var bend = new Vec3(_noise.Noise(p * 1.9 + drift), _noise.Noise(p * 1.9 + drift + new Vec3(17, 5, 3)), _noise.Noise(p * 1.9 + drift + new Vec3(5, 23, 11)));
@@ -108,10 +134,12 @@ public sealed class WeatherMap
         double heat = Smooth(0.45, 0.82, warm);
         double depth = 0.16 + 0.40 * cover + damp * (0.10 + 0.40 * heat);
         double frozen = 1 - Smooth(_freezing - 0.035, _freezing + 0.035, warm);
-        return new Sky(cover, Math.Min(depth, 1), damp, frozen, 0, 0);
+        // Snow that fell some time this winter and has not melted since. Dry country sees little of it.
+        double winter = m == Sea ? 0 : (1 - Smooth(_freezing - 0.06, _freezing + 0.02, warm)) * Smooth(0.10, 0.30, m) * Smooth(0.01, 0.05, -swing);
+        return (new Sky(cover, Math.Min(depth, 1), damp, frozen, 0, 0), winter);
     }
 
-    private byte[] Moment(long step)
+    private byte[] Moment(long step, double season)
     {
         var map = new byte[Texels * 4];
         // A few threads only: the ground and the towns are worked out at the same time.
@@ -119,11 +147,11 @@ public sealed class WeatherMap
         {
             for (int i = row * Res; i < (row + 1) * Res; i++)
             {
-                Sky s = Work(i, step * Step);
+                (Sky s, double winter) = Work(i, step * Step, season);
                 map[i * 4] = (byte)(s.Cover * 255 + 0.5);
                 map[i * 4 + 1] = (byte)(s.Depth * 255 + 0.5);
                 map[i * 4 + 2] = (byte)(s.Damp * 255 + 0.5);
-                map[i * 4 + 3] = (byte)(s.Frozen * 255 + 0.5);
+                map[i * 4 + 3] = (byte)((s.Frozen + winter) * 127.5 + 0.5);
             }
         });
         return map;
@@ -131,7 +159,8 @@ public sealed class WeatherMap
 
     private Task<byte[]> Ask(long step)
     {
-        if (!_moments.TryGetValue(step, out var moment)) _moments[step] = moment = Task.Run(() => Moment(step));
+        double season = _season;
+        if (!_moments.TryGetValue(step, out var moment)) _moments[step] = moment = Task.Run(() => Moment(step, season));
         return moment;
     }
 
@@ -139,11 +168,20 @@ public sealed class WeatherMap
     /// Brings <see cref="Pixels"/> to this moment. True when they changed. The first moment is waited
     /// for, the ones after it are ready before they are needed.
     /// </summary>
-    public bool Advance(double seconds)
+    /// <param name="season">0..1 from the northern spring. It creeps in with every new moment.</param>
+    public bool Advance(double seconds, double season = 0)
     {
-        if (Math.Abs(seconds - _shown) < 0.2) return false;
+        bool leapt = !(Math.Abs(season - _asked) < 0.02 || Math.Abs(season - _asked) > 0.98);
+        if (!leapt && Math.Abs(seconds - _shown) < 0.2) return false;
+        _season = season;
+        if (leapt)
+        {
+            _moments.Clear();
+            _asked = season;
+        }
         long step = (long)Math.Floor(seconds / Step);
         byte[] a = Ask(step).Result, b = Ask(step + 1).Result;
+        if (!_moments.ContainsKey(step + 2)) _asked = season;
         Ask(step + 2);
         foreach (long old in _moments.Keys.Where(k => k < step || k > step + 2).ToArray()) _moments.Remove(old);
         int t = (int)((seconds / Step - step) * 256);
@@ -152,7 +190,7 @@ public sealed class WeatherMap
         return true;
     }
 
-    /// <summary>RGBA, face by face in OpenGL's order: cover, depth, damp, frozen.</summary>
+    /// <summary>RGBA, face by face in OpenGL's order: cover, depth, damp, and half frozen plus half the snow of the winter.</summary>
     public byte[] Pixels => _now;
 
     /// <summary>The weather over a place, as the picture has it.</summary>
@@ -167,7 +205,7 @@ public sealed class WeatherMap
             double P(int dx, int dy) => _now[(face * Res * Res + (y0 + dy) * Res + x0 + dx) * 4 + c] / 255.0;
             return (P(0, 0) * (1 - fx) + P(1, 0) * fx) * (1 - fy) + (P(0, 1) * (1 - fx) + P(1, 1) * fx) * fy;
         }
-        var sky = new Sky(Channel(0), Channel(1), Channel(2), Channel(3), 0, 0);
+        var sky = new Sky(Channel(0), Channel(1), Channel(2), Math.Min(Channel(3) * 2, 1), 0, 0);
         double wind = 4 + 5 * sky.Cover + 5 * sky.Falling + 7 * Smooth(0.75, 1, sky.Depth) * sky.Falling;
         // Fog gathers in damp country where the air is still and nothing keeps the ground from cooling.
         double moist = _moisture[(face * Res + (int)(y + 0.5)) * Res + (int)(x + 0.5)], turn = _shown / Slow;
@@ -185,7 +223,7 @@ public sealed class WeatherMap
         for (int i = 0; i < Texels; i++)
         {
             if (land && Math.Abs(_moisture[i] - 0.62f) < 1e-6) continue;
-            var s = new Sky(_now[i * 4] / 255.0, _now[i * 4 + 1] / 255.0, _now[i * 4 + 2] / 255.0, _now[i * 4 + 3] / 255.0, 0, 0);
+            var s = new Sky(_now[i * 4] / 255.0, _now[i * 4 + 1] / 255.0, _now[i * 4 + 2] / 255.0, Math.Min(_now[i * 4 + 3] / 127.5, 1), 0, 0);
             n++;
             cover += s.Cover;
             if (s.Rain > 0.15) rain++;

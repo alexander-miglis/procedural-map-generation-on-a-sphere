@@ -125,7 +125,7 @@ public sealed partial class GlSurfaceRenderer
         _weatherClock = seconds;
         _gl.ActiveTexture(TextureUnit.Texture0 + WeatherUnit);
         _gl.BindTexture(TextureTarget.TextureCubeMap, _weatherCube);
-        if (_weatherMap!.Advance(seconds * wanted.Pace) || !ReferenceEquals(_weatherMap, _weatherUploaded))
+        if (_weatherMap!.Advance(seconds * wanted.Pace, options.Season) || !ReferenceEquals(_weatherMap, _weatherUploaded))
         {
             _gl.PixelStore(PixelStoreParameter.UnpackAlignment, 4);
             const int Res = WeatherMap.Res;

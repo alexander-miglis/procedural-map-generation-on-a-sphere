@@ -279,7 +279,8 @@ internal static class CaveGlsl
                 if (temp < iceTemp) ground = mix(iceColor.rgb, terrain, smoothstep(0.9, 1.5, near));
                 vec3 e2 = normalize(east - uUp * dot(uUp, east)), up2 = uUp;
                 float hid = 0.0;
-                groundCover(en, lvl, px / max(dot(-view, uUp), 0.12), bare, broad, e2, cross(uUp, e2), ground, up2, hid);
+                vec3 laidOn;
+                groundCover(en, lvl, px / max(dot(-view, uUp), 0.12), bare, broad, e2, cross(uUp, e2), ground, up2, hid, laidOn);
                 float lies = smoothstep(0.62, 0.84, nl.y + 0.30 * own) * (block ? 0.45 + 0.55 * cold : 1.0) * (sea ? 0.0 : 1.0);
                 color = mix(color, ground, lies * vOut);
                 lumps *= 1.0 - max(hid, 0.6 * (1.0 - bare)) * lies * vOut;
@@ -313,7 +314,7 @@ internal static class CaveGlsl
             float soft = amb * open + (amb + 0.35 * day * max(dot(sunWorld, uUp), 0.0)) * off;
             soft = mix(0.80 * pow(soft, 0.58), soft, vOut);
             vec3 bare_ = color;
-            vec3 light = vec3(soft) * hollow_ + (1.0 - amb) * sunlit;
+            vec3 light = mix(vec3(soft) * hollow_ + 0.6 * sunlit, daylit(soft * hollow_, sunlit), vOut);
             light *= mix(vec3(1.0), vec3(0.94, 0.98, 1.05), deep);
             color = color * (light + moonLight(n, uUp) * open);
             color += skyGlow(reflect(view, n)) * (0.16 * max(dot(n, uUp), 0.0) * open * (1.0 - 0.6 * deep));
@@ -391,7 +392,7 @@ internal static class CaveGlsl
             light = 0.80 * pow(light, 0.58);
             // Where the sea's own pass leaves off, the two have to be one water.
             float within = smoothstep(-2.0, 9.0, vAlong);
-            if (sea) light = mix(amb + (1.0 - amb) * max(dot(sunWorld, uUp), 0.0), light, within);
+            if (sea) light = mix(daylit(amb, max(dot(sunWorld, uUp), 0.0)).g, light, within);
             vec3 body = sea ? mix(mix(vec3(0.20, 0.42, 0.42), shallowColor.rgb, 0.45), mix(vec3(0.05, 0.20, 0.25), shallowColor.rgb, 0.3), smoothstep(0.5, 3.0, depth)) : vec3(0.05, 0.16, 0.17);
 
             // What is mirrored is found by following the reflection through the cave.

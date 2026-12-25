@@ -8,7 +8,8 @@
     <RootNamespace>PlanetGen.Rendering</RootNamespace>
     <!-- The CLI reads these XML summaries at runtime to build its help text. -->
     <GenerateDocumentationFile>true</GenerateDocumentationFile>
-    <NoWarn>$(NoWarn);1591</NoWarn>
+    <!-- Only what does not go without saying is documented. -->
+    <NoWarn>$(NoWarn);1591;1573</NoWarn>
     <!-- The eroded elevation channel is written straight into the atlas pixel buffer. -->
     <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
   </PropertyGroup>

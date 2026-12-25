@@ -18,6 +18,12 @@ public sealed record TownPlan(Place Place, IReadOnlyList<Placement> Buildings, I
 {
     /// <summary>Lines across the open places, along which people cross them. Nothing is to be drawn there.</summary>
     public IReadOnlyList<Lane> Commons { get; init; } = [];
+
+    /// <summary>
+    /// Open ground between the edge of the town and the first fields, where everyone's cows go. The
+    /// fields know nothing of the shape of the town and reach over it: wherever they do, they win.
+    /// </summary>
+    public IReadOnlyList<Patch> Pastures { get; init; } = [];
 }
 
 /// <summary>

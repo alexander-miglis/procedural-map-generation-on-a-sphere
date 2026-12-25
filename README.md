@@ -26,9 +26,9 @@ dotnet run --project src/PlanetGen.App -c Release          # interactive app
 dotnet run --project src/PlanetGen.Cli -c Release -- --help # command line renderer
 ```
 
-The scattered vegetation (61 MB of processed Poly Haven scans) is not in git. The first build of
-`PlanetGen.App` fetches it via `tools/fetch-assets.ps1`; if that fails the app still runs, the
-scatter just draws nothing. See [assets/README.md](assets/README.md).
+Everything the app draws with is in the repo. The first build of `PlanetGen.App` still fetches an older
+set of scanned plants (61 MB) through `tools/fetch-assets.ps1`, which nothing draws any more: build with
+`-p:FetchAssets=false` to skip it. See [assets/README.md](assets/README.md).
 
 Any of Visual Studio 2026, JetBrains Rider and VS Code will open this repo and build it; the
 shared configuration each one needs (`.editorconfig`, `.vsconfig`, `.run/`, `.vscode/`) is
@@ -94,6 +94,9 @@ A window with the map on the left and every control on the right. Drag the map t
 scroll to zoom, press `R` for a new seed and `S` to save a PNG. Generation runs on a background
 thread and is debounced, so dragging a slider re-renders continuously without freezing the UI.
 Settings can be saved to and loaded from JSON presets.
+
+It opens standing in a town. The first start on a computer, and the first after a new graphics driver,
+takes about half a minute longer: the driver compiles the shaders then, and the window says so.
 
 ![The interactive app](docs/images/app.png)
 
@@ -220,8 +223,10 @@ src/PlanetGen.Core        generation — no rendering dependency
   Civilization/           realms, settlements, roads and sea lanes, planned on the mesh
   Landscape/              the same at ground level: rivers, canals, carriageways, fields
   Landscape/Towns/        street plans, walls, quays and buildings of each town
+  Society/                who lives there, what they do all day, trade and war
 src/PlanetGen.Rendering   SkiaSharp renderer, projections, palettes, presets
   Medieval/               buildings, ships, carts and people, modelled in code
+  Nature/                 trees, plants and stones, and where they grow
   Caves/                  where caves are and what shape they have
 src/PlanetGen.App         interactive WinForms app and the OpenGL surface view
 src/PlanetGen.Cli         headless PNG renderer
@@ -424,7 +429,8 @@ however the fractal detail falls.
   program on compile errors.
 - **Golden set:** `tools/goldens.ps1 -Out goldens/current -Baseline goldens/baseline` renders the
   canonical vantages and diffs them; re-renders are byte-identical (the pipeline is fully
-  deterministic), so any nonzero drift is a real change.
+  deterministic), so any nonzero drift is a real change. All vantages render in one run of the app
+  (`--probe-list`), which plans the planet once for all of them.
 - **Pan-rigidity test:** `tools/pan-test.ps1` checks that the terrain does not change shape as the
   camera moves. A golden is one static frame, so it can only catch terrain that renders *wrongly* —
   it structurally cannot catch terrain that renders correctly and then slides underfoot. The test
@@ -547,6 +553,18 @@ canals and shipping between them. All of it follows from the seed and the ground
 stored. The *Places* section of the panel lists cities, ports, river towns, lakes, volcanoes and
 islands, and finds the nearest cave.
 
+| Market day | The same town from the air |
+|---|---|
+| ![Market day](docs/images/world-market.jpg) | ![The same town from the air](docs/images/world-town.jpg) |
+
+| After dark, in the Slavic realms | A lost temple |
+|---|---|
+| ![After dark](docs/images/world-night.jpg) | ![A lost temple](docs/images/world-ruin.jpg) |
+
+| Cliffs | High mountains |
+|---|---|
+| ![Cliffs](docs/images/world-cliffs.jpg) | ![High mountains](docs/images/world-mountains.jpg) |
+
 ### Planned from afar, built from near
 
 The work is split by distance, because a planet's worth of streets would never fit in memory.
@@ -558,8 +576,9 @@ The work is split by distance, because a planet's worth of streets would never f
 - **On the ground, when the camera comes near** (`SettledLand.Around`): the bends of the river, the
   line of the road, the street plan and the hedges. Each piece is a pure function of the seed and the
   place, so it does not matter which way you came, and leaving and returning changes nothing.
-- **Traffic is a function of the clock.** A cart's position is worked out from the time, not carried
-  from frame to frame, so there is nothing to simulate while nobody is looking.
+- **Everything that moves is a function of the clock.** Where a cart, a baker or an army is follows from
+  the time, and is not carried from frame to frame. So there is nothing to simulate while nobody is
+  looking, and any moment of any day can be looked at without playing up to it.
 
 Seed 12345 at 120,000 regions has about 6,000 settlements, 1,050 lakes and 11,400 islands. The plan
 takes several seconds and runs in the background; the bare land is shown until it is ready.
@@ -580,8 +599,53 @@ takes several seconds and runs in the background; the bare land is shown until i
   narrow. Up to a certain width a crossing gets a bridge; beyond it, a ferry.
 - **Towns** grow from the roads that meet there: a market, a church, burgage plots along the streets,
   a wall and gates round the richer ones, quays and jetties where there is deep enough water.
+- **Five ways of building** (`Culture`): English, Norse, French, Slavic and Iberian realms each have their
+  own houses, churches, gates and walls. The larger a town, the more it has to show: statues, obelisks,
+  fountains and parks, then cathedrals, palaces and triumphal arches.
 - **Farmland** surrounds the towns and the scattered farms, in strips and hedged fields whose crops
   depend on the climate. Many of the larger islands have a fishing hamlet with boats on the beach.
+- **Lighthouses** (`Seamarks`) stand where ships need them: braziers on poles, stone towers with an open
+  fire. Every lone building has a way to it, and on an island that way leads to a landing (`Byways`).
+
+### The people
+
+Click somebody in the street to see who they are. *People* in the panel lists what is about to happen in
+the town, and clicking a line takes you there just before it does.
+
+- **Up close** (`PersonRenderer`) everybody has a face of their own, hair, and the clothes of their trade and
+  rank. Beyond some thirty metres they are the simple figures of the crowd.
+- **Townspeople** (`Society/TownLife`) have a home, a family, a trade, a temper and a week: work from
+  Monday to Saturday, market on Wednesday and Saturday, church and the tavern on Sunday. Ask where
+  somebody is at any hour and the answer is the same whether or not they were being watched.
+- **Trouble**: some have no home and drift about, a few steal now and then, and guards walk their rounds,
+  run after thieves and move beggars on.
+- **Chimneys smoke** when somebody is cooking, and all day when it is cold.
+- **Trade** (`TradeNetwork`): every place sells what its land yields and buys what it lacks. Twenty-six
+  goods go by cart, packhorse, drove and ship along the roads and sea lanes. Click a cart to see its load;
+  *What is traded* draws the routes on the maps.
+- **Soldiers** (`WarCampaigns`): towns of more than three thousand keep a company, which drills, patrols and
+  escorts merchants. Where two realms are at war an enemy company comes up the road, camps, and is met in
+  the field.
+
+### The land around them
+
+- **Woods, swamps and stones** (`Rendering/Nature`): 33 kinds of tree, bush, reed and stone, chosen by
+  climate, height, slope and water. They are grown in code and sown the same way every time. Far ones are
+  pictures the graphics card takes of the near ones.
+- **Rock** is one of granite, sandstone, basalt, limestone or schist, according to the country, with scree
+  below it and turf between. Beaches take their sand from the rock behind them, and are white in the
+  tropics where there is coral.
+- **Ruins** (`Ruins`) lie away from the towns: Egyptian ones in deserts, overgrown temples and statues in the
+  tropics, colonnades and theatres in warm dry lands, castles and abbeys in mild ones, barrows and
+  standing stones in the north. A footpath leads to each, or a cart road if a village is near.
+
+### Weather and the calendar
+
+- **Weather** (`WeatherMap`) comes and goes over the whole planet as the climate has it: clear, fair,
+  overcast, rain, thunderstorm, snow, blizzard and fog. It drives the wind and the sea. *Weather* in the
+  panel overrules it.
+- **The clock** runs at thirty times real time, so a day takes 48 minutes; *Day speed* changes that. The
+  year has 96 days, and winter brings snow to the ground and smoke to the chimneys.
 
 ### Islands, volcanoes and caves
 

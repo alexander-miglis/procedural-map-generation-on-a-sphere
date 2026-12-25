@@ -2,9 +2,12 @@
 
 ## plants — scanned vegetation and stones
 
-Every scattered prop: trees, shrubs, ground cover and boulders. From **Poly Haven**
-(<https://polyhaven.com>), all **CC0 1.0** — public domain, no attribution required, commercial
-use fine. The low-poly stand-in set they replaced has been removed.
+**Nothing draws these at present.** The trees, bushes and stones on the ground are grown in code and
+wear the pictures of [`nature`](#nature). This set and its loader are what came before, and are kept
+for whoever wants scanned plants back. Until then a build can do without them: `-p:FetchAssets=false`.
+
+Trees, shrubs, ground cover and boulders from **Poly Haven** (<https://polyhaven.com>), all
+**CC0 1.0** — public domain, no attribution required, commercial use fine.
 
 Loaded by `GltfModel` and shaded from each material's own maps: base colour (alpha = leaf
 coverage), tangent-space normal, and the packed occlusion/roughness/metalness map. A tree is
@@ -209,3 +212,29 @@ The scans are not used as downloaded. Each is evened out so that no stain or dar
 every two metres, and brought to a mean colour that suits old lime, weathered oak or worn stone. The
 per-vertex tint multiplies that and decides what a particular house looks like. Row 0 of the images
 is the top, and v on the models points up: flip the rows on upload, or sample with `-v`.
+
+## people
+
+The people one can stand in front of: eleven bodies on one skeleton, a face for everybody mixed from morphs,
+hair and beards as cards, and a medieval wardrobe. `people.bin` holds the meshes, `manifest.json` names the
+pictures. 10 MB, committed. Read by `src/PlanetGen.Rendering/Medieval/PersonAssets.cs`; without them the
+crowd is drawn from the kit as before.
+
+| what | from | licence |
+|---|---|---|
+| base mesh, skeleton, weights, morph targets | [MakeHuman](https://github.com/makehumancommunity/makehuman) `data/` | CC0 (the exported and the base data; the program is AGPL and nothing of it is used) |
+| skins, eyes, brows, lashes, six heads of hair | MakeHuman [system assets](https://static.makehumancommunity.org/assets/assetpacks/makehuman_system_assets.html) pack | CC0 |
+| wool, linen, leather, fleece, damask | [Poly Haven](https://polyhaven.com): poly_wool_herringbone, rough_linen, brown_leather, curly_teddy_natural, floral_jacquard | CC0 |
+| all clothes, hats, helmets, beards, medieval haircuts, mail, quilting, straw, steel | `tools/prep-people.py`, `tools/people_wear.py`, `tools/people_cloth.py` | ours |
+
+Of the community's hair packs nothing is used: several of their files say CC BY or AGPL in their own notes,
+whatever the page of the pack says. Look into the `.mhclo` before taking one.
+
+```
+python tools/prep-people.py                   # everything, some ten minutes; fetches what it needs
+python tools/prep-people.py wear hood         # one garment
+python tools/prep-people.py look tunic.m+apron.m
+python tools/prep-people.py pictures             # then: pack
+```
+
+It needs Python with numpy, scipy, Pillow, numba and meshoptimizer.

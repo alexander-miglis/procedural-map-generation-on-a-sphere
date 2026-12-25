@@ -6,7 +6,7 @@ namespace PlanetGen.App;
 /// <summary>
 /// Pictures of every plant and stone from all round and from above, for drawing the ones farther off.
 ///
-/// They are taken once, at the start, of the same models that are drawn close by, so the two cannot
+/// They are taken once, one model a frame while the country is still being made, of the same models that are drawn close by, so the two cannot
 /// look different. Each model gets a sheet of <see cref="NatureGlsl.Turns"/> by
 /// <see cref="NatureGlsl.Rises"/> views: its colours, and which way each spot faces, so that the light
 /// on a distant wood is worked out when it is drawn and follows the sun.
@@ -34,31 +34,51 @@ internal sealed class NatureImpostors : IDisposable
     /// <summary>Which way it faces, in the model's own frame, and how open to the sky it is.</summary>
     public uint Faces { get; }
 
+    private readonly IReadOnlyList<NatureModel> _models;
+    private readonly uint _skins, _colour, _face, _depth, _big, _small, _nothing, _bake, _shrink;
+    private readonly Action<int> _draw;
+    private int _taken;
+
+    /// <summary>Whether there is a picture of everything.</summary>
+    public bool Done => _taken == _models.Count;
+
     /// <param name="draw">Draws the fine mesh of a model, its attributes where <see cref="NatureGlsl.BakeVertex"/> wants them.</param>
     public NatureImpostors(GL gl, IReadOnlyList<NatureModel> models, uint skins, Action<int> draw)
     {
-        _gl = gl;
+        (_gl, _models, _skins, _draw) = (gl, models, skins, draw);
         Views = Array(models.Count, Wide, High);
         Faces = Array(models.Count, Wide / 2, High / 2);
 
-        uint colour = Flat(InternalFormat.Rgba8), face = Flat(InternalFormat.Rgba8), depth = Flat(InternalFormat.DepthComponent32f);
-        uint big = gl.GenFramebuffer(), small = gl.GenFramebuffer(), nothing = gl.GenVertexArray();
-        uint bake = Link(NatureGlsl.BakeVertex, NatureGlsl.BakeFragment), shrink = Link(Fullscreen, NatureGlsl.ShrinkFragment);
-        gl.BindFramebuffer(FramebufferTarget.Framebuffer, big);
-        gl.FramebufferTexture2D(FramebufferTarget.Framebuffer, FramebufferAttachment.ColorAttachment0, TextureTarget.Texture2D, colour, 0);
-        gl.FramebufferTexture2D(FramebufferTarget.Framebuffer, FramebufferAttachment.ColorAttachment1, TextureTarget.Texture2D, face, 0);
-        gl.FramebufferTexture2D(FramebufferTarget.Framebuffer, FramebufferAttachment.DepthAttachment, TextureTarget.Texture2D, depth, 0);
+        (_colour, _face, _depth) = (Flat(InternalFormat.Rgba8), Flat(InternalFormat.Rgba8), Flat(InternalFormat.DepthComponent32f));
+        (_big, _small, _nothing) = (gl.GenFramebuffer(), gl.GenFramebuffer(), gl.GenVertexArray());
+        (_bake, _shrink) = (Link(NatureGlsl.BakeVertex, NatureGlsl.BakeFragment), Link(Fullscreen, NatureGlsl.ShrinkFragment));
+        gl.BindFramebuffer(FramebufferTarget.Framebuffer, _big);
+        gl.FramebufferTexture2D(FramebufferTarget.Framebuffer, FramebufferAttachment.ColorAttachment0, TextureTarget.Texture2D, _colour, 0);
+        gl.FramebufferTexture2D(FramebufferTarget.Framebuffer, FramebufferAttachment.ColorAttachment1, TextureTarget.Texture2D, _face, 0);
+        gl.FramebufferTexture2D(FramebufferTarget.Framebuffer, FramebufferAttachment.DepthAttachment, TextureTarget.Texture2D, _depth, 0);
         gl.DrawBuffers(2, new[] { GLEnum.ColorAttachment0, GLEnum.ColorAttachment1 }.AsSpan());
+        gl.BindFramebuffer(FramebufferTarget.Framebuffer, 0);
+    }
 
+    /// <summary>
+    /// Takes the pictures of so many more models. All of them at once hold the card up for seconds. Changes the
+    /// bound framebuffer, program, vertex array and viewport.
+    /// </summary>
+    public void Take(int count)
+    {
+        if (Done) return;
+        GL gl = _gl;
+        (uint colour, uint face, uint big, uint small, uint nothing, uint bake, uint shrink) = (_colour, _face, _big, _small, _nothing, _bake, _shrink);
         gl.Disable(EnableCap.Blend);
         gl.Disable(EnableCap.CullFace);
-        for (int m = 0; m < models.Count; m++)
+        for (int to = Math.Min(_models.Count, _taken + count); _taken < to; _taken++)
         {
-            NatureModel model = models[m];
+            int m = _taken;
+            NatureModel model = _models[m];
             gl.BindFramebuffer(FramebufferTarget.Framebuffer, big);
             gl.UseProgram(bake);
             gl.ActiveTexture(TextureUnit.Texture0);
-            gl.BindTexture(TextureTarget.Texture2DArray, skins);
+            gl.BindTexture(TextureTarget.Texture2DArray, _skins);
             gl.Uniform1(gl.GetUniformLocation(bake, "plantSkins"), 0);
             gl.Uniform2(gl.GetUniformLocation(bake, "uBox"), model.Radius, model.Height);
             gl.Uniform1(gl.GetUniformLocation(bake, "uInset"), 1 - 2f * Pad / Frame);
@@ -81,7 +101,7 @@ internal sealed class NatureImpostors : IDisposable
                 {
                     gl.Viewport(t * Frame * Times, r * Frame * Times, Frame * Times, Frame * Times);
                     gl.Uniform2(gl.GetUniformLocation(bake, "uView"), t * 2 * MathF.PI / NatureGlsl.Turns, r * NatureGlsl.RiseStep);
-                    draw(m);
+                    _draw(m);
                 }
             }
             gl.ColorMask(true, true, true, true);
@@ -112,11 +132,17 @@ internal sealed class NatureImpostors : IDisposable
         gl.BindVertexArray(0);
         gl.BindFramebuffer(FramebufferTarget.Framebuffer, 0);
         gl.ClearColor(0, 0, 0, 0);
-        foreach (uint f in new[] { big, small }) gl.DeleteFramebuffer(f);
-        foreach (uint t in new[] { colour, face, depth }) gl.DeleteTexture(t);
-        gl.DeleteVertexArray(nothing);
-        gl.DeleteProgram(bake);
-        gl.DeleteProgram(shrink);
+        if (Done) PutAway();
+    }
+
+    /// <summary>What only the taking needs. Deleting twice does no harm.</summary>
+    private void PutAway()
+    {
+        foreach (uint f in new[] { _big, _small }) _gl.DeleteFramebuffer(f);
+        foreach (uint t in new[] { _colour, _face, _depth }) _gl.DeleteTexture(t);
+        _gl.DeleteVertexArray(_nothing);
+        _gl.DeleteProgram(_bake);
+        _gl.DeleteProgram(_shrink);
     }
 
     private const string Fullscreen = """
@@ -176,6 +202,7 @@ internal sealed class NatureImpostors : IDisposable
 
     public void Dispose()
     {
+        if (!Done) PutAway();
         _gl.DeleteTexture(Views);
         _gl.DeleteTexture(Faces);
     }

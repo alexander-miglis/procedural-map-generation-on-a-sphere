@@ -28,13 +28,13 @@ public sealed class TrafficScene
 
     private sealed record Company(Figure[] Figures, double Radius, double Speed, double HalfWidth, double Range);
 
-    private readonly record struct Traveller(Company Who, Trail.Journey Journey, float Hours);
+    private readonly record struct Traveller(Company Who, Trail.Journey Journey, float Hours, int Road = -1, int Number = 0);
 
     /// <summary>Everyone on one way. Most ways are out of sight, and are passed over in one step.</summary>
     private sealed record Crowd(Trail Trail, Vec3 Middle, double Radius, double Footing, List<Traveller> Travellers);
 
     /// <summary>A vessel under way on a trail.</summary>
-    private readonly record struct Sailer(Trail Trail, KitModel UnderWay, KitModel AtRest, double Stride, Trail.Journey Journey, bool AtSea, float Seed, float Length, float Beam);
+    private readonly record struct Sailer(Trail Trail, KitModel UnderWay, KitModel AtRest, double Stride, Trail.Journey Journey, bool AtSea, float Seed, float Length, float Beam, int Lane = -1, int Number = 0);
 
     /// <summary>A boat going round and round over a fishing ground.</summary>
     private readonly record struct Fisher(KitModel Model, Vec3 Center, double Level, double Radius, double Squash, double Speed, double Start, double Stride, bool AtSea, float Length, float Beam);
@@ -55,6 +55,9 @@ public sealed class TrafficScene
     private readonly List<(Vec3 Middle, double Level, double Radius, List<Beast> Beasts)> _herds = new();
     private readonly List<Fixture> _fixtures = new();
     private readonly List<Gates> _gates = new();
+    private readonly List<Hauler> _met = new();
+    /// <summary>Carts and ships near enough to be pointed at in the last frame.</summary>
+    public IReadOnlyList<Hauler> Met => _met;
     private Vec3[] _sailing = [];           // where each sailer is in this frame
 
     public string Census => $"{_crowds.Sum(c => c.Travellers.Count)} parties, {_sailers.Count} vessels under way, {_fishers.Count} fishing, "
@@ -68,6 +71,7 @@ public sealed class TrafficScene
     /// <param name="anyone">False for the locks alone, all of them shut.</param>
     public void Queue(KitRenderer kit, double seconds, Vec3 sun, bool anyone = true)
     {
+        _met.Clear();
         if (!anyone)
         {
             foreach (Gates g in _gates) kit.Add(g.Model, g.Place);
@@ -83,6 +87,8 @@ public sealed class TrafficScene
                 if (!Awake(crowd.Middle, sun, t.Hours) || !trail.Find(t.Journey, seconds, out Trail.Head head)) continue;
                 Trail.Spot front = trail.Look(head.Way * Math.Min(head.Along, head.End));
                 if (kit.Sees(front.At, front.Level + crowd.Footing, t.Who.Radius, 40) is var far && (far < 0 || far > t.Who.Range)) continue;
+                if (t.Road >= 0 && far < 700)
+                    _met.Add(new Hauler(front.At, front.Level + crowd.Footing, Math.Min(t.Who.Radius * 2, 7), 2.4, false, t.Road, t.Number, head.Way > 0));
                 foreach (Figure f in t.Who.Figures) Draw(kit, crowd, t, head, f);
             }
         }
@@ -95,6 +101,8 @@ public sealed class TrafficScene
             if (!v.Trail.Find(v.Journey, seconds, out Trail.Head head)) continue;
             Trail.Spot spot = v.Trail.Follow(v.Journey, head, 0, 0);
             _sailing[i] = spot.At;
+            if (v.Lane >= 0 && kit.Sees(spot.At, spot.Level, v.Length) is >= 0 and < 6000)
+                _met.Add(new Hauler(spot.At, spot.Level, v.Length * 0.8, v.Length * 0.9, true, v.Lane, v.Number, head.Way > 0));
             kit.Add(head.Moving ? v.UnderWay : v.AtRest, new KitPlace
             {
                 At = spot.At, Level = spot.Level, Forward = spot.Forward, Up = spot.At, Scale = 1, StretchX = 1, Tint = 0xFFFFFF,
@@ -212,7 +220,7 @@ public sealed class TrafficScene
         var scene = new TrafficScene();
         var casting = new Casting(kit);
         scene.OnTheRoads(casting, land, roads);
-        scene.InTheStreets(casting, land, plans);
+        scene.InTheStreets(casting, land, plans, roads);
         scene.AtPasture(casting, land, holdings);
         scene.OnInlandWater(casting, land, [.. roads, .. holdings.SelectMany(h => h.Byways)], canals, channels, lakes);
         scene.AtSea(casting, land, center, plans);
@@ -220,7 +228,7 @@ public sealed class TrafficScene
     }
 
     /// <summary>A realm's own colours, as its people and ships wear them.</summary>
-    private static RealmColours ColoursOf(SettledLand land, int realm)
+    internal static RealmColours ColoursOf(SettledLand land, int realm)
     {
         if (realm < 0 || realm >= land.People.Realms.Count) return RealmColours.FromSeed(realm);
         Realm r = land.People.Realms[realm];
@@ -327,9 +335,10 @@ public sealed class TrafficScene
         (PartyType.Travellers, 34), (PartyType.LoneRider, 11), (PartyType.OxCart, 17), (PartyType.PackTrain, 12), (PartyType.Pedlar, 8), (PartyType.Shepherd, 9), (PartyType.Drovers, 7)
     };
 
+    /// <summary>What drives and rides through a town. Those on foot live there: see <see cref="PeopleScene"/>.</summary>
     private static readonly (PartyType, double)[] InTown =
     {
-        (PartyType.Travellers, 74), (PartyType.Pedlar, 9), (PartyType.LoneRider, 5), (PartyType.PackTrain, 2), (PartyType.OxCart, 5), (PartyType.FarmWagon, 2), (PartyType.Pilgrims, 2), (PartyType.Patrol, 1)
+        (PartyType.LoneRider, 24), (PartyType.FarmWagon, 19), (PartyType.OxCart, 17), (PartyType.MerchantWagon, 15), (PartyType.Coach, 10), (PartyType.PackTrain, 11), (PartyType.Patrol, 4)
     };
 
     // ---------------------------------------------------------------- on land
@@ -354,6 +363,7 @@ public sealed class TrafficScene
             double nominal = (stages.Length - 1) * RoadStage;
             RealmColours colours = ColoursOf(land, land.People.Settlements[route.From].Realm);
             double half = road.First().HalfWidth;
+            Core.Society.TradeNetwork trade = Core.Society.TradeNetwork.Of(land);
 
             var pieces = road.OrderBy(r => r.Stretch).ToList();
             for (int i = 0; i < pieces.Count;)
@@ -369,7 +379,17 @@ public sealed class TrafficScene
                 for (int k = 0; k < count; k++)
                 {
                     double H(int c) => Geo.Hash(route.Id * 7919L + 13, k, c);
-                    Company who = cast.Party(Pick(H(1), route.Grade switch { RoadGrade.Highway => OnHighways, RoadGrade.Road => OnRoads, _ => OnTracks }), (int)(H(2) * 1e6), colours);
+                    PartyType type = Pick(H(1), route.Grade switch { RoadGrade.Highway => OnHighways, RoadGrade.Road => OnRoads, _ => OnTracks });
+                    // Those who trade go with what suits the goods.
+                    bool trades = type is PartyType.OxCart or PartyType.MerchantWagon or PartyType.PackTrain or PartyType.Drovers;
+                    if (trades)
+                        type = trade.CargoOn(route.Id, k, true).Carrier switch
+                        {
+                            Core.Society.Carrier.PackTrain => PartyType.PackTrain,
+                            Core.Society.Carrier.Drove => PartyType.Drovers,
+                            _ => type == PartyType.OxCart ? type : PartyType.MerchantWagon
+                        };
+                    Company who = cast.Party(type, (int)(H(2) * 1e6), colours);
                     // Slow ones by the verge, fast ones near the middle, so that who overtakes has room to.
                     double lane = half * (who.Speed < 1.2 ? 0.60 : who.Speed < 1.6 ? 0.45 : 0.24);
                     var journey = new Trail.Journey
@@ -378,7 +398,7 @@ public sealed class TrafficScene
                         Start = 0, Lane = lane, Turn = Math.Max(lane, who.Radius > 6 ? 3.6 : 0.8)
                     };
                     if (journey.To - journey.From < 200) continue;
-                    crowd.Add(new Traveller(who, journey with { Start = H(7) * journey.Round }, (float)H(8)));
+                    crowd.Add(new Traveller(who, journey with { Start = H(7) * journey.Round }, (float)H(8), trades ? route.Id : -1, k));
                 }
             }
 
@@ -424,99 +444,91 @@ public sealed class TrafficScene
                          Enumerable.Range(0, joints.Count).Select(i => (pieces[0].Stretch + i) * RoadStage).ToArray(), nominal) { Bridges = bridges, Gaps = gaps };
     }
 
-    private void InTheStreets(Casting cast, SettledLand land, IReadOnlyList<TownPlan> plans)
+    /// <summary>Ways narrower than this are left to people on foot, metres from the middle to the edge.</summary>
+    private const double Drivable = 2.1;
+
+    /// <summary>
+    /// Riders, carts and coaches between the gates, the market, the inns, the warehouses and the quays,
+    /// by whatever streets are wide enough.
+    /// </summary>
+    private void InTheStreets(Casting cast, SettledLand land, IReadOnlyList<TownPlan> plans, IReadOnlyList<Carriageway> roads)
     {
         foreach (TownPlan plan in plans)
         {
             Place place = plan.Place;
+            if (place.Kind == PlaceKind.Hamlet) continue;
             RealmColours colours = ColoursOf(land, place.Settlement?.Realm ?? 0);
-            double footing = land.Ground.At(place.Position, 60).HeightMeters;
-            double every = place.Kind switch { PlaceKind.Capital => 17, PlaceKind.City => 21, PlaceKind.Town => 32, _ => 60 };
-            foreach (var (street, id) in plan.Streets.Select((s, i) => (s, i)))
+            double footing = land.Ground.At(place.Position, 60).HeightMeters, reach = place.BuiltRadius * 1.4 + 150;
+            var wide = plan.Streets.Where(l => l.HalfWidth >= Drivable).Select(l => ((IReadOnlyList<Vec3>)l.Points, l.HalfWidth))
+                           .Concat(roads.Where(r => !r.Worn).Select(r => (Line: Within(r, place.Position, reach), r.HalfWidth)).Where(r => r.Line.Count > 1).Select(r => (r.Line, r.HalfWidth))).ToList();
+            if (wide.Count == 0) continue;
+            var ways = new WayGraph(place.Position, wide);
+
+            // Where there is something to fetch or bring.
+            var ends = new List<int>();
+            foreach (Placement p in plan.Buildings)
+                if (p.What is Structure.Gatehouse or Structure.Warehouse or Structure.Inn or Structure.MarketHall or Structure.Quay or Structure.TownHall or Structure.Palace or Structure.Watermill
+                    && ways.Nearest(p.At, 45) is { Node: >= 0 } near && !ends.Exists(e => Geo.Meters(ways.At(e), ways.At(near.Node)) < 30)) ends.Add(near.Node);
+            foreach (var (line, _) in wide)
+                foreach (Vec3 end in new[] { line[0], line[^1] })
+                    if (Geo.Meters(end, place.Position) > reach * 0.55 && ways.Nearest(end, 5) is { Node: >= 0 } out_ && !ends.Exists(e => Geo.Meters(ways.At(e), end) < 60)) ends.Add(out_.Node);
+            if (ends.Count < 2) continue;
+
+            int trips = Math.Clamp(place.Population / 260, 4, 120), driven = 0;
+            for (int id = 0; id < trips * 4 && driven < trips; id++)
             {
-                if (street.Points.Length < 2) continue;
-                Trail trail = Trail.Whole(street.Points, new double[street.Points.Length]);
-                if (trail.Length < 24) continue;
-                double busy = street.HalfWidth > 2.4 ? 1.7 : 1;
-                int count = (int)(trail.Length * busy / every + Geo.Hash(place.Seed, id, 1));
-                if (count == 0) continue;
+                double H(int c) => Geo.Hash(place.Seed * 31L + id, c, 77);
+                int from = ends[(int)(H(1) * ends.Count)], to = ends[(int)(H(2) * ends.Count)];
+                double apart = Geo.Meters(ways.At(from), ways.At(to));
+                if (apart < 90 || apart > 1400 || ways.Path(from, to) is not { Count: > 4 } path) continue;
+                Vec3[] line = Rounded(path.Select(ways.At).ToArray());
+                Trail trail = Trail.Whole(line, new double[line.Length]);
+                double half = path.Min(ways.HalfWidth);
                 List<Traveller> crowd = CrowdOn(trail, footing);
-                for (int k = 0; k < count; k++)
+                int many = 1 + (int)(trail.Length / 420 * H(3) + 0.5);
+                for (int k = 0; k < many; k++, driven++)
                 {
-                    double H(int c) => Geo.Hash(place.Seed * 31L + id, k, c + 10);
-                    PartyType type = Pick(H(1), InTown);
-                    if (type != PartyType.Travellers && (street.HalfWidth < 1.8 || trail.Length < 60)) type = PartyType.Travellers;
-                    Company who = cast.Party(type, (int)(H(2) * 1e6), colours);
-                    double lane = Math.Max(0.15, (street.HalfWidth - who.HalfWidth) * (0.25 + 0.7 * H(9)));
-                    double a = trail.Length * 0.45 * H(3), b = trail.Length * (1 - 0.45 * H(4));
+                    Company who = cast.Party(Pick(Geo.Hash(id, k, place.Seed), InTown), (int)(Geo.Hash(id, k, 5) * 1e6), colours);
+                    if (who.HalfWidth > half) who = cast.Party(PartyType.LoneRider, id, colours);
+                    double lane = Math.Max(0.1, (half - who.HalfWidth) * 0.6), speed = who.Speed * (0.8 + 0.2 * Geo.Hash(id, k, 6));
                     var journey = new Trail.Journey
                     {
-                        From = a, To = b, Speed = who.Speed * (0.85 + 0.25 * H(5)), Wait = 5 + 70 * H(6) * H(6), Start = 0,
-                        Lane = lane, Turn = who.Radius > 6 ? Math.Max(lane, 1.6) : lane
+                        From = trail.Length * 0.02, To = trail.Length * 0.98, Speed = speed, Wait = 25 + 150 * Geo.Hash(id, k, 7), Start = 0,
+                        Lane = lane, Turn = who.Radius > 6 ? Math.Max(lane, 1.8) : lane
                     };
-                    if (b - a < 12) continue;
-                    crowd.Add(new Traveller(who, journey with { Start = H(7) * journey.Round }, (float)H(8)));
+                    crowd.Add(new Traveller(who, journey with { Start = Geo.Hash(id, k, 8) * journey.Round }, (float)Geo.Hash(id, k, 9)));
                 }
             }
 
             foreach (Placement p in plan.Buildings)
             {
                 double H(int c) => Geo.Hash(p.Seed, (int)p.What, c + 40);
-                switch (p.What)
-                {
-                    case Structure.MarketStall:
-                        Stand(cast, colours, PersonType.Merchant, p, 0, -0.4, 0, H);
-                        for (int i = 0; i < 3; i++)
-                            if (H(20 + i) < 0.55)
-                                Stand(cast, colours, i == 1 ? PersonType.PeasantMan : PersonType.PeasantWoman, p, (i - 1) * 0.9, 1.9 + 0.5 * H(30 + i), Math.PI, H);
-                        break;
-                    case Structure.Well:
-                        for (int i = 0; i < 2; i++)
-                            if (H(20 + i) < 0.6) Stand(cast, colours, PersonType.PeasantWoman, p, i == 0 ? 1.7 : -1.5, 0.5 - i, i == 0 ? -Math.PI / 2 : Math.PI / 2, H);
-                        break;
-                    case Structure.Inn or Structure.Smithy or Structure.Church or Structure.MarketHall or Structure.Guildhall:
-                    {
-                        double front = Footprint.Of(p.What, p.Length).Depth / 2 + 1.6;
-                        for (int i = 0; i < 2; i++)
-                            if (H(20) < 0.7) Stand(cast, colours, H(25 + i) < 0.5 ? PersonType.PeasantMan : p.What == Structure.Church ? PersonType.Monk : PersonType.Merchant,
-                                                   p, i == 0 ? 0.1 : 1.1, front, i == 0 ? Math.PI / 2 : -Math.PI / 2, H);
-                        break;
-                    }
-                    case Structure.TownHall or Structure.College or Structure.Abbey or Structure.Cathedral:
-                    {
-                        double front = Footprint.Of(p.What, p.Length).Depth / 2 + 2.2;
-                        PersonType who = p.What == Structure.TownHall ? PersonType.Merchant : PersonType.Monk;
-                        for (int i = 0; i < 6; i++)
-                            if (H(20 + i) < 0.7) Stand(cast, colours, H(26 + i) < 0.65 ? who : PersonType.PeasantMan, p, (i / 2 - 1) * 4.5 + (i % 2 == 0 ? 0 : 1.1), front + 2.5 * H(32 + i / 2), i % 2 == 0 ? Math.PI / 2 : -Math.PI / 2, H);
-                        break;
-                    }
-                    case Structure.Fountain:
-                        for (int i = 0; i < 4; i++)
-                        {
-                            double round = Math.PI / 2 * i + H(24 + i);
-                            if (H(20 + i) < 0.6) Stand(cast, colours, i == 3 ? PersonType.PeasantMan : PersonType.PeasantWoman, p, 5.3 * Math.Sin(round), 5.3 * Math.Cos(round), Math.PI - round, H);
-                        }
-                        break;
-                    case Structure.Palace:
-                        for (int i = -1; i <= 1; i += 2) Stand(cast, colours, PersonType.Guard, p, i * 3.2, Footprint.Of(p.What, p.Length).Depth / 2 + 1.4, 0, H);
-                        break;
-                    case Structure.Gatehouse:
-                        for (int i = -1; i <= 1; i += 2) Stand(cast, colours, PersonType.Guard, p, i * 2.7, Footprint.Of(p.What, p.Length).Depth / 2 + 0.9, 0, H);
-                        break;
-                    case Structure.Crane:
-                        Stand(cast, colours, PersonType.Sailor, p, 2.2, 0.6, 0.4, H);
-                        break;
-                    case Structure.Jetty:
-                        for (int i = 0; i < 3; i++)
-                            if (H(20 + i) < 0.5) Stand(cast, colours, i == 2 ? PersonType.Merchant : PersonType.Sailor, p, 1.1 - i * 1.0, (H(30 + i) - 0.5) * p.Length * 0.8, i * 2.1, H, p.Level + JettyDeck);
-                        break;
-                }
+                if (p.What == Structure.Crane) Stand(cast, colours, PersonType.Sailor, p, 2.2, 0.6, 0.4, H);
             }
         }
     }
 
+    /// <summary>The part of a road that is inside or near a town.</summary>
+    private static IReadOnlyList<Vec3> Within(Carriageway road, Vec3 middle, double meters)
+    {
+        int first = Array.FindIndex(road.Points, p => Geo.Meters(p, middle) < meters), last = Array.FindLastIndex(road.Points, p => Geo.Meters(p, middle) < meters);
+        return first < 0 ? [] : road.Points[first..(last + 1)];
+    }
+
+    /// <summary>No team of horses turns on the spot: takes the corners off a line.</summary>
+    private static Vec3[] Rounded(Vec3[] line)
+    {
+        for (int pass = 0; pass < 2; pass++)
+        {
+            var next = (Vec3[])line.Clone();
+            for (int i = 1; i + 1 < line.Length; i++) next[i] = (line[i - 1] + line[i] * 2 + line[i + 1]).Normalized();
+            line = next;
+        }
+        return line;
+    }
+
     /// <summary>Planks of a jetty above the water.</summary>
-    private const double JettyDeck = 1.4;
+    internal const double JettyDeck = 1.4;
 
     /// <summary>Somebody on their feet beside a building; x is to its left and z in front of it.</summary>
     private void Stand(Casting cast, RealmColours colours, PersonType who, in Placement by, double x, double z, double turn, Func<int, double> roll, double? deck = null)
@@ -700,9 +712,16 @@ public sealed class TrafficScene
                 for (int k = 0; k < count; k++)
                 {
                     double H(int c) => Geo.Hash(route.Id * 104729L + 3, k, c + 80);
-                    VesselType type = H(1) switch { < 0.52 => VesselType.Cog, < 0.70 => VesselType.Carrack, < 0.84 => VesselType.Longship, _ => VesselType.FishingBoat };
+                    VesselType type = Core.Society.TradeNetwork.Of(land).CargoAtSea(route.Id, k, true).Carrier switch
+                    {
+                        Core.Society.Carrier.Carrack => VesselType.Carrack,
+                        Core.Society.Carrier.Longship => VesselType.Longship,
+                        Core.Society.Carrier.Coaster => VesselType.FishingBoat,
+                        _ => VesselType.Cog
+                    };
                     // Out and home by different sides, and no two in the same water.
                     Set(cast, trail, type, H(3) < 0.5 ? from : to, 60 + 420 * H(4), 70, 600 + 3000 * H(2), true, H);
+                    _sailers[^1] = _sailers[^1] with { Lane = lane.Key, Number = k };
                 }
             }
         }

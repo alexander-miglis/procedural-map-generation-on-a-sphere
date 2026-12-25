@@ -97,7 +97,9 @@ internal static class GroundGlsl
         }
 
         void groundCover(vec2 en, int lvl, float pixM, float bare, float broad, vec3 e2, vec3 n2,
-                         inout vec3 color, inout vec3 n, inout float hid) {
+                         inout vec3 color, inout vec3 n, inout float hid, out vec3 laidOn) {
+            // How much of it is bare earth, how much grows, and how much is stone.
+            laidOn = vec3(0.0);
             vec2 m = groundM(en), mx = dFdx(m), my = dFdy(m);
             if (lvl >= GROUND_LEVELS || uGroundOn < 0.5) return;
             vec2 uv = groundUv(en, lvl);
@@ -174,6 +176,8 @@ internal static class GroundGlsl
                 field *= 1.0 + 0.20 * patchy + 0.22 * grain;
                 color = mix(color, field, over * (1.0 - bare));
                 hid = max(hid, over * (1.0 - bare));
+                laidOn = (k == 15 || k == 16 ? vec3(0.0, 0.0, 1.0) : k == 4 || k == 14 || k == 17 || k == 19 ? vec3(1.0, 0.0, 0.0)
+                       : k == 11 || k == 13 ? vec3(0.7, 0.3, 0.0) : vec3(0.0, 1.0, 0.0)) * (over * (1.0 - bare));
             }
 
             // ---- roads ----
@@ -185,6 +189,7 @@ internal static class GroundGlsl
                 paved = mix(paved, COVER[14] * 0.85, 0.65 * smoothstep(0.08, 0.5, wear)) * (1.0 + 0.32 * wear + 0.15 * patchy);
                 color = mix(color, mix(worn, paved, way.y), ragged);
                 hid = max(hid, ragged);
+                laidOn = mix(laidOn, vec3(1.0 - way.y, 0.0, way.y), ragged);
             }
 
             // ---- river and lake beds, and the wet stones at the edge ----
@@ -304,7 +309,7 @@ internal static class GroundGlsl
             vec4 climate = sampleCube(fields, up);
             float temp = clamp(climate.b - lapse * (max(0.0, elev) - max(0.0, climate.r * 2.0 - 1.0)), 0.0, 1.0);
 
-            float light = ambientAt(up) + (1.0 - ambientAt(up)) * max(dot(up, sunWorld), 0.0) * mix(0.24, 1.0, sunny);
+            vec3 light = daylit(ambientAt(up), max(dot(up, sunWorld), 0.0) * mix(0.24, 1.0, sunny));
             // Rivers carry silt; still water is clearer and greener.
             float moving = smoothstep(0.05, 0.4, speed);
             vec3 body = mix(vec3(0.055, 0.150, 0.150), vec3(0.150, 0.165, 0.110), 0.65 * moving);
@@ -314,7 +319,7 @@ internal static class GroundGlsl
             body = mix(body, vec3(0.040, 0.036, 0.022), bog);
             murk = mix(murk, 3.2, bog);
             float alpha = (1.0 - exp(-deep * murk * (0.7 + 0.5 / max(facing, 0.25)))) * smoothstep(0.0, 0.05, deep);
-            vec3 lit = vec3(light) + moonLight(up, up);
+            vec3 lit = light + moonLight(up, up);
 
             float fres = 0.02 + 0.98 * pow(1.0 - max(dot(-view, n), 0.0), 5.0);
             vec3 mirrored = reflect(view, n);

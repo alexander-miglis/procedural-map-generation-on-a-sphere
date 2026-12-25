@@ -1,4 +1,9 @@
 GPU (AMD Radeon RX 9070 XT)
 GPU accelerated: True
-120 000 regions at 1280x720: 0,9 ms/frame (1102 fps)
-frame saved: C:\Users\alexa\AppData\Local\Temp\claude\c--Users-alexa-source-repos-procedural-map-generation-on-a-sphere\ec714152-7f3d-4e92-a27b-65949b61ba3a\scratchpad\current\surface-cubeedge.png
+120 000 regions at 1280x720: 6,7 ms/frame (148 fps)
+gpuElevation 0,018033018335700035 octaveCap 12,903716560799191
+ground: land 0, ways 331, fields 196, towns 0, camps 0, swamps 17, shapes 13, models 0, traffic 0, people 0, lights 0 ms; 0 plans, 68 things built, 1721 works, 4 patches; 0 parties, 0 vessels under way, 0 fishing, 0 ferries, 0 cattle and sheep, 0 standing or moored; drawn 0 of them, 0 k triangles, queued in 0,0 ms; nature: 2138 tiles sown in 32393 ms of one processor, 2479508 plants, drawn 0 models of 0 k triangles and 198725 pictures, picked in 0,3 ms, handed over in 0,4 ms
+gpu ms: ground 1,7, foam 0,0, sky maps 0,0, shadows 1,0, sky 0,0, terrain 2,3, caves 0,0, buildings 0,0, people 0,0, plants 0,5, rivers 0,1, cave water 0,0, sea 0,2, vapour 0,0
+moonTexture ok
+rockTextures ok
+frame saved: surface-cubeedge.png

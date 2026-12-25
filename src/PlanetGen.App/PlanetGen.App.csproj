@@ -45,6 +45,11 @@
     </Content>
   </ItemGroup>
   <ItemGroup>
+    <!-- Bodies, faces, hair and clothes of the people, made by tools/prep-people.py. In git: see assets/README.md. -->
+    <Content Include="$(MSBuildThisFileDirectory)..\..\assets\people\**">
+      <Link>assets\people\%(Filename)%(Extension)</Link>
+      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+    </Content>
     <!-- Photographed rock surfaces (Poly Haven, CC0), one albedo and one normal+height image per rock
          type, with their manifest. In git: see assets/README.md. -->
     <Content Include="$(MSBuildThisFileDirectory)..\..\assets\rock\**">

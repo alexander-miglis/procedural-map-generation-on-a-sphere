@@ -1,5 +1,6 @@
 using PlanetGen.Core.Landscape;
 using PlanetGen.Core.Maths;
+using PlanetGen.Core.Society;
 using PlanetGen.Rendering;
 using PlanetGen.Rendering.Caves;
 
@@ -15,6 +16,9 @@ public sealed partial class MainForm
     private int _sightsToken;
     private readonly HashSet<long> _cavesShown = new();
     private bool _seekingCave;
+    private readonly HashSet<long> _ruinsShown = new();
+    private bool _tellingRuin;
+    private int _ruinToken;
 
     private void BuildPlaces(ControlPanel p)
     {
@@ -22,7 +26,7 @@ public sealed partial class MainForm
         p.Choice("Show me", () => _sightKind, v => _sightKind = v, ListSights);
         _sightList = p.Picker(GoToChosen);
         p.Buttons(("Go", GoToChosen), ("Next", () => Step(1)), ("Anywhere", () => Step(Random.Shared.Next(1, 200))));
-        p.Buttons(("Next cave", () => SeekCave(null)), ("Sea cave", () => SeekCave(CaveKind.SeaCave)));
+        p.Buttons(("Next cave", () => SeekCave(null)), ("Sea cave", () => SeekCave(CaveKind.SeaCave)), ("Next ruin", SeekRuin));
         p.Buttons(("Morning", () => SetLocalHour(9)), ("Evening", () => SetLocalHour(18.2)), ("Night", () => SetLocalHour(22)));
         p.Check("Towns, roads, farms and rivers", () => _renderOptions.ShowWorkedLand, v => _renderOptions.ShowWorkedLand = v, InvalidateRender);
         p.Check("People, carts and ships", () => _renderOptions.ShowTraffic, v => _renderOptions.ShowTraffic = v, InvalidateRender);
@@ -36,11 +40,12 @@ public sealed partial class MainForm
         _sights = null;
         ListSights();
         RenderOptions options = _renderOptions.Clone();
-        Task.Run(() =>
+        // After the maps: those hold up the first picture, this only a list.
+        (_sheets as Task ?? Task.CompletedTask).ContinueWith(_ =>
         {
             SettledLand land = Inhabitants.LandFor(planet, options);
             return (land, Gazetteer.Of(planet, land));
-        }).ContinueWith(task =>
+        }, TaskScheduler.Default).ContinueWith(task =>
         {
             if (IsDisposed || !IsHandleCreated) return;
             BeginInvoke(() =>
@@ -100,8 +105,10 @@ public sealed partial class MainForm
     /// </summary>
     private async void SeekCave(CaveKind? kind)
     {
-        if (_seekingCave || _planet is not { } planet) return;
+        if ((_seekingCave && !_tellingRuin) || _planet is not { } planet) return;
         _seekingCave = true;
+        _tellingRuin = false;
+        _ruinToken++;
         try
         {
             if (_renderOptions.Projection != ProjectionKind.Surface)
@@ -150,21 +157,89 @@ public sealed partial class MainForm
         }
     }
 
+    /// <summary>Goes to the nearest ruin not shown yet, and says for a while what it is.</summary>
+    private async void SeekRuin()
+    {
+        if ((_seekingCave && !_tellingRuin) || _planet is not { } planet) return;
+        int token = ++_ruinToken;
+        // The line at the bottom is ours for as long as this is set.
+        _seekingCave = true;
+        _tellingRuin = false;
+        try
+        {
+            _status.Text = "Asking after ruins...";
+            RenderOptions options = _renderOptions.Clone();
+            Vec3 here = Vec3.FromLatLon(options.CameraLatitude * Math.PI / 180, options.CameraLongitude * Math.PI / 180);
+            var (site, view) = await Task.Run(() =>
+            {
+                SettledLand land = Inhabitants.LandFor(planet, options);
+                if (land.Ruins.Nearest(here, r => !_ruinsShown.Contains(r.Id)) is not { } ruin) return ((RuinSite?)null, default(Vantage));
+                // From before the gate, a little to one side, and high enough to see over the wall.
+                double away = ruin.Extent * 1.5 + 40;
+                return (ruin, Gazetteer.From(new Sight(SightKind.Towns, ruin.Name, ruin.Note, ruin.At, ruin.Facing + 0.35, away, 3 + away * 0.2, 5), land.Ground));
+            });
+            if (IsDisposed || !ReferenceEquals(planet, _planet)) return;
+            _tellingRuin = true;
+            if (site == null) _status.Text = "No more ruins near here.";
+            else
+            {
+                _ruinsShown.Add(site.Id);
+                _renderOptions.Projection = ProjectionKind.Surface;
+                _renderOptions.ShowWorkedLand = true;
+                TravelTo(view.Latitude, view.Longitude);
+                (_renderOptions.HeadingDegrees, _renderOptions.PitchDegrees) = (view.Heading, view.Pitch);
+                _renderOptions.EyeHeightMeters = Math.Clamp(view.Eye, 2, 50_000);
+                _panel.RefreshAll();
+                InvalidateRender();
+                _status.Text = $"{site.Name}: {site.Note}";
+            }
+            await Task.Delay(8000);
+        }
+        catch (Exception e)
+        {
+            _tellingRuin = true;
+            _status.Text = "No ruins: " + e.GetBaseException().Message;
+            await Task.Delay(2500);
+        }
+        finally
+        {
+            // Unless the next one has been asked for in the meantime.
+            if (token == _ruinToken)
+            {
+                _tellingRuin = _seekingCave = false;
+                if (!IsDisposed) UpdateStatus();
+            }
+        }
+    }
+
     /// <summary>
     /// Puts the camera somewhere else at the same time of day. With the clock left alone, half of all
     /// journeys would end in the dark.
     /// </summary>
     private void TravelTo(double latitude, double longitude)
     {
-        double clock = _renderOptions.ClockHours + (_renderOptions.CameraLongitude - longitude) / 15;
-        _renderOptions.ClockHours = clock - Math.Floor(clock / 24) * 24;
+        _renderOptions.WindClock((_renderOptions.CameraLongitude - longitude) / 15);
         (_renderOptions.CameraLatitude, _renderOptions.CameraLongitude) = (latitude, longitude);
+    }
+
+    private WorldTime Now => WorldTime.Of(_renderOptions.ClockDay, _renderOptions.ClockHours, _renderOptions.ClockSpeed);
+
+    /// <summary>The point under the camera.</summary>
+    private Vec3 Under => Vec3.FromLatLon(_renderOptions.CameraLatitude * Math.PI / 180, _renderOptions.CameraLongitude * Math.PI / 180);
+
+    /// <summary>What the clock and the calendar say where the camera is.</summary>
+    private string LocalTime()
+    {
+        double local = Now.Local(Under), hour = WorldTime.HourOf(local);
+        // The northern year begins with spring; the southern one is half a year out.
+        double year = _renderOptions.Season + (_renderOptions.CameraLatitude < 0 ? 0.5 : 0);
+        string season = Math.Abs(_renderOptions.CameraLatitude) < 15 ? "" : ", " + new[] { "spring", "summer", "autumn", "winter" }[(int)(year * 4) % 4];
+        return $"{WorldTime.WeekdayOf(WorldTime.DayOf(local))} {(int)hour:00}:{(int)(hour % 1 * 60):00}{season}";
     }
 
     private void SetLocalHour(double hour)
     {
-        double clock = hour - _renderOptions.CameraLongitude / 15;
-        _renderOptions.ClockHours = clock - Math.Floor(clock / 24) * 24;
+        _renderOptions.WindClock(hour - WorldTime.HourOf(Now.Local(Under)));
         _renderOptions.SunFromClock = true;
         _panel.RefreshAll();
         InvalidateRender();

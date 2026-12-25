@@ -839,7 +839,8 @@ public static partial class Architecture
             Barrel(m, bx, 0, bz, 0.29f, 0.8f, oak);
             m.Lathe(KitMaterial.Straw, Rgb(0.85f, 0.75f, 0.62f), hw - 0.4f, -hd + 0.45f, 10, [new(0.2f, 0), new(0.28f, 0.34f), new(0.25f, 0.34f), new(0.2f, 0.2f), new(0.01f, 0.24f)]);
         }
-        m.Anchor("torch", new(0, high - 0.35f, hd - 0.2f), Vector3.UnitZ);
+        // A light on the post by the front corner, clear of the cloth.
+        m.Anchor("torch", new(hw + 0.10f, back - 0.50f, hd - 0.02f), Vector3.UnitZ);
         m.Mesh.Footprint = new(hw, hd);
         return m.Mesh;
     }

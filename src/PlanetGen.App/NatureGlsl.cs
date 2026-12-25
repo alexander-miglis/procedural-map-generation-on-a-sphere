@@ -145,7 +145,7 @@ internal static class NatureGlsl
             float sun = (1.0 - ambient) * max(facing, 0.0) * lit * (0.62 + 0.78 * open);
             vec3 c = albedo * (sky * vec3(0.94, 1.0, 1.08) + sun * vec3(1.10, 1.04, 0.92) * daylightAt(camPos) + moon * open);
             // Leaves let light through, and it comes out yellower.
-            return c + albedo * vec3(1.05, 1.15, 0.45) * (behind * lit * open * 0.55 * daylightAt(camPos));
+            return 1.09 * (c + albedo * vec3(1.05, 1.15, 0.45) * (behind * lit * open * 0.60 * daylightAt(camPos)));
         }
         """;
 
@@ -280,7 +280,7 @@ internal static class NatureGlsl
             albedo = mix(albedo, vec3(0.90, 0.93, 0.97), vSkin.z * smoothstep(0.12, 0.78, skyward + 0.3 * (open - 0.6)));
             float lit = natureShadow(vRel, vUp + sunWorld);
             float facing = (dot(n, sunWorld) + wrap) / (1.0 + wrap);
-            vec3 c = natureLight(albedo, facing, skyward, open, lit, ambientAt(vUp), behind, moonLight(n, vUp));
+            vec3 c = natureLight(albedo, facing, skyward, open, lit, ambientAt(vUp), behind, moonLight(n, vUp) + fireLight(vRel * 6371000.0, n, vUp));
             fragColor = vec4(mix(c, vAir, vFog), 1.0);
         }
         """;
@@ -597,7 +597,20 @@ internal static class NatureGlsl
 
         uniform vec2 uCanopy;       // metres over which the drawn trees hand over to the painted ones
 
-        void natureFloor(vec2 en, int lvl, float distM, float acrossM, float pixM, float bare, vec3 up, vec3 e2, vec3 n2, inout vec3 color, inout vec3 n, inout float hid) {
+        /// Leaves lying about, one to a cell and not in every one: how much of a leaf is here, and which leaf.
+        vec2 fallen(vec2 m, float cell, float share, float blur) {
+            vec2 p = m / cell;
+            ivec2 i = ivec2(floor(p));
+            float own = ghash(i), turn = 6.2831853 * ghash(i + ivec2(37, 11));
+            if (own > share) return vec2(0.0);
+            vec2 d = p - vec2(i) - 0.5 - 0.22 * (vec2(ghash(i + ivec2(5, 71)), ghash(i + ivec2(83, 3))) - 0.5);
+            d = vec2(d.x * cos(turn) + d.y * sin(turn), d.y * cos(turn) - d.x * sin(turn));
+            // Pointed at both ends, and darker along the rib.
+            float half_ = 0.19 * (1.0 - 6.6 * d.x * d.x), edge = blur / cell;
+            return vec2((1.0 - smoothstep(half_ - edge, half_ + edge, abs(d.y))) * (0.72 + 0.28 * smoothstep(0.0, 0.05, abs(d.y))), fract(own * 57.31));
+        }
+
+        void natureFloor(vec2 en, int lvl, float distM, float acrossM, float pixM, float bare, vec3 up, vec3 e2, vec3 n2, inout vec3 color, inout vec3 n, inout float hid, inout vec3 laidOn) {
             vec4 w = natureAt(en, lvl);
             if (w.r < 0.004 && w.b < 0.004) {
                 w.r = 0.0;
@@ -617,11 +630,20 @@ internal static class NatureGlsl
                 vec3 moss = mix(vec3(0.30, 0.36, 0.12), vec3(0.235, 0.31, 0.105), max(conifer, jungle));
                 float moss_ = smoothstep(0.42, 0.66, patch_ + 0.10 * grain);
                 vec3 ground = mix(litter, moss, moss_) * (1.0 + 0.55 * grain);
-                // Single leaves and needles, light and dark.
-                float leaf = (smoothstep(0.60, 0.66, gwave(m / 0.052).x) - smoothstep(0.62, 0.70, gwave(m / 0.067 + 17.0).x)) * (1.0 - smoothstep(0.006, 0.030, pixM));
-                ground *= 1.0 + (0.55 - 0.35 * moss_) * leaf;
+                // Single leaves, from last year's to this week's. Under conifers there are only needles.
+                float close = (1.0 - smoothstep(0.008, 0.030, acrossM)) * (1.0 - 0.85 * conifer);
+                if (close > 0.01) {
+                    float many = 0.75 - 0.5 * moss_;
+                    for (int i = 0; i < 3; i++) {
+                        float cell = 0.085 - 0.017 * float(i);
+                        vec2 leaf = fallen(mat2(0.80, 0.60, -0.60, 0.80) * m * (1.0 + 0.11 * float(i)) + 3.7 * float(i), cell, many, 0.7 * acrossM);
+                        vec3 dry = mix(vec3(0.27, 0.17, 0.09), mix(vec3(0.50, 0.35, 0.17), vec3(0.47, 0.25, 0.10), fract(leaf.y * 9.7)), leaf.y);
+                        ground = mix(ground, dry * mix(1.0, 0.75, jungle), 0.85 * leaf.x * close);
+                    }
+                }
                 color = mix(color, ground, 0.88 * wood);
                 hid = max(hid, 0.88 * wood);
+                laidOn = mix(laidOn, vec3(0.0, 1.0, 0.0), 0.88 * wood);
                 // Beyond the shadow maps the trees still keep the light off it.
                 color *= 1.0 - 0.42 * wood * smoothstep(550.0, 1000.0, distM);
             }

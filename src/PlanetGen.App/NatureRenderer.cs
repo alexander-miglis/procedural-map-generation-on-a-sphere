@@ -136,7 +136,7 @@ internal sealed class NatureRenderer : IDisposable
 
     private static List<float>[] Lists() => Enumerable.Range(0, Plants.Models).Select(_ => new List<float>()).ToArray();
 
-    public bool Ready => _pictures != null;
+    public bool Ready => _pictures is { Done: true };
 
     /// <summary>Plants given to the graphics card in the last frame.</summary>
     public int Drawn => _models + _pictureCount;
@@ -270,15 +270,12 @@ internal sealed class NatureRenderer : IDisposable
     // ---------------------------------------------------------------- every frame
 
     /// <summary>
-    /// Sees to it that the country around the camera is sown, and picks what to draw. Changes the bound
-    /// framebuffer, program and viewport the first time.
+    /// Gets the plants themselves ready, a little every frame, which can be done long before anybody knows where
+    /// they grow. Changes the bound framebuffer, program and viewport until <see cref="Ready"/>.
     /// </summary>
-    /// <param name="land">What <paramref name="worked"/> belongs to: another one means another planet or other settings.</param>
-    /// <param name="wait">Whether to finish everything before returning, for pictures that must not depend on timing.</param>
-    public void Update(object land, SurfaceQuery surface, WorkedLand worked, Vec3 camera, double eyeLevel, double eyeMeters, Vec3 forward, Vec3 right, Vec3 up,
-                       double tanHalf, double aspect, Vec3 forwardFlat, Vec3 sun, bool wait)
+    public void Prepare(bool wait)
     {
-        if (Error != null) return;
+        if (Error != null || Ready) return;
         try
         {
             if (_goods == null)
@@ -287,8 +284,19 @@ internal sealed class NatureRenderer : IDisposable
                 if (!_making.IsCompleted) return;
                 Unpack(_making.Result);
             }
+            else _pictures!.Take(1);
+            if (wait) _pictures!.Take(int.MaxValue / 2);
         }
-        catch (Exception ex) { Error = (ex.InnerException ?? ex).Message; return; }
+        catch (Exception ex) { Error = (ex.InnerException ?? ex).Message; }
+    }
+
+    /// <summary>Sees to it that the country around the camera is sown, and picks what to draw.</summary>
+    /// <param name="land">What <paramref name="worked"/> belongs to: another one means another planet or other settings.</param>
+    /// <param name="wait">Whether to finish everything before returning, for pictures that must not depend on timing.</param>
+    public void Update(object land, SurfaceQuery surface, WorkedLand worked, Vec3 camera, double eyeLevel, double eyeMeters, Vec3 forward, Vec3 right, Vec3 up,
+                       double tanHalf, double aspect, Vec3 forwardFlat, Vec3 sun, bool wait)
+    {
+        if (Error != null || !Ready) return;
 
         _frame++;
         (_camera, _eyeLevel, _forward, _right, _up) = (camera, eyeLevel, forward, right, up);

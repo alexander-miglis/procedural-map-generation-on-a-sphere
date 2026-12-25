@@ -154,7 +154,7 @@ internal sealed partial class TownDraft
             k = (k % n + n) % n;
             return _rim.Point(k) - _rim.Outward(k) * (_rim.Wet[k] ? QuayRoom : 8.5);
         }
-        bool Good(P2 p) => _rim.Room(p) > 5 && !_site.Wet(p, 7) && (_castle == null || !_castle.Box.Grown(14).Contains(p));
+        bool Good(P2 p) => _rim.Room(p) > 5 && !_site.Wet(p, 7) && !Steep(p) && (_castle == null || !_castle.Box.Grown(14).Contains(p));
 
         // Runs of one sort, starting where the sort changes.
         int start = 0;
@@ -431,7 +431,12 @@ internal sealed partial class TownDraft
 
     /// <summary>Ground of the town where a street could run.</summary>
     private bool Settled(P2 p, double fromWater)
-        => _rim.Room(p) > (_walled ? 14 : 4) && _growth.Cost(p) <= _reach * 1.3 && !_site.Wet(p, fromWater) && !Taken(p, 6);
+        => _rim.Room(p) > (_walled ? 14 : 4) && _growth.Cost(p) <= _reach * 1.3 && !_site.Wet(p, fromWater) && !Taken(p, 6) && !Steep(p);
+
+    /// <summary>Climb, in metres per metre, that nobody lays a street up or builds a house on.</summary>
+    internal const double TooSteep = 0.40;
+
+    private bool Steep(P2 p) => _site.Slope(p, design: false).Length > TooSteep;
 
     private bool Taken(P2 p, double margin)
     {

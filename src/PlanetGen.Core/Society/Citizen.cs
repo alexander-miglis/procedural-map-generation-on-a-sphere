@@ -29,6 +29,9 @@ public sealed class Spot
     public string Name = "";
 }
 
+/// <summary>How somebody comes by their bread, which decides what their days look like.</summary>
+internal enum Living : byte { House, Bench, Forge, Stall, Desk, Field, Haul, Quay, Inn, Altar, Cloister, School, Play, Rest, Leisure, Gate, Patrol, Beg, Steal, Play4Pay }
+
 /// <summary>One of the people of a place, who lives there, works there and is the same person tomorrow.</summary>
 public sealed class Citizen
 {
@@ -41,19 +44,21 @@ public sealed class Citizen
     public required Temper Temper;
     /// <summary>Where they sleep and where they work; for many the same door.</summary>
     public required Spot House, Work;
-    public Spot? Tavern, Church;
-    /// <summary>For guards: which pair, and which of its shifts. For others -1.</summary>
-    public int Patrol = -1, Shift;
-    /// <summary>Lives by stealing, whatever they say they do.</summary>
-    public bool Thief;
+    public Spot? Tavern, Church, Bench, Front;
+    /// <summary>The well they draw from, or -1, and which of its users they are.</summary>
+    internal int Well = -1, WellTurn, MarketTurn = -1;
+    /// <summary>For guards: which pair or gate, which of the two, and which of its shifts. For others -1.</summary>
+    public int Patrol = -1, Shift, Side;
+    /// <summary>Those they stand and talk with, and where in the round they stand.</summary>
+    internal int Circle = -1, Seat;
     /// <summary>What they do for a living, in words.</summary>
     public string Trade = "";
+    internal Living Living;
 
+    /// <summary>Lives by stealing, whatever they say they do.</summary>
+    public bool Thief => Living == Living.Steal;
+    public bool Homeless => Living == Living.Beg;
     public bool Is(Temper what) => (Temper & what) != 0;
-
-    // ---- where they are in their day, kept by the town ----
-    internal List<Leg> Day = null!;
-    internal int DayNumber = int.MinValue, Now = -1, OutAt = -1;
 }
 
 /// <summary>
@@ -61,17 +66,9 @@ public sealed class Citizen
 /// They are at it from <see cref="Arrive"/> until the next leg departs. Hours are local, from the first
 /// midnight.
 /// </summary>
-internal sealed class Leg
-{
-    public required double Depart, Arrive;
-    public required Spot From, To;
-    public Doing Going = Doing.Walk, Then = Doing.Stand;
-    /// <summary>Metres right of the middle of the way, or NaN for wherever they usually walk.</summary>
-    public double Lane = double.NaN;
-    /// <summary>What they are about, for telling.</summary>
-    public string Why = "";
-    public WalkRoute? Route;
-}
+/// <param name="Lane">Metres right of the middle of the way.</param>
+/// <param name="Why">What they are about, for telling.</param>
+internal readonly record struct Leg(double Depart, double Arrive, Spot From, Spot To, Doing Going, Doing Then, float Lane, string Why);
 
 /// <summary>A way through the streets, as a line to be walked along.</summary>
 internal sealed class WalkRoute
