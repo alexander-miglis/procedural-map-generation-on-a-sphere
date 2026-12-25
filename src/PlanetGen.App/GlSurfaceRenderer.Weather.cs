@@ -16,7 +16,8 @@ public sealed partial class GlSurfaceRenderer
     /// <summary>Clouds are soft: beyond so many pixels across, more of them show nothing new.</summary>
     private static int CloudsAcross(RenderQuality quality) => quality switch { RenderQuality.Fast => 720, RenderQuality.Balanced => 1000, _ => 1400 };
 
-    private static readonly double[] CloudTiles = { 7300, 1310, 61000, 610000 };   // TILE in WeatherGlsl
+    private static readonly double[] CloudTiles = { 7300, 1310, 61000, 610000, 2900000, 47000, 13000 };   // TILE and WIDE in WeatherGlsl
+    private static readonly int[] CloudTurns = { 2, 0, 1, 2, 3, 3, 1 };                                      // how often each is turned by TURN
 
     private readonly WeatherScene _weather = new();
     private WeatherMap? _weatherMap;
@@ -194,15 +195,17 @@ public sealed partial class GlSurfaceRenderer
     private void CloudUniforms(GlProgram p, RenderOptions options, Vec3 position, Vec3 east, Vec3 north, double eyeLevel)
     {
         Vec3 eye = position * (PlanetRadiusMeters + eyeLevel) - _weather.Drift;
-        Span<float> at = stackalloc float[12];
-        for (int i = 0; i < 4; i++)
+        Span<float> at = stackalloc float[3 * CloudTiles.Length];
+        for (int i = 0; i < CloudTiles.Length; i++)
         {
             Vec3 q = eye * (1 / CloudTiles[i]);
+            for (int k = 0; k < CloudTurns[i]; k++)
+                q = new Vec3(0.36 * q.X - 0.80 * q.Y + 0.48 * q.Z, 0.48 * q.X + 0.60 * q.Y + 0.64 * q.Z, -0.80 * q.X + 0.60 * q.Z);
             at[i * 3] = (float)(q.X - Math.Floor(q.X));
             at[i * 3 + 1] = (float)(q.Y - Math.Floor(q.Y));
             at[i * 3 + 2] = (float)(q.Z - Math.Floor(q.Z));
         }
-        _gl.Uniform3(p.L("uNoiseAt"), 4u, at);
+        _gl.Uniform3(p.L("uNoiseAt"), (uint)CloudTiles.Length, at);
         p.SetFloat("uCloudLift", (float)(_weather.Lift / PlanetRadiusMeters));
         p.SetFloat("uClouds", options.Quality switch { RenderQuality.Fast => 26f, RenderQuality.Balanced => 38f, _ => 56f });
         p.SetVec3("uFallLean", (east * _weather.Fall.X + north * _weather.Fall.Y) * (1 / -_weather.Fall.Z));
@@ -254,7 +257,8 @@ public sealed partial class GlSurfaceRenderer
 
         // ---- clouds, small, then laid over the picture ----
         _clock?.Mark("clouds");
-        int small = Math.Max(2, (int)Math.Ceiling(rw / (double)CloudsAcross(options.Quality))), cw = Math.Max(rw / small, 1), ch = Math.Max(rh / small, 1);
+        // From space there is no walk through them, so they can be had finer.
+        int across = CloudsAcross(options.Quality) * (eyeLevel > 50_000 ? 2 : 1), small = Math.Max(eyeLevel > 50_000 ? 1 : 2, (int)Math.Ceiling(rw / (double)across)), cw = Math.Max(rw / small, 1), ch = Math.Max(rh / small, 1);
         if (cw != _cloudWidth || ch != _cloudHeight)
         {
             if (_cloudFbo != 0) { _gl.DeleteFramebuffer(_cloudFbo); _gl.DeleteTexture(_cloudTex); _gl.DeleteTexture(_placeTex); }

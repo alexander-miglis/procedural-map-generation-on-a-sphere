@@ -20,6 +20,7 @@ public static class WeatherGlsl
         uniform samplerCube weatherMap;
         uniform vec4 uAsked;          // weather asked for by hand, and how far it overrules the map
         uniform float uAskedShare;
+        const float LOW_M = 13000.0, HIGH_M = 30000.0;   // eye heights between which clouds turn from bodies into the view from space
 
         /// The weather over a place: x cover, y depth of the clouds, z damp, w frozen. See Sky.cs.
         /// The upper half of the map's last channel is the snow of a winter, which stays between showers.
@@ -68,8 +69,8 @@ public static class WeatherGlsl
             float edge = max(abs(at.x), abs(at.y));
             float near = edge < 1.0 ? textureLod(cloudShade, at * 0.5 + 0.5, 0.0).r : 1.0;
             float through = edge < 0.8 ? near : mix(near, 1.0 - 0.7 * weatherAt(normalize(camPos + m / 6371000.0)).x, smoothstep(0.8, 1.0, edge));
-            // Above the clouds nothing is in the way.
-            return mix(through, 1.0, smoothstep(uShadeBox.z, uShadeBox.w, over));
+            // Above the clouds nothing is in the way. Seen from space they bring their shadows with them: see fromSpace.
+            return mix(through, 1.0, max(smoothstep(uShadeBox.z, uShadeBox.w, over), smoothstep(LOW_M, HIGH_M, -uShadeBox.y * 6371000.0)));
         }
 
         /// The same for shading. Under a closed sky the light still has a side it comes from, or the
@@ -107,13 +108,17 @@ public static class WeatherGlsl
     public const string Clouds = """
 
         uniform sampler3D cloudNoise;   // r billows, g and b finer ones, a a smooth field
-        uniform vec3 uNoiseAt[4];       // the eye's place in each copy of the noise, drift included
+        uniform vec3 uNoiseAt[7];       // the eye's place in each copy of the noise, drift included
         uniform float uCloudLift;       // clouds stand clear of the ground the eye is on, radii
         uniform vec4 uBolt;             // a flash: where from the eye, in radii, and how bright
         uniform float uClouds;          // steps through the layer
         uniform vec3 uFallLean;         // how far the wind carries rain for every metre it falls
         const float RM = 6371000.0;
         const vec4 TILE = vec4(7300.0, 1310.0, 61000.0, 610000.0);   // metres a copy of the noise covers
+        const vec3 WIDE = vec3(2900000.0, 47000.0, 13000.0);         // and the last three: whole weather systems, and ice
+        // Copies lie turned against one another. Cut along its grain a copy shows that it repeats; now no
+        // place on the planet cuts more than one of them that way. As CloudTurns in GlSurfaceRenderer.Weather.cs.
+        const mat3 TURN = mat3(0.36, 0.48, -0.80, -0.80, 0.60, 0.0, 0.48, 0.64, 0.60), TURN2 = TURN * TURN, TURN3 = TURN2 * TURN;
 
         float groundUnder(vec3 up) { return max(sampleCube(fields, up).r * 2.0 - 1.0, 0.0) * heightScale + uCloudLift; }
         float footOf(vec4 s) { return mix(2000.0, 850.0, smoothstep(0.25, 0.75, s.y)) / RM; }
@@ -136,26 +141,37 @@ public static class WeatherGlsl
             return x / (1.0 + sqrt(max(1.0 + x, 0.0)));
         }
 
-        /// Cover with its unevenness: flocks, banks of cloud and clearings.
+        float grainOf(float foot, float tile) { return log2(max(foot / tile * 128.0, 1.0)); }
+
+        /// Where the wind has carried the air over a place from: this stirs banks of cloud into whorls and wisps.
+        /// w is the unevenness of whole weather systems, 0..1.
+        vec4 stirred(vec3 m, float foot) {
+            vec4 n = textureLod(cloudNoise, uNoiseAt[4] + TURN3 * m / WIDE.x, max(grainOf(foot, WIDE.x), 1.0));
+            return vec4(m + (n.rgb - 0.5) * 230000.0, n.a);
+        }
+
+        /// Cover with its unevenness: flocks, banks of cloud and clearings. The wider, the more it counts:
+        /// were all alike, the sky would be speckled from here to the horizon.
         float coverAt(vec4 s, vec3 m, float foot) {
-            float wide = textureLod(cloudNoise, uNoiseAt[2] + m / TILE.z, log2(max(foot / TILE.z * 128.0, 1.0))).a;
-            float broad = textureLod(cloudNoise, uNoiseAt[3] + m / TILE.w, log2(max(foot / TILE.w * 128.0, 1.0))).a;
-            float flock = textureLod(cloudNoise, uNoiseAt[2] * 4.0 + m / (TILE.z * 0.25) + 0.37, log2(max(foot / TILE.z * 512.0, 1.0))).a;
+            vec4 air = stirred(m, foot);
+            float wide = textureLod(cloudNoise, uNoiseAt[2] + TURN * mix(m, air.xyz, 0.35) / TILE.z, grainOf(foot, TILE.z)).a;
+            float broad = textureLod(cloudNoise, uNoiseAt[3] + TURN2 * air.xyz / TILE.w, grainOf(foot, TILE.w)).a;
+            float flock = textureLod(cloudNoise, uNoiseAt[2] * 4.0 + TURN * m / (TILE.z * 0.25) + 0.37, grainOf(foot, TILE.z * 0.25)).a;
             float even = 4.0 * s.x * (1.0 - s.x);
-            return clamp(s.x + ((flock - 0.5) * 1.5 + (wide - 0.5) * 1.6 + (broad - 0.5) * 1.0) * even, 0.0, 1.0);
+            return clamp(s.x + ((flock - 0.5) * 1.0 + (wide - 0.5) * 1.2 + (broad - 0.5) * 1.6 + (air.w - 0.5) * 1.0) * even, 0.0, 1.0);
         }
 
         /// Thickness of cloud at a point, 1/metre. m is metres from the eye, h the height in the layer 0..1.
         float cloudAt(vec4 s, float cover, vec3 m, float h, float foot, bool fine) {
             if (h <= 0.0 || h >= 1.0 || cover < 0.01) return 0.0;
-            vec4 n = textureLod(cloudNoise, uNoiseAt[0] + m / TILE.x, log2(max(foot / TILE.x * 128.0, 1.0)));
+            vec4 n = textureLod(cloudNoise, uNoiseAt[0] + TURN2 * m / TILE.x, grainOf(foot, TILE.x));
             float form = clamp((n.r + 0.55 * (n.g - 0.45)) , 0.0, 1.0);
             // Flat underneath, heaped above. A deep cloud holds its width and spreads into an anvil.
             float heap = smoothstep(0.0, 0.10, h) * (1.0 - smoothstep(0.25, 1.0, h));
             float tower = smoothstep(0.0, 0.05, h) * (1.0 - 0.55 * smoothstep(0.10, 0.55, h) + 0.45 * smoothstep(0.62, 0.86, h)) * (1.0 - smoothstep(0.90, 1.0, h));
             float sheet = smoothstep(0.0, 0.16, h) * (1.0 - smoothstep(0.55, 1.0, h));
             float shape = mix(mix(heap, sheet, smoothstep(0.75, 0.98, cover)), tower, smoothstep(0.7, 0.95, s.y));
-            float d = form * shape - (1.0 - cover) * 0.80;
+            float d = form * shape - (1.0 - cover) * 0.88;
             if (d <= 0.0) return 0.0;
             d = min(d / (0.18 + 0.60 * cover), 1.0);
             if (fine) {
@@ -172,6 +188,99 @@ public static class WeatherGlsl
             return mix(vec3(1.0, 0.46, 0.22), vec3(1.0, 0.975, 0.93), smoothstep(-0.04, 0.28, t)) * smoothstep(-0.12, 0.05, t);
         }
 
+        /// Ice clouds far above the rest, combed out by the wind, with no body to speak of: how much of the light they keep.
+        float iceAt(vec4 s, vec3 up, vec3 m, float foot) {
+            vec4 air = stirred(m, foot);
+            // Along the wind, which goes round the planet and wavers. Strands are the noise smeared out that way.
+            vec3 round_ = cross(vec3(0.0, 0.0, 1.0), up);
+            float wave = 2.4 * (air.w - 0.5) + 3.0 * (textureLod(cloudNoise, uNoiseAt[3] + TURN2 * m / TILE.w, max(grainOf(foot, TILE.w), 2.0)).a - 0.5);
+            vec3 wind = normalize(round_ + cross(up, round_) * wave + 1e-4);
+            float strands = 0.0, hair = 0.0;
+            for (int i = 0; i < 7; i++) {
+                float along = float(i) - 3.0;
+                strands += textureLod(cloudNoise, uNoiseAt[5] + TURN3 * (m + wind * (along * 5200.0)) / WIDE.y, grainOf(foot, WIDE.y)).a;
+                hair += textureLod(cloudNoise, uNoiseAt[6] + TURN * (m + wind * (along * 1500.0)) / WIDE.z, grainOf(foot, WIDE.z)).a;
+            }
+            float veil = textureLod(cloudNoise, uNoiseAt[3] + TURN2 * air.xyz / TILE.w + 0.41, grainOf(foot, TILE.w)).a;
+            float thick = (veil - 0.5) * 2.0 + (strands / 7.0 - 0.5) * 2.4 + (hair / 7.0 - 0.5) * 1.2;
+            return smoothstep(0.04, 0.95, thick) * (0.12 + 0.50 * smoothstep(0.05, 0.45, s.x));
+        }
+
+        /// How much cloud there is over a place, as seen from space: 0 none, 0.3 a haze of it, 1 solid. And in y how
+        /// much of that is heaps with gaps between them.
+        vec2 bankAt(vec4 s, vec3 m, float foot) {
+            vec4 air = stirred(m, foot);
+            vec3 q = mix(m, air.xyz, 0.35);
+            vec4 broad = textureLod(cloudNoise, uNoiseAt[3] + TURN2 * air.xyz / TILE.w, grainOf(foot, TILE.w));
+            vec4 wide = textureLod(cloudNoise, uNoiseAt[2] + TURN * q / TILE.z, grainOf(foot, TILE.z));
+            vec4 fine = textureLod(cloudNoise, uNoiseAt[0] + TURN2 * m / TILE.x, grainOf(foot, TILE.x));
+            float even = 0.25 + 3.0 * s.x * (1.0 - s.x);
+            float much = s.x + ((air.w - 0.5) * 1.5 + (broad.a - 0.5) * 1.9 + (wide.a - 0.5) * 0.85) * even;
+            float heaps = 1.0 - smoothstep(0.35, 0.85, much);
+            // Close enough to tell one heap from the next they have edges; from farther off that is a haze of white.
+            float close = 1.0 - smoothstep(60.0, 700.0, foot);
+            much += ((wide.r - 0.5) * 0.45 * heaps + (fine.r - 0.5) * mix(0.22, 0.75, close) + (fine.g - 0.5) * 0.25 * close) * even;
+            return vec2(max(much - 0.29, 0.0) * mix(1.5, 2.6, close), heaps);
+        }
+
+        /// How high a bank so thick stands, metres: heaps rise quickly and then spread.
+        float reliefOf(vec4 s, vec3 m, float foot) { return 6500.0 * mix(0.8, 1.6, s.y) * (1.0 - exp(-1.3 * bankAt(s, m, foot).x)); }
+
+        /// The clouds from far above, where the whole layer is a skin on the planet. Walking through it would
+        /// only find grain, so it is taken for a relief, with light on the one side and shadow on the other.
+        vec4 fromSpace(vec3 dir, float limit, float pixel) {
+            float a0 = cameraAltitude(), b = (1.0 + a0) * dot(dir, camPos), level = 3000.0 / RM, t = 0.0;
+            vec3 up = camPos;
+            // They follow the lie of the land, as from below.
+            for (int i = 0; i < 3; i++) {
+                t = sphereEntry(a0, b, level);
+                if (t <= 0.0) break;
+                up = normalize(camPos * (1.0 + a0) + dir * t);
+                level = groundUnder(up) + 3000.0 / RM;
+            }
+            if (t <= 0.0) return vec4(0.0, 0.0, 0.0, 1.0);
+            vec3 m = dir * (t * RM);
+            // A pixel on the far side of the globe is long and narrow: judge it by something in between.
+            float foot = t * RM * pixel / sqrt(max(-dot(dir, up), 0.05));
+            vec4 s = weatherAt(up);
+            vec2 here = bankAt(s, m, foot);
+            // Peaks reach through.
+            float free = 1.0 - smoothstep(0.0, 6000.0 / RM, t - limit);
+            float body = 1.0 - exp(-5.0 * here.x * here.x - 0.9 * here.x);
+
+            // Toward the sun: what stands higher there throws its shadow here.
+            float rise = dot(sunWorld, up), high = max(rise, 0.0);
+            vec3 sunward = normalize(sunWorld - up * rise + 1e-5);
+            float step_ = max(foot * 2.0, 3000.0), slope = 0.0, shade = 0.0;
+            for (int k = 0; k < 4; k++) {
+                // Compared like with like: both as blurred as they are far apart.
+                float away = step_ * pow(2.2, float(k)), blur = max(foot, away * 0.6);
+                float rises = reliefOf(s, m + sunward * away, blur) - reliefOf(s, m, blur);
+                slope -= rises / away * 0.25;
+                shade += 0.5 * smoothstep(0.0, 4000.0, rises - away * (high + 0.02));
+            }
+            // A slope towards the sun is bright. The lower the sun, the more that matters.
+            float lit = clamp((high + 0.9 * slope + 0.14) / (high + 0.24), 0.0, 1.2) * exp(-1.2 * min(shade, 1.0));
+            vec3 sunny = mix(vec3(1.0, 0.56, 0.34), vec3(1.0, 0.985, 0.955), smoothstep(-0.05, 0.20, rise)) * smoothstep(-0.10, 0.10, rise);
+            vec3 c = sunny * (0.16 + 0.58 * lit) * (0.80 + 0.20 * min(here.x, 1.0)) + ambientSky(up) * 0.26;
+            vec3 from = dir * t - uBolt.xyz;
+            c += vec3(0.75, 0.80, 1.0) * (uBolt.w * 1.7 * exp(-dot(from, from) * RM * RM / 9.0e6));
+
+            float ice = iceAt(s, up, m, foot);
+            c = mix(c, sunny * 0.70 + ambientSky(up) * 0.26, ice);
+            float solid = 1.0 - (1.0 - body * 0.97) * (1.0 - ice * 0.75);
+
+            // And the shadow on the ground beside them.
+            float reach = min(3600.0 / max(high, 0.09), 30000.0);
+            float shut = bankAt(s, m + sunward * reach, max(foot, 1500.0)).x;
+            float clear = 1.0 - 0.55 * (1.0 - exp(-3.5 * shut * shut)) * smoothstep(-0.02, 0.12, rise) * free;
+
+            float haze = fogOf(t, a0, level);
+            c = mix(c, vec3(0.74, 0.83, 0.96) * mix(0.02, 1.0, daylightAt(up)), haze * 0.75);
+            solid *= free;
+            return vec4(c * solid, (1.0 - solid) * clear);
+        }
+
         /// Clouds along a ray: their light, and in a what they let through. away.x is where they begin
         /// and away.y where most of them is. limit is how far the ray goes before it hits something.
         vec4 cloudsAlong(vec3 dir, float limit, float jitter, float steps, float pixel, out vec2 away) {
@@ -186,12 +295,7 @@ public static class WeatherGlsl
             if (tHigh > 0.0 && tHigh < limit) {
                 vec3 up = normalize(camPos * (1.0 + a0) + dir * tHigh), m = dir * (tHigh * RM);
                 vec4 s = weatherAt(up);
-                float foot = tHigh * RM * pixel;
-                vec3 comb = vec3(0.30, 1.0, 0.55);
-                float veil = textureLod(cloudNoise, uNoiseAt[2] * comb.zxy + m / 47000.0 * comb, log2(max(foot / 367.0, 1.0))).a;
-                float hair = textureLod(cloudNoise, uNoiseAt[1] + m / 13000.0 * comb.yxz, log2(max(foot / 101.0, 1.0))).r;
-                float much = 0.10 + 0.55 * smoothstep(0.05, 0.45, s.x);
-                float ice = smoothstep(0.50, 0.92, veil + 0.45 * (hair - 0.5)) * much;
+                float ice = iceAt(s, up, m, tHigh * RM * pixel);
                 float toward = pow(max(dot(dir, sunWorld), 0.0), 6.0);
                 vec3 c = sunAloft(up) * (0.80 + 0.35 * toward) + ambientSky(up) * 0.25;
                 float haze = fogOf(tHigh, a0, high);
@@ -311,8 +415,8 @@ public static class WeatherGlsl
                 if (alt > low) continue;
                 // The same all the way down: read where the drops set out.
                 vec3 q = m + up * ((low - alt) * RM) - uFallLean * ((low - alt) * RM);
-                float wide = textureLod(cloudNoise, uNoiseAt[2] + q / TILE.z, 1.0).a;
-                float strands = textureLod(cloudNoise, uNoiseAt[0] + q / 9000.0, log2(max(t * RM * pixel / 70.0, 1.0))).a;
+                float wide = textureLod(cloudNoise, uNoiseAt[2] + TURN * q / TILE.z, 1.0).a;
+                float strands = textureLod(cloudNoise, uNoiseAt[0] + TURN2 * q / TILE.x, log2(max(t * RM * pixel / 57.0, 1.0))).a;
                 float falls = smoothstep(0.50, 0.95, s.z + (wide - 0.5) * 1.3 + (strands - 0.5) * 0.35);
                 tau += falls * dt * RM * mix(1.0 / 11000.0, 1.0 / 5000.0, s.w) * smoothstep(0.0, 0.25, 1.0 - alt / low + 0.05);
             }
@@ -433,8 +537,10 @@ public static class WeatherGlsl
             if (sea > 0.0) limit = min(limit, sea);
             float jitter = fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715))));
             float pixel = 2.0 * tanHalfFov / uSmall.y;
-            vec2 away;
-            vec4 c = cloudsAlong(dir, limit, jitter, uClouds, pixel, away);
+            vec2 away = vec2(0.0);
+            float space = smoothstep(LOW_M, HIGH_M, a0 * RM);
+            vec4 c = space < 1.0 ? cloudsAlong(dir, limit, jitter, uClouds, pixel, away) : vec4(0.0);
+            if (space > 0.0) c = mix(c, fromSpace(dir, limit, pixel), space);
             float veil = exp(-curtainAlong(dir, limit, jitter, pixel));
             cloud = vec4(c.rgb * veil + hazeColor(dir) * (1.0 - veil), c.a * veil);
             place = vec4(away, veil < 0.99 ? min(limit, 8000.0 / RM) : 1e9, 1.0);
