@@ -550,7 +550,7 @@ public static partial class Architecture
         if (thatch) return;
         foreach (int s in (ReadOnlySpan<int>)[1, -1])
             foreach (int e in (ReadOnlySpan<int>)[1, -1])
-                m.Beam(material, cap, (corner ? P(s, e, wide, low, joint) : P(s, e, at, foot, verge)) + up, (e > 0 ? near : far) + up, 0.15f, 0.09f, false);
+                m.Beam(material, cap, (corner ? P(s, e, wide, low, joint) : P(s, e, at, foot, verge)) + up, (e > 0 ? near : far) + up, 0.15f, 0.09f);
     }
 
     /// <summary>The coping of a masonry gable whose plane is z = 0 of the local frame, facing +z: a parapet that follows the slope, a foot stone at each end and a finial.</summary>

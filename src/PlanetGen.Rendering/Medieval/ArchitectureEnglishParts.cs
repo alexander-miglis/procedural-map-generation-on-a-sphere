@@ -10,7 +10,7 @@ namespace PlanetGen.Rendering.Medieval;
 public static partial class Architecture
 {
     /// <summary>What a shop sells, or a craftsman hangs out over his door.</summary>
-    private enum EnglishTrade { Loaf, Pretzel, Boot, Key, Shears, Tankard, Fish, Horseshoe, Cask, Pot, Cloth, Star }
+    private enum EnglishTrade { Loaf, Pretzel, Boot, Key, Shears, Tankard, Fish, Horseshoe, Cask, Pot, Cloth, Star, Tub }
 
     /// <summary>How the street floor of a house is opened for trade.</summary>
     private enum EnglishShop
@@ -106,8 +106,8 @@ public static partial class Architecture
             m.Beam(KitMaterial.Timber, oak, new(x, -0.8f, 0), new(x, -0.1f, front - 0.12f), 0.11f, 0.11f, false);
         }
         Rail(new(x0, 0, front - p / 2), new(x1, 0, front - p / 2), (x1 - x0) * 0.98f);
-        if ((ends & 1) != 0) Rail(new(x0 + p / 2, 0, 0), new(x0 + p / 2, 0, front), reach);
-        if ((ends & 2) != 0) Rail(new(x1 - p / 2, 0, 0), new(x1 - p / 2, 0, front), reach);
+        if ((ends & 1) != 0) Rail(new(x0 + p / 2, -0.012f, 0), new(x0 + p / 2, -0.012f, front), reach);
+        if ((ends & 2) != 0) Rail(new(x1 - p / 2, -0.012f, 0), new(x1 - p / 2, -0.012f, front), reach);
 
         void Rail(Vector3 a, Vector3 b, float length)
         {
@@ -358,6 +358,11 @@ public static partial class Architecture
                 Cut(gold, t, new(-0.35f, -0.8f), new(0.35f, -0.8f), new(0.65f, -0.2f), new(0.55f, 0.3f), new(-0.55f, 0.3f), new(-0.65f, -0.2f));
                 Cut(gold, t * 0.9f, new(-0.3f, 0.28f), new(0.3f, 0.28f), new(0.42f, 0.8f), new(-0.42f, 0.8f));
                 break;
+            case EnglishTrade.Tub:
+                Cut(gold, t, new(-0.62f, -0.85f), new(0.62f, -0.85f), new(0.92f, 0.05f), new(-0.92f, 0.05f));
+                Cut(dark, t + 0.006f, new(-0.86f, -0.12f), new(0.86f, -0.12f), new(0.9f, 0.0f), new(-0.9f, 0.0f));
+                foreach (float k in (ReadOnlySpan<float>)[-0.45f, 0, 0.45f]) { Rod(k, 0.1f, k + 0.16f, 0.5f, 0.12f); Rod(k + 0.16f, 0.45f, k, 0.9f, 0.12f); }
+                break;
             default:
                 Cut(gold, t, new(-0.8f, -0.45f), new(0.8f, -0.45f), new(0, 0.95f));
                 Cut(gold, t * 0.9f, new(0, -0.95f), new(0.8f, 0.45f), new(-0.8f, 0.45f));
@@ -407,7 +412,7 @@ public static partial class Architecture
         {
             float t = (i + 0.5f) / pieces, half = step * (float)m.Trim.Range(0.3, 0.44), drop = hang * (float)m.Trim.Range(0.72, 1.0), blow = (float)m.Trim.Range(-0.1, 0.14);
             Vector3 at = a + along * t - Vector3.UnitY * (4 * sag * t * (1 - t) + 0.01f), low = at - Vector3.UnitY * drop + outside * blow;
-            uint cloth = dyed ? Dye(m.Trim) : Choose(m.Trim, [Rgb(0.98f, 0.96f, 0.90f), Rgb(0.90f, 0.86f, 0.76f), Rgb(0.98f, 0.96f, 0.90f), Rgb(0.70f, 0.60f, 0.50f), Rgb(0.62f, 0.70f, 0.80f)]);
+            uint cloth = dyed ? Choose(m.Trim, [Rgb(0.20f, 0.34f, 0.78f), Rgb(0.86f, 0.20f, 0.16f), Rgb(1.00f, 0.76f, 0.18f), Rgb(0.26f, 0.56f, 0.30f), Rgb(0.56f, 0.24f, 0.52f), Rgb(0.95f, 0.48f, 0.16f)]) : Choose(m.Trim, [Rgb(0.98f, 0.96f, 0.90f), Rgb(0.90f, 0.86f, 0.76f), Rgb(0.98f, 0.96f, 0.90f), Rgb(0.70f, 0.60f, 0.50f), Rgb(0.62f, 0.70f, 0.80f)]);
             m.Both(KitMaterial.Cloth, cloth, low - way * half * 0.94f, low + way * half * 0.94f, at + way * half, at - way * half);
         }
     }
@@ -431,11 +436,11 @@ public static partial class Architecture
         if (m.Middle) { m.Box(KitMaterial.Timber, Times(bark, 0.8f), new(x0, 0, 0), new(x1, high, deep), Sides.Bottom | Sides.Back, Vector3.UnitZ); return; }
         int wide = (int)((x1 - x0) / (2 * r)), tall = (int)(high / (1.75f * r));
         // The logs are only seen from their ends, against the dark of the pile.
-        m.Box(KitMaterial.Timber, Times(bark, 0.45f), new(x0 + 0.04f, 0, 0), new(x1 - 0.04f, high - r, deep - 0.06f), Sides.Bottom | Sides.Back, Vector3.UnitZ);
+        m.Box(KitMaterial.Timber, Times(bark, 0.45f), new(x0 + 0.04f, 0, 0), new(x1 - 0.04f, high - r, deep), Sides.Bottom | Sides.Back, Vector3.UnitZ);
         for (int j = 0; j < tall; j++)
             for (int i = 0; i < wide - j % 2; i++)
             {
-                float x = x0 + r * (2 * i + 1 + j % 2), y = r * (0.95f + 1.75f * j), a = (float)m.Trim.Range(0, 2), proud = deep + (float)m.Trim.Range(-0.03, 0.05);
+                float x = x0 + r * (2 * i + 1 + j % 2), y = r * (0.95f + 1.75f * j), a = (float)m.Trim.Range(0, 2), proud = deep + (float)m.Trim.Range(0.004, 0.018);
                 Span<Vector3> end = stackalloc Vector3[5];
                 for (int k = 0; k < 5; k++) end[k] = new(x + r * 0.96f * MathF.Cos(a + MathF.Tau * k / 5), Math.Max(0.004f, y + r * 0.96f * MathF.Sin(a + MathF.Tau * k / 5)), proud);
                 m.Poly(KitMaterial.Timber, Times(Sapwood, (float)m.Trim.Range(0.75, 1)), end, Vector3.UnitX);
