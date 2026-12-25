@@ -25,8 +25,9 @@ public sealed class SettlementScene
         public required double Range;
         public double Spin;          // turns about its own front, radians a second
         public Core.Society.TownLife? Home;     // whose house it is, and which of theirs
-        public int Hearth;
-        public double Fire, Lit = double.NaN;
+        public int Building;
+        public float[] Fires = [];   // under each of its chimneys
+        public double Lit = double.NaN;
     }
 
     private sealed class Patch
@@ -40,14 +41,14 @@ public sealed class SettlementScene
 
     public int Count => _patches.Sum(p => p.Items.Count);
 
-    /// <summary>Tells the houses who lives in them, so that there is smoke when somebody cooks.</summary>
+    /// <summary>Tells the houses who lives in them, so that there is smoke when somebody feeds a fire.</summary>
     public void Kindle(IReadOnlyList<Core.Society.Inhabited> places)
     {
         var homes = new Dictionary<Vec3, (Core.Society.TownLife, int)>();
         foreach (var place in places)
             for (int i = 0; i < place.Buildings.Count; i++) homes.TryAdd(place.Buildings[i].At, (place.Life, i));
         foreach (Item item in _patches.SelectMany(p => p.Items))
-            if (homes.TryGetValue(item.Place.At, out var home)) (item.Home, item.Hearth) = home;
+            if (homes.TryGetValue(item.Place.At, out var home)) (item.Home, item.Building) = home;
     }
 
     /// <param name="chill">0 on a mild day .. 1 in hard frost.</param>
@@ -59,9 +60,14 @@ public sealed class SettlementScene
             if (distance < 0 || distance - patch.Radius > patch.Range) continue;
             foreach (Item item in patch.Items)
             {
-                if (item.Home != null && distance < 1400 + patch.Radius && !(Math.Abs(now.Hours - item.Lit) < 0.02))
-                    (item.Fire, item.Lit) = (item.Home.Hearth(item.Hearth, now, chill), now.Hours);
-                if (item.Spin == 0) { kit.Add(item.Model, item.Place, item.Range, item.Fire); continue; }
+                if (item.Home != null && distance < 1400 + patch.Radius
+                    && (item.Fires.Length != item.Model.Chimneys.Length || !(Math.Abs(now.Hours - item.Lit) < 0.02)))
+                {
+                    if (item.Fires.Length != item.Model.Chimneys.Length) item.Fires = new float[item.Model.Chimneys.Length];
+                    for (int i = 0; i < item.Fires.Length; i++) item.Fires[i] = (float)item.Home.Smoke(item.Building, i, now, chill);
+                    item.Lit = now.Hours;
+                }
+                if (item.Spin == 0) { kit.Add(item.Model, item.Place, item.Range, item.Fires); continue; }
                 KitPlace turned = item.Place;
                 turned.Up = item.Place.Up.RotatedAround(item.Place.Forward, item.Spin * seconds + item.Place.Seed);
                 kit.Add(item.Model, turned, item.Range);

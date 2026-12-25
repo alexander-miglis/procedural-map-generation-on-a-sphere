@@ -379,19 +379,17 @@ public sealed class KitRenderer : IDisposable
             Vapour!.Smoker(Point(place, model.Chimneys[i]), (float)Geo.Hash(BitConverter.SingleToInt32Bits(place.Seed), (long)(place.At.X * 1e9), i) * 0.5f);
     }
 
-    /// <summary>What comes out of the chimneys of a house with a fire of some size in it.</summary>
-    private void Smoke(KitModel model, in KitPlace place, double size, double fire)
+    /// <summary>What comes out of the chimneys of a house, given how much of a fire there is under each.</summary>
+    private void Smoke(KitModel model, in KitPlace place, double size, ReadOnlySpan<float> fires)
     {
-        if (fire <= 0.04 || Sees(place.At, place.Level, size + 30) is < 0 or > 1400) return;
-        for (int i = 0; i < model.Chimneys.Length; i++)
+        if (fires.IndexOfAnyExceptInRange(float.MinValue, 0.04f) < 0 || Sees(place.At, place.Level, size + 30) is < 0 or > 1400) return;
+        for (int i = 0; i < Math.Min(model.Chimneys.Length, fires.Length); i++)
         {
-            // The kitchen first; the other rooms only have a fire when it is worth it.
-            double here = i == 0 ? fire : Math.Clamp((fire - 0.45) * 1.8, 0, 1);
-            if (here <= 0.04) continue;
+            if (fires[i] <= 0.04f) continue;
             double seed = Geo.Hash(BitConverter.SingleToInt32Bits(place.Seed), (long)(place.At.X * 1e9), i) * 0.5;
             Vector3 c = model.Chimneys[i] * place.Scale;
             Vec3 side = place.Up.Cross(place.Forward);
-            Vapour!.Chimney(place.At * (Geo.Radius + place.Level) + side * (c.X * place.StretchX) + place.Up * c.Y + place.Forward * c.Z, (float)seed, (float)here);
+            Vapour!.Chimney(place.At * (Geo.Radius + place.Level) + side * (c.X * place.StretchX) + place.Up * c.Y + place.Forward * c.Z, (float)seed, fires[i]);
         }
     }
 
@@ -408,11 +406,11 @@ public sealed class KitRenderer : IDisposable
                                      + 640 * (Math.Clamp((int)MathF.Round((f.X + 5) * 10), 0, 99) + 100 * Math.Clamp((int)MathF.Round((f.Z + 5) * 10), 0, 99));
 
     /// <summary>Queues a model for this frame if it is in view and large enough to matter.</summary>
-    /// <param name="fire">How much of a fire there is under its chimneys, 0..1.</param>
-    public void Add(KitModel model, in KitPlace place, double range = double.MaxValue, double fire = 0)
+    /// <param name="fires">How much of a fire there is under each of its chimneys, 0..1.</param>
+    public void Add(KitModel model, in KitPlace place, double range = double.MaxValue, ReadOnlySpan<float> fires = default)
     {
         double size = model.Radius * place.Scale * Math.Max(1, place.StretchX);
-        if (Vapour != null && model.Chimneys.Length > 0) Smoke(model, place, size, fire);
+        if (Vapour != null && model.Chimneys.Length > 0) Smoke(model, place, size, fires);
         if (Vapour != null)
         {
             if (model.Beacon is { } brazier) Vapour.Beacon(Point(place, brazier), place.Seed);

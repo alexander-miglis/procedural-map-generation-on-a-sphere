@@ -39,7 +39,7 @@ public sealed partial class TownLife
     public double Reach { get; private set; }
     public IReadOnlyList<Citizen> People => _people;
 
-    /// <param name="buildings">All that stands there, in the order that <see cref="Hearth"/> counts them.</param>
+    /// <param name="buildings">All that stands there, in the order that <see cref="Smoke"/> counts them.</param>
     /// <param name="ways">Everything that can be walked along, and half the width of each.</param>
     /// <param name="fields">Worked ground in reach.</param>
     /// <param name="name">What the place is called.</param>
