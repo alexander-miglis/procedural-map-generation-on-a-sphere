@@ -13,6 +13,7 @@ public sealed partial class MainForm
     private readonly Panel _card = new() { Visible = false, BackColor = Color.FromArgb(24, 26, 34), Padding = new Padding(12, 10, 12, 10), Location = new Point(14, 14), Size = new Size(372, 300) };
     private readonly Label _cardTitle = new() { ForeColor = Color.FromArgb(240, 226, 192), Font = new Font("Segoe UI Semibold", 11f), AutoSize = true, MaximumSize = new Size(348, 0), Dock = DockStyle.Top };
     private readonly Label _cardText = new() { ForeColor = Color.FromArgb(206, 212, 224), Font = new Font("Segoe UI", 8.75f), AutoSize = true, MaximumSize = new Size(348, 0), Dock = DockStyle.Top, Padding = new Padding(0, 6, 0, 4) };
+    private readonly DayList _cardDay = new() { Visible = false, Font = new Font("Segoe UI", 8.75f), Dock = DockStyle.Top, Height = 236 };
     private readonly Button _cardFollow = new() { Text = "Follow", Width = 84, Height = 26, FlatStyle = FlatStyle.Flat, ForeColor = Color.FromArgb(226, 230, 240), BackColor = Color.FromArgb(52, 56, 70) };
     private readonly Button _cardClose = new() { Text = "Close", Width = 84, Height = 26, FlatStyle = FlatStyle.Flat, ForeColor = Color.FromArgb(226, 230, 240), BackColor = Color.FromArgb(52, 56, 70) };
 
@@ -50,6 +51,8 @@ public sealed partial class MainForm
         buttons.Controls.Add(_cardClose);
         // Docked to the top, the last one added is uppermost.
         _card.Controls.Add(buttons);
+        _card.Controls.Add(_cardDay);
+        _cardDay.Click += (_, _) => { _cardDay.ClearSelected(); _canvas.Focus(); };
         _card.Controls.Add(_cardText);
         _card.Controls.Add(_cardTitle);
         _cardFollow.Click += (_, _) => { _following = !_following; _followedAt = double.NaN; _cardAt = default; RefreshCard(); _canvas.Focus(); };
@@ -108,12 +111,17 @@ public sealed partial class MainForm
         Meet(near[Random.Shared.Next(near.Count)].Who);
     }
 
-    private void Say(string title, string text, bool person = false)
+    private void Say(string title, string text, bool person = false, IReadOnlyList<(string Hour, string What)>? day = null, int at = 0)
     {
-        (_cardTitle.Text, _cardText.Text) = (title, text);
+        if (_cardTitle.Text != title) _cardTitle.Text = title;
+        if (_cardText.Text != text) _cardText.Text = text;
+        if (day != null) _cardDay.Tell(day, at);
         _cardFollow.Visible = person;
         _cardFollow.Text = _following ? "Let go" : "Follow";
-        _card.Height = _cardTitle.Height + _cardText.Height + 64;
+        int words = _cardTitle.Height + _cardText.Height + LogicalToDeviceUnits(54);
+        if (day != null) _cardDay.Height = Math.Min(_cardDay.Whole, Math.Clamp(_canvas.Height - words - 40, LogicalToDeviceUnits(80), LogicalToDeviceUnits(260)));
+        _cardDay.Visible = day != null;
+        _card.Height = words + (day != null ? _cardDay.Height : 0);
         _card.Visible = true;
     }
 
@@ -130,10 +138,10 @@ public sealed partial class MainForm
         double Since(double h) => (h + 21) % 24;
         int at = p.Today.Count - 1;
         while (at > 0 && Since(p.Today[at].Hour) > Since(hour) + 0.01) at--;
-        var day = p.Today.Select((d, i) => $"{(i == at ? "▸" : "   ")} {Clock(d.Hour)}  {d.What}").Skip(Math.Max(0, at - 3)).Take(11);
+        var day = p.Today.Select(d => (Clock(d.Hour), Capital(d.What))).ToList();
         string trade = p.Trade is "child" ? "" : ", " + p.Trade;
         Say($"{p.Name}, {p.Age}{trade}",
-            $"{Capital(p.Now)}.\n\n{Capital(p.Nature)}. {Capital(p.Home)}.\nFamily: {p.Kin}.\n{Capital(p.Week)}.\n\nToday\n{string.Join("\n", day)}", true);
+            $"{Capital(p.Now)}.\n\n{Capital(p.Nature)}. {Capital(p.Home)}.\nFamily: {p.Kin}.\n{Capital(p.Week)}.\n\nToday, {day.Count} things to do", true, day, at);
     }
 
     private void ShowSoldier(PeopleScene about, Soldier s)
