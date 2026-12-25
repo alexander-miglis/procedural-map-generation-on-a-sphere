@@ -293,7 +293,7 @@ public static partial class Architecture
                 if (row) foreach (int t in (ReadOnlySpan<int>)[-1, 1])
                     if (m.Middle && s == 2) m.Quad(SlavicPaintwork, Look.Paint, f.At(t * (half - 0.12f) - 0.12f, 0, 0.001f), f.At(t * (half - 0.12f) + 0.12f, 0, 0.001f), f.At(t * (half - 0.12f) + 0.12f, h, 0.001f), f.At(t * (half - 0.12f) - 0.12f, h, 0.001f));
                     else if (m.Middle) NorseStrip(m, f, SlavicPaintwork, Look.Paint, t * (half - 0.12f) - 0.112f, t * (half - 0.12f) + 0.112f, 0, h, 0.04f);
-                    else m.Slab(f, SlavicPaintwork, Look.Paint, t * (half - 0.1175f) - 0.113f, t * (half - 0.1175f) + 0.113f, 0.01f + s % 2 * 0.003f, h - 0.006f - s % 2 * 0.003f, 0.05f, default, -0.11f);
+                    else m.Slab(f, SlavicPaintwork, Look.Paint, t * (half - 0.12f) - (s == 2 ? 0.117f : 0.112f), t * (half - 0.12f) + (s == 2 ? 0.117f : 0.112f), 0.01f + s % 2 * 0.003f, h - 0.006f - s % 2 * 0.003f, 0.05f, default, -0.11f);
                 // They lie on a beam, for they are round below.
                 if (m.Middle && f.Origin.Y > 0.5f && !_onLogs) m.Quad(KitMaterial.Timber, c.Tint, f.At(-half, s % 2 * 0.002f), f.At(half, s % 2 * 0.002f), f.At(half, s % 2 * 0.002f, row ? -0.013f : -0.051f), f.At(-half, s % 2 * 0.002f, row ? -0.013f : -0.051f), f.Right);
                 if (m.Near && f.Origin.Y > 0.5f) m.Slab(f, SlavicPaintwork, Look.Accent, 0.012f - half, half - 0.012f, (_over ? -0.004f : -0.05f) - s % 2 * 0.004f, 0.10f + s % 2 * 0.004f, 0.02f, f.Right, -0.14f);
