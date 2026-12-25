@@ -23,7 +23,8 @@ public static partial class Architecture
     /// <summary>One house of a street, its main features chosen by hand.</summary>
     /// <param name="Clay">Which tiles, see <see cref="IberianCover.Of"/>.</param>
     /// <param name="Back">Behind it: 0 more house, 1 a yard, 2 a yard with a wing in it.</param>
-    private readonly record struct IberianCard(int Floors, C Low, C High, R Crest, int Clay, D Door, U Upper, int Back = 0, float Jetty = 0);
+    /// <param name="Stand">What carries its front, where the street runs on under it.</param>
+    private readonly record struct IberianCard(int Floors, C Low, C High, R Crest, int Clay, D Door, U Upper, int Back = 0, float Jetty = 0, IberianStand Stand = IberianStand.None);
 
     private static readonly IberianCard[] IberianTownPack =
     [
@@ -105,6 +106,43 @@ public static partial class Architecture
         new(2, C.Rubble, C.Nogged, R.Eaves, 0, D.Shop, U.Windows, 2, 0.40f)
     ];
 
+    private static readonly IberianCard[] IberianArcadePack =
+    [
+        new(3, C.White, C.White, R.Eaves, 0, D.Shop, U.Balconies, 0, 0, IberianStand.Piers),
+        new(3, C.Rubble, C.Studs, R.Eaves, 1, D.Shop, U.Windows, 1, 0, IberianStand.Posts),
+        new(2, C.Brick, C.Brick, R.Arches, 0, D.Shop, U.Twins, 0, 0, IberianStand.Moorish),
+        new(4, C.Gold, C.Ochre, R.Eaves, 2, D.Two, U.Shutters, 0, 0, IberianStand.Columns),
+        new(3, C.Gold, C.Gold, R.Hip, 0, D.Arch, U.Twins, 1, 0, IberianStand.Pointed),
+        new(2, C.White, C.White, R.Posts, 1, D.Shop, U.Box, 0, 0, IberianStand.Columns),
+        new(3, C.Rose, C.Rose, R.Terrace, 0, D.Arch, U.Long, 0, 0, IberianStand.Piers),
+        new(3, C.Rubble, C.White, R.Gable, 3, D.Shop, U.Corridor, 1, 0, IberianStand.Posts),
+        new(3, C.Oxblood, C.Oxblood, R.Fore, 2, D.Shop, U.Shutters, 0, 0, IberianStand.Moorish),
+        new(4, C.White, C.White, R.Mirador, 0, D.Two, U.Box, 0, 0, IberianStand.Pointed),
+        new(2, C.Toledo, C.Nogged, R.Eaves, 0, D.Shop, U.Windows, 0, 0, IberianStand.Posts),
+        new(3, C.Toledo, C.Toledo, R.Step, 1, D.Arch, U.Twins, 0, 0, IberianStand.Piers)
+    ];
+
+    /// <summary>The dry country: earth and lime, flat roofs that catch the rain, small windows, and a room for the evening on top.</summary>
+    private static readonly IberianCard[] IberianPlasterPack =
+    [
+        new(1, C.White, C.White, R.Terrace, 0, D.Moorish, U.Windows, 1),
+        new(2, C.White, C.White, R.Step, 0, D.Plain, U.Slits),
+        new(2, C.Adobe, C.Adobe, R.Merlons, 0, D.Pointed, U.Slits, 1),
+        new(1, C.Earth, C.Earth, R.Mirador, 0, D.Bench, U.Windows, 1),
+        new(2, C.White, C.White, R.Shed, 2, D.Plain, U.Box, 1),
+        new(3, C.Ochre, C.Ochre, R.Terrace, 0, D.Moorish, U.Box),
+        new(1, C.White, C.White, R.Arches, 1, D.Bench, U.Windows, 2),
+        new(2, C.Rose, C.Rose, R.Terrace, 0, D.Two, U.Shutters, 1),
+        new(2, C.Adobe, C.White, R.Mirador, 0, D.Moorish, U.Twins),
+        new(1, C.Adobe, C.Adobe, R.Eaves, 2, D.Plain, U.Windows, 2),
+        new(3, C.Earth, C.Earth, R.Step, 2, D.Pointed, U.Twins),
+        new(2, C.White, C.White, R.Terrace, 0, D.Shop, U.Long, 2),
+        new(1, C.Ochre, C.Ochre, R.Merlons, 0, D.Moorish, U.Windows, 1),
+        new(2, C.White, C.White, R.Posts, 3, D.Bench, U.Slits, 1),
+        new(2, C.Oxblood, C.Oxblood, R.Step, 0, D.Moorish, U.Shutters),
+        new(3, C.White, C.White, R.Mirador, 1, D.Plain, U.Box)
+    ];
+
     private static uint IberianPaint(Rng rng) => Choose(rng,
         [Rgb(0.34f, 0.52f, 0.72f), Rgb(0.36f, 0.56f, 0.44f), Rgb(0.66f, 0.32f, 0.24f), Rgb(0.82f, 0.62f, 0.42f), Rgb(0.60f, 0.46f, 0.36f), Rgb(0.44f, 0.62f, 0.66f), Rgb(0.78f, 0.52f, 0.28f)]);
 
@@ -123,10 +161,10 @@ public static partial class Architecture
         IberianCover cover = IberianCover.Of(card.Clay, rng);
         uint oak = Oak(rng), paint = IberianPaint(rng), dye = Dye(rng);
         var trade = (IberianTrade)(1 + rng.NextInt(9));
-        bool iron = Chance(rng, 0.35f), wide = w > 8, thin = w < 5;
-        int bays = wide ? 4 : thin ? 1 : 2, awning = rng.NextInt(3), smoke = rng.NextInt(3), extra = rng.NextInt(6);
+        bool iron = Chance(rng, 0.35f), wide = w > 7, thin = w < 5, porch = card.Stand != IberianStand.None;
+        int bays = w > 9 ? 4 : wide ? 3 : thin ? 1 : 2, awning = rng.NextInt(3), smoke = rng.NextInt(3), extra = rng.NextInt(6);
         bool shop = card.Door is D.Shop or D.Arch;
-        float ground = Draw(rng, shop || card.Door == D.Cart ? 3.2f : 2.9f, 3.5f), each = Draw(rng, 2.55f, 2.9f);
+        float ground = Draw(rng, porch ? 3.4f : shop || card.Door == D.Cart ? 3.2f : 2.9f, porch ? 3.8f : 3.5f), each = Draw(rng, 2.55f, 2.9f);
         float hw = w / 2, z1 = d / 2 - (card.Jetty > 0 ? 0.34f : Draw(rng, 0.03f, 0.22f)), z0 = -d / 2 + 0.1f;
         float depth = card.Back == 0 ? z1 - z0 : Math.Min(z1 - z0 - 2.6f, Draw(rng, 6.0f, 7.4f)), zb = z1 - depth;
 
@@ -138,13 +176,13 @@ public static partial class Architecture
         bool loft = card.Crest is R.Posts or R.Arches, step = card.Crest == R.Step, roomy = card.Crest is R.Terrace or R.Merlons or R.Mirador;
         float slope = Draw(rng, 0.33f, 0.44f);
         IberianCap top = card.Crest switch { R.Gable => IberianCap.Gable, R.Fore => IberianCap.Fore, R.Shed => IberianCap.Shed, R.Hip => IberianCap.Hip, R.Terrace or R.Mirador => IberianCap.Flat, R.Merlons => IberianCap.Merlons, _ => IberianCap.Eaves };
-        float eaves = attic + (loft ? 2.1f : roomy ? 1.15f : Draw(rng, 0.25f, 0.6f)), split = floors > 1 && (card.High != card.Low || card.Jetty > 0) ? ground - 0.05f : 0;
+        float eaves = attic + (loft ? 2.1f : roomy ? 1.15f : Draw(rng, 0.25f, 0.6f)), split = floors > 1 && !porch && (card.High != card.Low || card.Jetty > 0) ? ground - 0.05f : 0;
         float span = step ? depth * 0.56f : depth, reach = top == IberianCap.Gable ? hw : top == IberianCap.Hip ? Math.Min(hw, span / 2) : top is IberianCap.Fore or IberianCap.Shed ? span : span / 2;
         var body = new IberianBody(-hw, hw, zb, z1, eaves)
         {
             Top = top, Rise = reach * (top is IberianCap.Fore or IberianCap.Shed ? slope * 0.72f : top == IberianCap.Gable ? slope + 0.12f : slope), Off = top == IberianCap.Eaves && !step ? Draw(rng, -0.15f, 0.3f) : 0,
             Split = split, Jetty = card.Jetty, Below = low, Above = high, Cover = cover, Oak = oak, Floors = [.. levels.Skip(1), attic + (loft ? 0.02f : 0)], Party = Sides.Left | Sides.Right,
-            Sill = loft ? attic + 0.85f : 0, Sag = Chance(rng, 0.4f) && top != IberianCap.Fore ? Draw(rng, 0.06f, 0.16f) : 0, Skirt = Draw(rng, 0.7f, 1.1f), Paving = Chance(rng, 0.5f) ? KitMaterial.Plaster : KitMaterial.Brick, PavingTint = Rgb(0.94f, 0.88f, 0.80f)
+            Sill = loft ? attic + 0.85f : 0, Sag = Chance(rng, 0.4f) && top != IberianCap.Fore ? Draw(rng, 0.06f, 0.16f) : 0, Skirt = porch ? 0 : Draw(rng, 0.7f, 1.1f), Foot = porch ? ground : 0, Paving = Chance(rng, 0.5f) ? KitMaterial.Plaster : KitMaterial.Brick, PavingTint = Rgb(0.94f, 0.88f, 0.80f)
         };
         float zm = z1 - depth * 0.44f;
         IberianBody? ahead = null;
@@ -156,13 +194,17 @@ public static partial class Architecture
             body = body with { Z1 = zm, Jetty = 0, Split = 0, Top = seed % 2 == 0 ? IberianCap.Shed : IberianCap.Eaves, Rise = seed % 2 == 0 ? span * 0.27f : span / 2 * slope };
         }
         IberianBody street = ahead ?? body;
+        // Under a porch the shops stand back and the rooms above keep to the street.
+        var recess = new IberianRecess(card.Stand, -hw, hw, 2.9f, card.Stand is IberianStand.Posts or IberianStand.Columns ? 3 : seed % 2 == 0 ? 3 : 2);
+        var under = new IberianBody(-hw, hw, zb, z1, ground) { Top = IberianCap.None, Above = low, Below = low, Cover = cover, Oak = oak, Party = Sides.Left | Sides.Right, Skirt = 0.9f };
 
         // ---- The front.
-        int used = (roomy ? 32 : 26) + (thin ? 5 : 0) + (thin && roomy ? 2 : 0) + (split > 0 ? 2 : 0) + (card.Jetty > 0 ? 6 : 0) + (loft ? 5 : 0) + (step ? 14 : 0) + (card.Crest == R.Mirador ? 8 : 0) + (card.Door == D.Moorish ? 7 : card.Door is D.Shop or D.Arch ? 2 : 0) + (card.Upper == U.Box ? 4 : 0) + card.Back switch { 0 => 0, 1 => 8, _ => 14 };
+        int used = (roomy ? 32 : 26) + (thin ? 5 : 0) + (thin && roomy ? 2 : 0) + (split > 0 ? 2 : 0) + (card.Jetty > 0 ? 6 : 0) + (loft ? 5 : 0) + (step ? 14 : 0) + (card.Crest == R.Mirador ? 8 : 0) + (card.Door == D.Moorish ? 7 : card.Door is D.Shop or D.Arch ? 2 : 0) + (card.Upper == U.Box ? 4 : 0) + card.Back switch { 0 => 0, 1 => 8, _ => 14 } + (porch ? 14 : 0);
         var front = new IberianFront(m, street, oak, paint, Math.Clamp((far - used) / 2, 0, 12));
         float bay = w / bays;
         float At(int i) => -hw + bay * (i + 0.5f);
-        IberianDoors(m, front, card.Door, w, side, ground, trade, dye, awning, high.Wall == KitMaterial.Brick ? Rgb(1, 0.93f, 0.80f) : extra % 2 == 0 ? Rgb(0.96f, 0.74f, 0.46f) : Rgb(0.42f, 0.60f, 0.66f));
+        IberianFront shops = porch ? new(m, under with { Z1 = z1 - recess.Deep }, oak, paint, 0) : front;
+        IberianDoors(m, shops, card.Door, w, side, ground, trade, dye, awning, high.Wall == KitMaterial.Brick ? Rgb(1, 0.93f, 0.80f) : extra % 2 == 0 ? Rgb(0.96f, 0.74f, 0.46f) : Rgb(0.42f, 0.60f, 0.66f));
         int shown = step ? floors - 1 : floors;
         for (int k = 1; k < shown; k++)
         {
@@ -182,6 +224,12 @@ public static partial class Architecture
         List<Opening> Holes(int s)
         {
             if (s == 0) return front.Holes;
+            // The storey with the porch in it is drawn by itself.
+            if (porch) return Beside(s).Where(o => o.Y >= ground).ToList();
+            return Beside(s);
+        }
+        List<Opening> Beside(int s)
+        {
             var holes = new List<Opening>();
             if (s == 2)
                 for (int k = 0; k < floors; k++)
@@ -195,6 +243,7 @@ public static partial class Architecture
             else if (eaves > 8.2f && s == (side > 0 ? 1 : 3)) holes.Add(high.Glass(0.6f, eaves - 1.9f, 0.55f, 0.8f));
             return holes;
         }
+        if (porch) IberianUnder(m, under, recess, oak, s => s == 4 ? shops.Holes : s == 0 ? [] : Beside(s).Where(o => o.Y < ground).ToList());
         if (ahead is { } fore)
         {
             IberianRaise(m, fore, s => s == 0 ? front.Holes : []);
@@ -204,7 +253,8 @@ public static partial class Architecture
         }
         else IberianRaise(m, body, Holes);
         front.Trim();
-        if (shop || card.Door == D.Cart && wide) IberianSign(m, front.Plane(ground), -side * hw * 0.12f, ground - 0.02f, trade, dye);
+        if (porch) shops.Trim();
+        if (shop || card.Door == D.Cart && wide) IberianSign(m, front.Plane(ground + 0.01f), -side * hw * 0.12f, ground - 0.02f, trade, dye);
         IberianAge(m, front, body, street, extra, w, side, ground, paint);
 
         // ---- Over the roof.
@@ -227,7 +277,7 @@ public static partial class Architecture
         }
 
         // ---- Behind the house.
-        if (card.Back > 0) IberianBehind(m, hw, z0, zb, card.Back, side, ground, body.High, low, cover, oak, paint, extra);
+        if (card.Back > 0) IberianBehind(m, hw, z0, zb, card.Back, side, ground, roomy ? body.Deck : body.High, low, cover, oak, paint, extra);
         m.Mesh.Footprint = new(hw, d / 2);
         return m.Mesh;
     }
@@ -342,6 +392,6 @@ public static partial class Architecture
     {
         if (!loft) return;
         IberianSkin skin = body.Above;
-        front.Later(() => IberianSolana(m, new Facade(new(0, 0, body.Face), Vector3.UnitX), body.Wide / 2, attic, eaves - attic, 1.6f, arches ? wide ? 7 : thin ? 3 : 5 : wide ? 4 : thin ? 2 : 3, arches, skin.Wall, skin.Tint, oak, new IberianOrder(IberianHead.Round, skin.Wall, skin.Tint, skin.Frame, skin.Frame)));
+        front.Later(() => IberianSolana(m, new Facade(new(0, 0, body.Face), Vector3.UnitX), body.Wide / 2, attic, eaves - attic, 1.6f, arches ? wide ? body.Wide > 9 ? 7 : 5 : thin ? 3 : 5 : wide ? 4 : thin ? 2 : 3, arches, skin.Wall, skin.Tint, oak, new IberianOrder(IberianHead.Round, skin.Wall, skin.Tint, skin.Frame, skin.Frame)));
     }
 }

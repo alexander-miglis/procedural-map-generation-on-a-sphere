@@ -385,6 +385,11 @@ public static partial class Architecture
             case IberianCap.Flat:
                 IberianDeck(m, b.X0, b.X1, b.Z0, z1, b.Deck, b.High, 0.26f, b.Above.Wall, b.Above.Tint, b.Above.Skirt != 0 ? b.Above.Tint : b.Above.Frame, b.Paving, b.PavingTint);
                 break;
+            case IberianCap.Merlons when m.Far:
+                // From a hill a crown is a storey of wall a little higher.
+                for (int s = 0; s < 4; s++) { Facade f = Facade.Around(s, b.X0, b.X1, b.Z0, z1); float half = s % 2 == 0 ? b.Wide / 2 : (z1 - b.Z0) / 2; m.Quad(b.Above.Wall, b.Above.Tint, f.At(-half, b.High), f.At(half, b.High), f.At(half, b.High + 0.95f), f.At(-half, b.High + 0.95f)); }
+                m.Quad(KitMaterial.Brick, Rgb(0.8f, 0.74f, 0.68f), new(b.X0, b.High + 0.95f, z1), new(b.X1, b.High + 0.95f, z1), new(b.X1, b.High + 0.95f, b.Z0), new(b.X0, b.High + 0.95f, b.Z0));
+                break;
             case IberianCap.Merlons:
                 IberianCrown(m, b.X0, b.X1, b.Z0, z1, b.High, 0.34f, b.Above.Wall, b.Above.Tint, Mix(b.Above.Frame, White, 0.3f), 0.7f, 0.85f, 1.1f);
                 break;
@@ -403,7 +408,7 @@ public static partial class Architecture
     }
 
     /// <summary>A room of openings on top of a house, to sit in at dusk (mirador): arches or posts on all four sides under a hipped roof.</summary>
-    private static void IberianLookout(Mason m, float x0, float x1, float z0, float z1, float foot, float top, in IberianSkin skin, in IberianCover cover, uint oak, bool arches)
+    private static void IberianLookout(Mason m, float x0, float x1, float z0, float z1, float foot, float top, in IberianSkin skin, in IberianCover cover, uint oak, bool arches, float eave = 0.24f)
     {
         float sill = top - 1.7f;
         const float thick = 0.28f;
@@ -422,24 +427,26 @@ public static partial class Architecture
             }
             m.Quad(wall, tint, f.At(-half, foot), f.At(half, foot), f.At(half, sill), f.At(-half, sill));
             const float inner = thick + 0.03f;
-            m.Quad(wall, dim, f.At(half - inner, foot, -inner), f.At(-half + inner, foot, -inner), f.At(-half + inner, sill + 0.04f, -inner), f.At(half - inner, sill + 0.04f, -inner));
+            float lip = (arches ? 0.018f : 0.028f) + (s % 2) * 0.006f;
+            m.Quad(wall, dim, f.At(half - inner, foot, -inner), f.At(-half + inner, foot, -inner), f.At(-half + inner, sill + lip, -inner), f.At(half - inner, sill + lip, -inner));
             if (arches)
             {
                 float cheek = thick + 0.08f;
-                IberianArcade(m, f, -half + cheek, half - cheek, sill, sill + 0.85f, top, half > 1.3f ? 3 : 2, thick, order, cheek, cheek - thick);
+                IberianArcade(m, f, -half + cheek, half - cheek, sill, sill + 0.85f, top, half > 2 ? (int)(half * 1.05f) : half > 1.3f ? 3 : 2, thick, order, cheek, cheek - thick);
                 if (m.Near) m.Slab(f, KitMaterial.Ashlar, IberianMarble, -half + 0.006f, half - 0.006f, sill - 0.08f + (s % 2) * 0.006f, sill + 0.02f + (s % 2) * 0.006f, 0.05f - (s % 2) * 0.006f, default, -thick - 0.03f);
                 continue;
             }
             m.Slab(f, KitMaterial.Timber, oak, -half + 0.006f + (s % 2) * 0.05f, half - 0.006f - (s % 2) * 0.05f, sill - 0.08f + (s % 2) * 0.006f, sill + 0.03f + (s % 2) * 0.006f, 0.04f, default, -thick - 0.03f);
-            for (int i = s % 2; i <= 2 - s % 2; i++)
+            int posts = half > 2 ? (int)MathF.Round(half) : 2;
+            for (int i = s % 2; i <= posts - s % 2; i++)
             {
-                float x = -half + 0.12f + (2 * half - 0.24f) * i / 2;
+                float x = -half + 0.12f + (2 * half - 0.24f) * i / posts;
                 m.Beam(KitMaterial.Timber, oak, f.At(x, sill, -0.12f), f.At(x, top - 0.14f, -0.12f), 0.14f, 0.14f, false);
             }
             m.Beam(KitMaterial.Timber, oak, f.At(-half + 0.045f, top - 0.07f, -0.12f), f.At(half - 0.045f, top - 0.07f, -0.12f), 0.16f, 0.16f + (s % 2) * 0.01f);
         }
         if (!m.Far) m.Quad(KitMaterial.Brick, Rgb(1, 0.92f, 0.82f), new(x0 + thick, foot + 0.03f, z1 - thick), new(x1 - thick, foot + 0.03f, z1 - thick), new(x1 - thick, foot + 0.03f, z0 + thick), new(x0 + thick, foot + 0.03f, z0 + thick));
-        IberianHipped(m, x0, x1, z0, z1, top, Math.Min(x1 - x0, z1 - z0) * 0.24f, 0.24f, cover, 0.38f);
+        IberianHipped(m, x0, x1, z0, z1, top, Math.Min(x1 - x0, z1 - z0) * 0.24f, eave, cover, x1 - x0 > 4 ? 0.44f : 0.38f);
     }
 
     /// <summary>What a household keeps on its flat roof.</summary>
@@ -512,7 +519,8 @@ public static partial class Architecture
 
     /// <summary>What the years have done: plaster fallen off where nothing is in the way, a neighbour's old roof line, a creeper by the door.</summary>
     /// <param name="street">The body whose front it is, which may be lower than the rest of the house.</param>
-    private static void IberianAge(Mason m, IberianFront front, in IberianBody b, in IberianBody street, int kind, float w, float side, float ground, uint bloom)
+    /// <param name="blank">The side walls have no windows, so there is room on them.</param>
+    private static void IberianAge(Mason m, IberianFront front, in IberianBody b, in IberianBody street, int kind, float w, float side, float ground, uint bloom, bool blank = true)
     {
         if (m.Far) return;
         float hw = w / 2;
@@ -520,7 +528,7 @@ public static partial class Architecture
         if (skin.Wall == KitMaterial.Plaster && skin.Studs == 0)
         {
             uint core = skin.Core == KitMaterial.Earth ? Rgb(1, 0.86f, 0.66f) : skin.Core == KitMaterial.Brick ? Rgb(1, 0.90f, 0.78f) : Rgb(1, 0.94f, 0.80f);
-            for (int s = 1; s < 4; s += 2) if ((kind + s) % 4 != 0) IberianScar(m, b.Wall(s), (s - 2) * b.Deep * 0.16f, b.High * 0.76f, 2.6f, 1.7f, skin.Core, core, skin.Tint);
+            for (int s = 1; s < 4 && blank; s += 2) if ((kind + s) % 4 != 0) IberianScar(m, b.Wall(s), (s - 2) * b.Deep * 0.16f, b.High * 0.76f, 2.6f, 1.7f, skin.Core, core, skin.Tint);
             if (kind % 2 == 1)
             {
                 Vector2[] spots = [new(side * (hw - 0.55f), ground + 0.15f), new(-side * (hw - 0.6f), 0.95f), new(0.1f, ground + 0.3f), new(-side * (hw - 0.5f), street.High - 0.8f)];

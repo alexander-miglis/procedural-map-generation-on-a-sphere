@@ -31,8 +31,14 @@ public static partial class Architecture
         public void Later(Action trim) => _trim.Add(trim);
         public void Trim() { foreach (Action a in _trim) a(); }
 
+        private readonly List<Vector4> _shut = [];
+        /// <summary>Keeps a part of the wall free for something else: left, foot, right, top.</summary>
+        public void Shut(float x0, float y0, float x1, float y1) => _shut.Add(new(x0, y0, x1, y1));
+        private bool Free(float x, float y, float w, float h) => !_shut.Any(s => x + w / 2 > s.X && x - w / 2 < s.Z && y + h > s.Y && y < s.W);
+
         public void Add(Opening o)
         {
+            if (!Free(o.X, o.Y, o.W, o.H)) return;
             if (!o.Landmark && o.Fill is Fill.Glass or Fill.Door && _kept > 0) { o = o with { Landmark = true }; _kept--; }
             Holes.Add(o);
             Taken.Add(o);
@@ -41,6 +47,7 @@ public static partial class Architecture
         /// <summary>An ordinary window: framed, with a sill, perhaps with shutters.</summary>
         public void Window(float x, float y, float w, float h, bool shutters = false, bool bars = false, Head head = Head.Flat)
         {
+            if (!Free(x, y, w, h)) return;
             IberianSkin skin = Skin(y);
             Add(skin.Glass(x, y, w, h, head) with { Sill = !bars, Shutters = shutters && head == Head.Flat ? Paint : 0 });
             if (bars) Later(() => IberianGrille(m, Plane(y), x, y - 0.05f, w + 0.12f, h + 0.1f));
@@ -63,23 +70,25 @@ public static partial class Architecture
             var gate = new IberianPortal(x, 0, w, h, Fill.Door, new IberianOrder(head, skin.Wall, skin.Tint, White, Rgb(0.78f, 0.38f, 0.28f)) { Band = 0.24f }) { Margin = 0.14f, Alfiz = 0.12f, Frame = skin.Dress == KitMaterial.Plaster ? skin.Frame : Rgb(1, 0.92f, 0.76f), FieldTint = field, Leaf = Paint };
             Taken.Add(gate.Hole);
             if (m.Near) Holes.Add(gate.Hole);
-            Later(() => IberianGate(m, Plane(0), gate));
+            Later(() => { IberianGate(m, Plane(0), gate); IberianCheeks(m, Plane(0), x, w / 2, 0, 1.4f, 0.043f); });
         }
 
         /// <summary>Two or three small arches on slim columns.</summary>
         public void Twin(float x, float y, float w, float h, IberianHead head = IberianHead.Horseshoe, int bays = 2)
         {
+            if (!Free(x, y, w, h)) return;
             IberianSkin skin = Skin(y);
             var order = new IberianOrder(head, skin.Wall == KitMaterial.Brick ? KitMaterial.Brick : KitMaterial.Plaster, skin.Wall is KitMaterial.Plaster or KitMaterial.Brick ? skin.Tint : Rgb(1, 0.94f, 0.82f), White, Rgb(0.80f, 0.44f, 0.32f)) { Band = 0.07f };
             Taken.Add(IberianPane(x, y, w, h));
             if (m.Near) Holes.Add(Taken[^1]);
             else if (m.Far && _kept-- > 0) Holes.Add(new Opening(x, y, w, h - 0.1f, Head.Flat, Fill.Dark) { Frame = 0, Landmark = true });
-            Later(() => IberianTwin(m, Plane(y), x, y, w, h, order, bays, false));
+            Later(() => { IberianTwin(m, Plane(y), x, y, w, h, order, bays, false); IberianCheeks(m, Plane(y), x, w / 2 - 0.08f, y, y + Math.Max(h * 0.5f, h - w / bays * 0.75f)); });
         }
 
         /// <summary>A tall window with a balcony of its own.</summary>
         public void Balcony(float x, float floor, float h, bool iron, float half = 0.78f, float reach = 0.62f)
         {
+            if (!Free(x, floor, 0.95f, h)) return;
             IberianSkin skin = Skin(floor);
             Add(skin.Glass(x, floor + 0.04f, 0.95f, h));
             Later(() => IberianBalcony(m, Plane(floor), x - half, x + half, floor + 0.02f, reach, iron ? Rgb(1, 0.95f, 0.84f) : oak, iron ? Rgb(0.62f, 0.58f, 0.56f) : oak, iron, 0.32f));
@@ -89,7 +98,8 @@ public static partial class Architecture
         /// A shop: a wide hole one buys through, over a counter, its lower board let down and an awning over it.
         /// </summary>
         /// <param name="arch">Under a round arch of brick or stone.</param>
-        public void Shop(float x, float w, IberianTrade trade, uint dye, int awning, bool arch = false)
+        /// <param name="flush">Nothing stands out over the street: the counter is in the thickness of the wall.</param>
+        public void Shop(float x, float w, IberianTrade trade, uint dye, int awning, bool arch = false, bool flush = false, float deep = 1.5f)
         {
             const float sill = 0.92f;
             IberianSkin skin = Skin(0);
@@ -101,8 +111,9 @@ public static partial class Architecture
             Later(() =>
             {
                 Facade f = Plane(0);
-                IberianRoomBehind(m, f, x, sill, w, h, trade, oak);
+                IberianRoomBehind(m, f, x, sill, w, h, deep, trade, oak);
                 if (m.Far) return;
+                if (flush) { IberianWares(m, new Facade(f.At(0, 0, -0.42f), f.Right), x, sill, w, trade, dye); return; }
                 m.Slab(f, KitMaterial.Planks, oak, x - w / 2 - 0.1f, x + w / 2 + 0.1f, sill - 0.08f, sill + 0.02f, 0.5f, f.Right);
                 if (m.Near) foreach (int s in (ReadOnlySpan<int>)[-1, 1]) m.Beam(KitMaterial.Timber, oak, f.At(x + s * w * 0.36f, sill - 0.55f, -0.02f), f.At(x + s * w * 0.36f, sill - 0.1f, 0.4f), 0.07f, 0.07f, false);
                 IberianWares(m, f, x, sill + 0.02f, w, trade, dye);
@@ -140,11 +151,19 @@ public static partial class Architecture
         }
     }
 
+    /// <summary>At the middle distance what is painted on a wall stands a little off it; this closes its two sides, for whoever looks along the wall.</summary>
+    private static void IberianCheeks(Mason m, in Facade f, float x, float half, float y0, float y1, float proud = 0.033f)
+    {
+        if (!m.Middle) return;
+        m.Quad(KitMaterial.Plaster, IberianDim, f.At(x - half, y0), f.At(x - half, y0, proud), f.At(x - half, y1, proud), f.At(x - half, y1));
+        m.Quad(KitMaterial.Plaster, IberianDim, f.At(x + half, y0, proud), f.At(x + half, y0), f.At(x + half, y1), f.At(x + half, y1, proud));
+    }
+
     /// <summary>What one sees through the hole of a shop: a dim room with a shelf along its back.</summary>
-    private static void IberianRoomBehind(Mason m, in Facade f, float x, float y, float w, float h, IberianTrade trade, uint oak)
+    private static void IberianRoomBehind(Mason m, in Facade f, float x, float y, float w, float h, float deep, IberianTrade trade, uint oak)
     {
         if (!m.Near) return;
-        const float front = 0.3f, deep = 1.5f;
+        const float front = 0.3f;
         float a = x - w / 2, b = x + w / 2, top = y + h, low = y - 0.2f;
         uint dim = Rgb(0.36f, 0.31f, 0.27f);
         Facade rear = new(f.At(0, 0, -deep), f.Right);
@@ -153,13 +172,14 @@ public static partial class Architecture
         m.Quad(KitMaterial.Plaster, Times(dim, 0.8f), f.At(b, low, -deep), f.At(b, low, -front), f.At(b, top, -front), f.At(b, top, -deep));
         m.Quad(KitMaterial.Planks, Rgb(0.45f, 0.4f, 0.36f), f.At(a, low, -front), f.At(b, low, -front), f.At(b, low, -deep), f.At(a, low, -deep), f.Right);
         m.Quad(KitMaterial.Planks, Rgb(0.4f, 0.35f, 0.3f), f.At(a, top, -deep), f.At(b, top, -deep), f.At(b, top, -front), f.At(a, top, -front), f.Right);
-        m.Slab(rear, KitMaterial.Planks, Times(oak, 0.6f), a + 0.05f, b - 0.05f, y + 0.55f, y + 0.6f, 0.3f);
+        float shelf = deep > 1 ? 0.3f : 0.16f;
+        m.Slab(rear, KitMaterial.Planks, Times(oak, 0.6f), a + 0.05f, b - 0.05f, y + 0.55f, y + 0.6f, shelf);
         int things = Math.Max(2, (int)(w / 0.45f));
         for (int i = 0; i < things; i++)
         {
             float u = a + 0.15f + (w - 0.3f) * (i + 0.5f) / things, tall = 0.16f + 0.1f * ((i * 7) % 3);
             uint tint = Times(IberianGood(trade, i), 0.6f);
-            m.Slab(rear, KitMaterial.Plaster, tint, u - 0.11f, u + 0.11f, y + 0.6f, y + 0.6f + tall, 0.22f);
+            m.Slab(rear, KitMaterial.Plaster, tint, u - 0.11f, u + 0.11f, y + 0.6f, y + 0.6f + tall, shelf - 0.08f);
         }
     }
 
@@ -241,7 +261,7 @@ public static partial class Architecture
         float a = x - w / 2, b = x + w / 2, top = y + h, rail = y + h * 0.40f, dark = 0.05f;
         if (m.Far)
         {
-            m.Quad(KitMaterial.Planks, Times(wood, 0.7f), f.At(a, y, 0.05f), f.At(b, y, 0.05f), f.At(b, top, 0.05f), f.At(a, top, 0.05f));
+            m.Quad(KitMaterial.Planks, Times(wood, 0.7f), f.At(a, y, 0.03f), f.At(b, y, 0.03f), f.At(b, top, 0.03f), f.At(a, top, 0.03f));
             return;
         }
         // Three faces: boards up to the height of a sill, above them the lattice before the dark.
