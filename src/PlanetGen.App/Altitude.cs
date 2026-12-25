@@ -34,8 +34,10 @@ internal sealed class Altitude
     {
         if (double.IsNaN(_level) || height != _given)
         {
+            bool asked = height != _given;
             height = Math.Max(Least, height);
-            (_level, Chosen) = (double.IsNaN(_level) ? carried + height : _level + height - _given, height);
+            _level = double.IsNaN(_level) ? carried + height : _level + height - _given;
+            if (asked) Chosen = height;
         }
 
         if (follow || Chosen <= Afoot)
