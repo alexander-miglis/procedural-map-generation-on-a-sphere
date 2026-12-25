@@ -320,7 +320,7 @@ public sealed partial class TownLife
             c.Trade = m.Living switch
             {
                 Living.Forge => "blows the bellows at the smithy", Living.Stall => "helps at a stall, where the master " + m.Trade,
-                _ => m.Woman ? "learns from a " + m.Trade : "apprentice to a " + m.Trade
+                _ => $"{(m.Woman ? "learns from" : "apprentice to")} {("aeiou".Contains(m.Trade[0]) ? "an" : "a")} {m.Trade}"
             };
         }
     }
@@ -625,7 +625,11 @@ public sealed partial class TownLife
             if (well != null) there = ByTheWell(well, c.Index);
         }
         else if (Around(c.House.X, c.House.Y, 150, c.Index, day, 70 + half) is >= 0 and var node) there = On(node, 3 + c.Index % (3 * Rounds));
-        if (there == null) return;
+        if (there == null || p.Walk(c.House, there) > 1)
+        {
+            p.Fill(Small.Helping, c.House, to, 0.5);
+            return;
+        }
         Spot home = c.Home >= 0 ? Beside(_homes[c.Home].Front, c.Index) : c.House;
         bool water = chore == Chore.Water;
         Pack out_ = water ? Small.AtTheWell : Small.AfterSticks, back = water ? Small.WithWater : Small.WithSticks;
@@ -744,12 +748,12 @@ public sealed partial class TownLife
             for (int k = 0; k < 9 && p.Free < to - 0.4; k++)
             {
                 double roll = H(c.Index, 195, day * 32L + k + (to > noon ? 16 : 0)), before = p.Free;
-                if (roll < 0.17 && _wells.Count > 0 && _wells.MinBy(w => Between(w[0], at)) is { } well && Between(well[0], at) < 160)
+                if (roll < 0.17 && _wells.Count > 0 && _wells.MinBy(w => Between(w[0], at)) is { } well && p.Walk(ByTheWell(well, c.Index)) < 0.8)
                 {
                     p.Next(ByTheWell(well, c.Index), 0.06, Doing.Stand, "drawing water for the shop", Doing.Fetch);
                     if (p.Take(steps, out Bit bit)) p.Next(at, 0.2, bit.How, bit.What, Doing.Fetch);
                 }
-                else if (roll < 0.3 && Around(at.X, at.Y, 90, c.Index, day, 80 + k) is >= 0 and var node)
+                else if (roll < 0.3 && Around(at.X, at.Y, 90, c.Index, day, 80 + k) is >= 0 and var node && p.Walk(On(node, 3 + c.Index % (3 * Rounds))) < 0.8)
                 {
                     p.Next(On(node, 3 + c.Index % (3 * Rounds)), 0.06, Doing.Talk, "on an errand for the shop", Doing.Carry);
                     p.One(steps, at, p.Free + p.Walk(at) + 0.2);
@@ -784,10 +788,12 @@ public sealed partial class TownLife
                 at = Beside(stall.Buyers[k % 3], c.Index);
             }
             Pack pack = begs ? Small.Begging : Small.Astray;
+            // Where the crowds are too far off there are still the streets round about.
+            if (p.Walk(c.House, at) > 1.2 && Around(c.House.X, c.House.Y, 120, c.Index, day, 90 + k) is >= 0 and var node) (at, pack) = (On(node, 3 + c.Index % (3 * Rounds)), Small.Roaming);
             if (k == 0) p.Fill(Small.Loose, c.House, from - p.Walk(at), 0.3);
             if (p.Take(pack, out Bit bit) && p.Go(at, from, from + 0.5, bit.How, bit.What, !begs && k % 3 == 1 ? Doing.Run : Doing.Walk)) p.Fill(pack, at, to, 0.5);
         }
-        p.Fill(Small.Loose, c.House, Math.Max(p.Free + p.Walk(c.House) + 0.6, t0 + 19), 0.5);
+        p.Fill(Small.Hiding, c.House, Math.Max(p.Free + p.Walk(c.House) + 0.6, t0 + 19), 0.5);
         p.Go(c.House, 0, t0 + 26.9, Doing.Lie, "asleep", must: true);
     }
 }

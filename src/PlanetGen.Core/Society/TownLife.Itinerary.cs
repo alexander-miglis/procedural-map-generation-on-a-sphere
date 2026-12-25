@@ -105,7 +105,7 @@ public sealed partial class TownLife
             Bit[] bits = pack.Bits;
             if (place.Drawn != _drawn)
             {
-                double a = pack.InOrder ? town.H(Who.Index, 221) : R(222, pack.Id);
+                double a = pack.InOrder ? town.H(Who.Index, 221) : R(222, pack.Mark);
                 // The one roll does for both: where to begin and how to go on.
                 var (first, stride) = pack.Begin(a, a * 997 % 1, Day);
                 place = (_drawn, (short)first, (short)stride);

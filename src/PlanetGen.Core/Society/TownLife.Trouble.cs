@@ -165,7 +165,8 @@ public sealed partial class TownLife
         {
             p.Go(p.Here, 0, t0 + 6.5, Doing.Lie, "sleeping badly on the gaol floor", must: true);
             p.Go(p.Here, 0, t0 + 8, Doing.Sit, "counting the stones of the wall", must: true);
-            if (_pillory != null)
+            if (_pillory == null || p.Walk(_pillory) > 3) p.Fill(Livings.InGaol, p.Here, t0 + 13, 0.8);
+            else
             {
                 p.Go(_pillory, t0 + 10, t0 + 10.7, Doing.Stand, "in the pillory for thieving", must: true);
                 p.Go(_pillory, 0, t0 + 11.4, Doing.Stand, "being pelted with cabbage stalks", must: true);
@@ -305,7 +306,7 @@ public sealed partial class TownLife
                 double before = p.Free, stay = 0.08 + 0.2 * H(c.Patrol, 153, round * 64 + k);
                 Spot next = On(Beat(c.Patrol, k, round), which);
                 if (Math.Max(p.Free + p.Walk(next), start) + stay + p.Walk(next, back) > end) break;
-                if (!p.Take(Livings.Rounds, out Bit bit)) return;
+                if (!p.Take((p.Free - t0) % 24 is > 6 and < 19.3 ? Livings.Rounds : Livings.DarkRounds, out Bit bit)) return;
                 if (k == 1 && start > 0) p.Go(next, start, start + stay, bit.How, bit.What, must: true, lane: lane);
                 else p.Next(next, stay, bit.How, bit.What, lane: lane);
                 if (p.Free <= before) break;

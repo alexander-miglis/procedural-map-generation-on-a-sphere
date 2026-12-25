@@ -38,7 +38,7 @@ public sealed partial class TownLife
 
         Leg at = LegAt(plan, local);
         string doing = local >= at.Arrive ? at.To.Indoors || at.Why.Contains(at.To.Name) || at.To.Name is "home" or "the street" || at.Game?.Kind == Play.Doll ? at.Why : at.Game != null ? $"{at.Why} {(at.To.Name.StartsWith("the step") ? "on" : at.Game.Kind is Play.Flock or Play.Crows ? "in" : at.Game.Kind is Play.Lesson or Play.Choir ? "by" : "on")} {at.To.Name}" : at.To.Name == "a neighbour's door" ? $"{at.Why}, at a neighbour's door" : $"{at.Why}, by {at.To.Name}"
-            : at.Going == Doing.Run ? at.Why : $"on the way {(at.To == c.House ? "home" : "to " + at.To.Name)}: {at.Why}";
+            : at.Going == Doing.Run ? at.Why : $"on the way {(at.To == c.House || at.To == c.Front ? "home" : "to " + at.To.Name)}: {at.Why}";
 
         if (at.Game is { Players: > 1 } game && local >= at.Arrive) doing += Company(c, game);
 
