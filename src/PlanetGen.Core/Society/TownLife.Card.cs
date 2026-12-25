@@ -154,7 +154,7 @@ public sealed partial class TownLife
         Living.Beg => "one day is like another",
         Living.Steal => "keeps no regular hours",
         Living.Cloister or Living.Altar => "keeps the hours, and says mass on Sunday",
-        Living.Stall => "market on Wednesday and Saturday, church on Sunday",
+        Living.Stall => "at the stall most days, the big market on Wednesday and Saturday, church on Sunday",
         Living.Field => "in the fields Monday to Saturday, church on Sunday",
         Living.Play => c.School >= 0 ? "lessons every morning but Sunday, and church then" : c.Age < 8 ? "no cares yet" : "a hand with the beasts, the water and the wood, and the rest of the day to play",
         Living.Apprentice => "at the master's side Monday to Saturday, church on Sunday",

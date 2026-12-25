@@ -301,6 +301,11 @@ internal static class Hours
 
     // ---------------------------------------------------------------- with others
 
+    public static readonly Pack Shopping = Pack.Of(
+        new("haggling", Talk), new("buying what the house needs"), new("looking over the wares"), new("asking what it costs", Talk), new("counting out pennies", Rub),
+        new("complaining about the weight", Talk), new("pointing at the better ones", Point), new("waiting to be served"), new("hearing the news over the counter", Talk),
+        new("walking off, to be called back", Wave), new("putting it all in the basket"), new("comparing with the stall next door", Point), new("letting nobody push in front"));
+
     public static readonly Pack Chatting = Pack.Of(
         new("trading gossip", Gossip, Talk), new("passing the time of day", Talk), new("talking about the price of eggs", Talk), new("hearing who is to marry whom", Talk), new("talking about the weather as if it were news", Talk),
         new("laughing about the new priest's ears", Talk), new("complaining about somebody's dog", Talk),

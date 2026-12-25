@@ -119,6 +119,10 @@ public sealed partial class TownLife
         _begging.Sort((a, b) => Row(a).CompareTo(Row(b)));
         _shelters.Sort((a, b) => Row(a).CompareTo(Row(b)));
 
+        // And stall by stall, up one row and down the next.
+        static (int, double) Aisle(Spot s) => ((int)Math.Floor(s.Y / 12), ((int)Math.Floor(s.Y / 12) & 1) == 0 ? s.X : -s.X);
+        _stalls.Sort((a, b) => Aisle(a.Keeper).CompareTo(Aisle(b.Keeper)));
+
         int key = 0;
         foreach (Patch f in fields)
         {

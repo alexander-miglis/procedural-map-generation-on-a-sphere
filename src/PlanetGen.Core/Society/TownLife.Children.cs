@@ -706,7 +706,7 @@ public sealed partial class TownLife
             p.One(Small.Table, c.House, t0 + 12.8);
             p.Fill(Small.Yard, c.House, t0 + 17, 0.7, Small.Chores, 0.4);
         }
-        else if (!stall || p.Market || H(m.Work.Building, 71, day) <= 0.5)
+        else if (!stall || !Shut(m.Work.Building, day, p.Market))
         {
             Pack steps = stall ? Small.AtTheStall : m.Living == Living.Forge ? Small.AtTheForge : Small.AtTheBench;
             Morning(t0 + 7.3 - p.Walk(at));

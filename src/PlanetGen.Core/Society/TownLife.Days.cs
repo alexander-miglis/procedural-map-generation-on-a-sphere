@@ -186,7 +186,7 @@ public sealed partial class TownLife
                 if (baker || !AtTheDoor(c)) at = c.Work.Building == c.House.Building ? c.House : _doors[c.Work.Building] ?? c.House;
                 break;
             case Living.Stall:
-                if (!p.Market && H(c.Work.Building, 71, p.Day) > 0.5) (at, steps) = (c.House, Trade.StallShut);
+                if (Shut(c.Work.Building, p.Day, p.Market)) (at, steps) = (c.House, Trade.StallShut);
                 else (start, end) = (t0 + 7.2 + 0.5 * p.R(72), t0 + 16.3 + p.R(73));
                 break;
             case Living.Desk: (start, end) = (start + 0.6, end - 0.4); break;
@@ -329,12 +329,15 @@ public sealed partial class TownLife
         bool keeper = home?.Keeper == c.Index;
         var water = WaterAt(c, p.Day);
         var stall = p.Sunday ? null : ShopAt(c, p);
+        var later = stall?.At > dinner ? stall : null;
+        if (later != null) stall = null;
         var bread = keeper && !p.Sunday ? TurnAt(home!.Bread, home.BreadTurn, p.Day) : null;
         for (int k = 0; k < 3; k++)
         {
             double a = water?.At ?? double.MaxValue, b = stall?.At ?? double.MaxValue, d = bread?.At ?? double.MaxValue, at = Math.Min(a, Math.Min(b, d));
-            if (at > cook - 0.2) break;
-            Spot there = at == a ? water!.Value.There : at == b ? stall!.Value.There : bread!.Value.There;
+            // Who comes home from the market with half an hour to spare can still have dinner ready.
+            if (at > (at == b ? dinner - StallsATrip * StallTurn - 0.3 : cook - 0.2)) break;
+            Spot there = at == a ? water!.Value.There : at == b ? BuyerAt(stall!.Value.Place, 0).At : bread!.Value.There;
             Busy(at - p.Walk(c.House, there));
             if (at == a)
             {
@@ -343,7 +346,7 @@ public sealed partial class TownLife
             }
             else if (at == b)
             {
-                p.Go(there, at, at + StallTurn - 0.04, stall!.Value.How, stall.Value.What);
+                GoShopping(p, stall!.Value);
                 stall = null;
             }
             else
@@ -368,8 +371,19 @@ public sealed partial class TownLife
         else if (p.Sunday) Idle(c, p);
         else
         {
-            Busy(t0 + 14.1);
-            if (c.Circle >= 0 && !c.Is(Temper.Hardworking)) Chat(c, p, t0 + 14, t0 + 15, Hours.Chatting, c.House);
+            void Market()
+            {
+                Busy(later!.Value.At - p.Walk(BuyerAt(later.Value.Place, 0).At));
+                GoShopping(p, later.Value);
+                later = null;
+            }
+            if (later?.At < t0 + 15) Market();
+            if (p.Free < t0 + 14.2)
+            {
+                Busy(t0 + 14.1);
+                if (c.Circle >= 0 && !c.Is(Temper.Hardworking)) Chat(c, p, t0 + 14, t0 + 15, Hours.Chatting, c.House);
+            }
+            if (later != null) Market();
             if (keeper && TurnAt(home!.Ale, home.AleTurn, p.Day) is { } ale && ale.At > p.Free)
             {
                 Busy(ale.At - p.Walk(ale.There));
@@ -406,14 +420,39 @@ public sealed partial class TownLife
         if (p.Go(turn.There, turn.At, turn.At + WellTurn - 0.03, Doing.Stand, "drawing water")) p.Next(c.House, 0.1, Doing.Stand, "bringing the water in");
     }
 
-    private (double At, Spot There, Doing How, string What)? ShopAt(Citizen c, Itinerary p)
+    /// <summary>When people set out for the market, in the morning and after dinner, and how many stalls they go along then.</summary>
+    private static readonly double[] Trips = [8, 9.2, 10.4, 13.5, 14.7];
+    private const int StallsATrip = 4;
+
+    /// <summary>Not every stall is open on days that are no market days.</summary>
+    private bool Shut(int stall, int day, bool market) => !market && H(stall, 71, day) > 0.8;
+
+    /// <summary>The hour somebody is to be at the market, and the first of the places at the counters they have there.</summary>
+    private (double At, int Place)? ShopAt(Citizen c, Itinerary p)
     {
-        if (c.MarketTurn < 0) return null;
-        int places = _stalls.Count * 3, turns = places * (p.Market ? 26 : 12), mine = (int)InTurn(c.MarketTurn + (long)p.Day * 101, _shoppers);
-        if (mine >= turns) return null;
-        Counter stall = _stalls[mine / 3 % _stalls.Count];
-        if (!p.Market && H(stall.Building, 71, p.Day) > 0.5) return null;
-        return (p.T0 + 8.2 + mine / places * StallTurn, stall.Buyers[mine % 3], H(mine, 84, p.Day) < 0.5 ? Doing.Talk : Doing.Stand, H(mine, 85, p.Day) < 0.4 ? "haggling" : "buying what the house needs");
+        if (c.MarketTurn < 0 || p.R(252) > (p.Market ? 0.95 : 0.7)) return null;
+        int places = _stalls.Count * 3, mine = (int)InTurn(c.MarketTurn + (long)p.Day * 101, _shoppers), one = mine / Trips.Length;
+        // All over the market, however few they are; the step is a prime, so that no two get the same place.
+        return one >= places ? null : (p.T0 + Trips[mine % Trips.Length], (int)(one * 7919L % places));
+    }
+
+    /// <summary>
+    /// Where they stand at each stall of their trip. Everybody goes on by one stall and one place at the same
+    /// moment, so nobody finds somebody else in theirs.
+    /// </summary>
+    private (Spot At, int Stall) BuyerAt(int place, int stop)
+    {
+        Counter stall = _stalls[(place / 3 + stop) % _stalls.Count];
+        return (stall.Buyers[(place + stop) % 3], stall.Building);
+    }
+
+    private void GoShopping(Itinerary p, (double At, int Place) trip)
+    {
+        for (int k = 0; k < StallsATrip; k++)
+        {
+            var (at, stall) = BuyerAt(trip.Place, k);
+            if (!Shut(stall, p.Day, p.Market) && p.Take(Hours.Shopping, out Bit bit)) p.Go(at, trip.At + k * StallTurn, trip.At + (k + 1) * StallTurn - 0.04, bit.How, bit.What);
+        }
     }
 
     /// <summary>With those of one's circle, somewhere near, at an hour that suits them all.</summary>

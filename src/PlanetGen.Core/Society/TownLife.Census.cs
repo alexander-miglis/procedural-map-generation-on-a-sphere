@@ -300,7 +300,7 @@ public sealed partial class TownLife
                 double dx = _wells[w][0].X - h.Door.X, dy = _wells[w][0].Y - h.Door.Y;
                 if (dx * dx + dy * dy < near) (near, well) = (dx * dx + dy * dy, w);
             }
-            bool market = _stalls.Count > 0 && Between(_stalls[0].Keeper, h.Door) < 420;
+            bool market = _stalls.Count > 0 && Between(_stalls[_stalls.Count / 2].Keeper, h.Door) < 420;
             foreach (int i in h.Members)
             {
                 Citizen c = _people[i];
