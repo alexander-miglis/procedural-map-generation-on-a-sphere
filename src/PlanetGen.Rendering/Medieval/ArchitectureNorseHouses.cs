@@ -9,12 +9,6 @@ namespace PlanetGen.Rendering.Medieval;
 // Where the Norse live and trade: board and log houses, gable to the street, under shingle or turf.
 public static partial class Architecture
 {
-    /// <summary>What a Norse household paints with: tar, red ochre boiled in blubber, yellow ochre, or nothing at all.</summary>
-    private static uint NorsePaint(int which, Rng rng) => Times((which & 7) switch
-    {
-        0 or 3 => Rgb(0.98f, 0.36f, 0.25f), 1 => Rgb(1.00f, 0.80f, 0.40f), 2 or 6 => Rgb(0.62f, 0.49f, 0.40f), 4 => Rgb(1.00f, 0.98f, 0.95f), 5 => Rgb(1.00f, 0.66f, 0.42f), _ => Rgb(0.86f, 0.30f, 0.24f)
-    }, Draw(rng, 0.88f, 1));
-
     /// <summary>
     /// The two boards along a gable, run on past each other above the ridge. Some households have the ends
     /// cut into beasts.

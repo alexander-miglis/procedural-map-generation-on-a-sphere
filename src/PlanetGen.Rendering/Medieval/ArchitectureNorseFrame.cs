@@ -329,7 +329,7 @@ public static partial class Architecture
                     foreach (int t in (ReadOnlySpan<int>)[-1, 1])
                     {
                         float x = t * (half - 0.006f);
-                        float high = m.Near ? h - 0.01f : 0.217f, proud = m.Near ? 0.041f : 0.034f;
+                        float high = h - 0.01f, proud = m.Near ? 0.041f : 0.049f;
                         m.Both(KitMaterial.Timber, c.Post, f.At(x, 0.01f), f.At(x, 0.01f, proud), f.At(x, high, proud), f.At(x, high));
                     }
                 if (m.Middle && !front && Blank == Sides.None && f.Origin.Y > 0.5f) m.Quad(KitMaterial.Timber, c.Post, f.At(-half, 0.217f, 0.043f), f.At(half, 0.217f, 0.043f), f.At(half, 0.217f), f.At(-half, 0.217f), f.Right);
