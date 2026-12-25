@@ -70,7 +70,7 @@ public static partial class Architecture
             if (at == 2) { foreach (int t in (ReadOnlySpan<int>)[-1, 1]) if (!under) holes.Add(Vent(i + t + 1) with { X = t * hw * 0.42f }); return holes; }
             if (i == 0)
             {
-                holes.Add(k.Door(0, plan == 1 ? 2.6f : 1.5f, plan == 1 ? 2.9f : plan == 0 ? 2.0f : 2.4f, plan > 0 || !k.Framed) with { Landmark = true });
+                holes.Add(k.Door(0, plan == 1 ? 2.6f : 1.5f, plan == 1 ? 2.9f : plan == 0 ? 2.0f : 2.4f, plan > 0) with { Landmark = true });
                 if (under) foreach (int t in (ReadOnlySpan<int>)[-1, 1]) holes.Add(new Opening(t * 2.75f, 1.3f, 0.6f, 0.9f, Head.Flat, Fill.Dark) { FrameMaterial = KitMaterial.Ashlar, FrameTint = k.Dressed, Frame = 0.12f, Depth = 0.25f });
             }
             else holes.Add(new Opening(0, 0.24f, 1.15f, tall - 0.55f, Head.Flat, Fill.Boards) { FrameTint = k.Oak, Frame = 0.1f, Tint = k.Paint, Depth = 0.1f });
@@ -255,7 +255,7 @@ public static partial class Architecture
                 }
             // A gable to the street, wide enough for a coach.
             float e0 = s > 0 ? hw - end : -hw, e1 = e0 + end;
-            EnglishHouse coach = EnglishRange(m, k, [k.Floor(0, 3.6f, 3), k.Floor(1, 2.3f, 3, 0.25f)], e0, e1, z0 - 0.04f, 3.7f, top, k.Pitch, (i, at, w, tall) => at == 0
+            EnglishHouse coach = EnglishRange(m, k, [k.Floor(0, 3.6f, 3), k.Floor(1, 2.3f, 3, 0.25f)], e0, e1, z0 - 0.04f, 3.68f, top, k.Pitch, (i, at, w, tall) => at == 0
                 ? i == 0 ? [k.Door(0, 2.8f, 3.05f) with { Landmark = true }] : [k.Window(-1.15f, 0.8f, 0.85f, 1.05f), k.Window(1.15f, 0.8f, 0.85f, 1.05f), .. top == EnglishTop.Hip ? new List<Opening>() : [EnglishAttic(k, tall, 0, 3.4f)]]
                 : at == (s > 0 ? 1 : 3) ? Row(2, w, k.Window(0, 0.9f, 0.8f, 1.05f, i == 0)) : at == 2 ? Row(2, w, k.Window(0, 0.9f, 0.8f, 1.05f, i == 0)) : []);
             coach.Stack(m, s * 0.5f, -0.3f, 0.9f, 0.7f, 0.9f, k.Stack, k.StackTint);

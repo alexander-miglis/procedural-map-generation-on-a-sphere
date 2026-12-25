@@ -211,7 +211,7 @@ public static partial class Architecture
             using var _ = m.At(t * hw, 0, (zf + back) / 2, -t * QuarterTurn);
             bool open = gallery > 0 && t == s;
             EnglishStorey[] low = [yard.Floor(0, 3.0f, 4), yard.Floor(1, 2.6f, m.Near ? 5 : 2)];
-            EnglishHouse side = Range(yard, low, -length / 2, length / 2, 0.02f, wide, EnglishTop.Eaves, yard.Pitch * 0.8f, (i, at, across, high) =>
+            EnglishHouse side = Range(yard, low, -length / 2, length / 2, 0.32f, wide, EnglishTop.Eaves, yard.Pitch * 0.8f, (i, at, across, high) =>
             {
                 if (at != 0) return [];
                 if (i == 0) return [yard.Window(-2.9f, 1, 1.0f, 1.3f, true), yard.Door(-0.6f, 1.0f, 2.15f), yard.Door(2.5f, 2.2f, 2.3f) with { Tint = yard.Oak }];

@@ -13,6 +13,22 @@ public static partial class Architecture
 {
     private static IEnumerable<Regional> English() =>
     [
+        new(Structure.TownHouse, (s, _, l) => EnglishHouseInTown(s, l), 2700, 600, 60),
+        new(Structure.TerracedHouse, (s, _, l) => EnglishTerracedHouse(s, l), 2700, 600, 60),
+        new(Structure.NarrowHouse, (s, _, l) => EnglishNarrowHouse(s, l), 2200, 450, 50),
+        new(Structure.WideHouse, (s, _, l) => EnglishWideHouse(s, l), 3600, 700, 110),
+        new(Structure.CornerHouse, (s, _, l) => EnglishCornerHouse(s, l), 3600, 700, 110),
+        new(Structure.TowerHouse, (s, _, l) => EnglishTowerHouse(s, l), 3600, 700, 110),
+        new(Structure.ArcadeHouse, (s, _, l) => EnglishArcadeHouse(s, l), 3600, 700, 110),
+        new(Structure.CourtyardHouse, (s, _, l) => EnglishCourtyardHouse(s, l), 7000, 1500, 260),
+        new(Structure.Tenement, (s, _, l) => EnglishTenement(s, l), 3600, 700, 110),
+        new(Structure.Bakery, (s, _, l) => EnglishBakery(s, l), 3600, 700, 110),
+        new(Structure.Brewery, (s, _, l) => EnglishBrewery(s, l), 4200, 900, 160),
+        new(Structure.Bathhouse, (s, _, l) => EnglishBathhouse(s, l), 4200, 900, 160),
+        new(Structure.Workshop, (s, _, l) => EnglishWorkshop(s, l), 3600, 700, 110),
+        new(Structure.Granary, (s, _, l) => EnglishGranary(s, l), 4200, 900, 160),
+        new(Structure.Almshouse, (s, _, l) => EnglishAlmshouse(s, l), 4200, 900, 160),
+        new(Structure.Stables, (s, _, l) => EnglishStables(s, l), 4200, 900, 160),
         new(Structure.TownHall, (s, _, l) => EnglishTownHall(s, l), 9000, 2000, 350),
         new(Structure.Palace, (s, _, l) => EnglishPalace(s, l), 14000, 3000, 500),
         new(Structure.Abbey, (s, _, l) => EnglishAbbey(s, l), 14000, 3000, 500),

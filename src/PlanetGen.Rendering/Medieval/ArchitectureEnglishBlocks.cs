@@ -63,11 +63,18 @@ public static partial class Architecture
     /// </summary>
     /// <param name="side">1 with the door at the right end, -1 at the left.</param>
     /// <param name="sign">Height of the sign over the street, 0 for none.</param>
-    private static List<Opening> EnglishStreetFloor(Mason m, EnglishLook k, in Facade f, float wide, float high, float side, EnglishShop shop, EnglishTrade trade, int shelter, float sign = 0, float reach = 0)
+    /// <param name="gate">Breadth of a cart gate at the end away from the door, 0 for none.</param>
+    private static List<Opening> EnglishStreetFloor(Mason m, EnglishLook k, in Facade f, float wide, float high, float side, EnglishShop shop, EnglishTrade trade, int shelter, float sign = 0, float reach = 0, float gate = 0)
     {
         float hw = wide / 2, dw = 1.0f, dx = side * (hw - 0.62f - dw / 2);
         var holes = new List<Opening> { k.Door(dx, dw, 2.25f) };
         float a = side > 0 ? -hw + 0.32f : dx + dw / 2 + 0.34f, b = side > 0 ? dx - dw / 2 - 0.34f : hw - 0.32f;
+        if (gate > 0)
+        {
+            float gx = -side * (hw - 0.45f - gate / 2);
+            holes.Add(k.Door(gx, gate, Math.Min(2.75f, high - 0.3f)) with { Landmark = true, Tint = k.Oak, Depth = 0.4f });
+            if (side > 0) a = gx + gate / 2 + 0.35f; else b = gx - gate / 2 - 0.35f;
+        }
         if (shop == EnglishShop.Rooms)
         {
             int count = Math.Max(1, (int)((b - a) / 1.9f));
@@ -132,7 +139,7 @@ public static partial class Architecture
         };
         house.Raise(m);
         bool dressed = k.Cut && !k.Framed;
-        if (k.LowCut) FrenchQuoins(m, k.Town, hw, z1, dressed ? house.Eaves - 0.05f : storeys[0].High - 0.03f, true);
+        if (k.LowCut || k.Low != k.High) FrenchQuoins(m, k.Town, hw, z1, dressed ? house.Eaves - 0.05f : storeys[0].High - 0.03f, true);
         if (dressed && !m.Far) for (int i = 1; i < floors; i++) FrenchGirdle(m, -hw, hw, z0, z1, house.Foot[i] - 0.1f, 0.18f, 0.08f, k.Dressed, m.Middle ? 1 : 11);
         // The openings into the roof keep away from whatever marks the corner.
         float slope = house.Slope;
@@ -141,7 +148,9 @@ public static partial class Architecture
                 using (m.At(0, 0, house.Middle, t * QuarterTurn))
                 {
                     if (house.Across) continue;
-                    EnglishDormer(m, t * -0.3f, house.Right - 0.03f, house.Eaves + 0.02f, slope, 3.3f, 1.5f, 2.6f, EnglishLucam.Gabled, k.High, k.HighTint, k.Oak, k.Cover, k.CoverTint, k.Window(0, 0.7f, 1.4f, 1.15f), k.Frame, true);
+                    // One behind the other they would meet above the ridge.
+                    float fit = Math.Min(1, (house.Rise - 0.42f * slope) / 4.1f);
+                    EnglishDormer(m, t * -0.3f, house.Right - 0.03f, house.Eaves + 0.02f, slope, 3.3f, 1.5f * fit, 2.6f * fit, EnglishLucam.Gabled, k.High, k.HighTint, k.Oak, k.Cover, k.CoverTint, k.Window(0, 0.7f * fit, 1.4f, 1.15f * fit), k.Frame, true);
                 }
         if (house.Across) EnglishRoofLight(m, k, mark == EnglishCorner.Gables ? 0 : -s * 1.2f, house.Front, house.Eaves, slope, house.Rise, n, mark == EnglishCorner.Gables || n % 2 == 0, true);
         else if (mark != EnglishCorner.Gables)

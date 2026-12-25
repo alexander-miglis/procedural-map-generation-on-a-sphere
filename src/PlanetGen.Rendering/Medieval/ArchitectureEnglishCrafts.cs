@@ -25,7 +25,7 @@ public static partial class Architecture
         EnglishHouse house = EnglishRange(m, k, storeys, cx - w / 2, cx + w / 2, z0, z1, top, k.Pitch * (top == EnglishTop.Eaves ? 0.72f : 0.95f), Openings);
         bool dressed = k.Cut && !k.Framed;
         if (dressed) using (m.At(cx, 0, 0)) FrenchQuoins(m, k.Town, w / 2, z1, house.Eaves - 0.3f, true);
-        else if (k.LowCut) using (m.At(cx, 0, 0)) FrenchQuoins(m, k.Town, w / 2, z1, high - 0.03f, true);
+        else if (k.LowCut || k.Low != k.High) using (m.At(cx, 0, 0)) FrenchQuoins(m, k.Town, w / 2, z1, high - 0.03f, true);
         if (house.Across)
             for (int i = 0, count = plan == 1 ? 2 : 1; i < count; i++) EnglishRoofLight(m, k, cx + (i - (count - 1) / 2f) * 3.4f, house.Front, house.Eaves, house.Slope, house.Rise, n, n % 2 == 0, i == 0);
 
@@ -126,7 +126,7 @@ public static partial class Architecture
         var storeys = new EnglishStorey[floors];
         for (int i = 0; i < floors; i++) storeys[i] = k.Floor(i, i == 0 ? 3.9f : i == floors - 1 ? 2.4f : 2.9f, plan == 0 ? 4 : 6, i == 1 ? 0.3f : 0);
         float gate = plan == 2 ? -s * w / 4 : plan == 1 ? s * 1.4f : cx;
-        float r = plan == 2 ? 1.75f : round ? 1.95f : 1.9f, kx = plan switch { 0 => -s * 4.05f, 1 => -s * 4.0f, _ => s * 3.2f }, kz = plan switch { 0 => 2.4f, 1 => 3.1f, _ => -4.9f };
+        float r = plan == 2 ? 1.75f : round ? 1.95f : 1.9f, kx = plan switch { 0 => -s * 4.05f, 1 => -s * 4.0f, _ => s * 3.2f }, kz = plan switch { 0 => 2.4f, 1 => 3.115f, _ => -4.9f };
         EnglishHouse hall = EnglishRange(m, k, storeys, x0, x1, back, front, top, k.Pitch * (top == EnglishTop.Eaves ? 0.75f : top == EnglishTop.Twin ? 1 : 0.8f), Openings);
         if (k.Cut && !k.Framed) using (m.At(cx, 0, 0)) FrenchQuoins(m, k.Town, w / 2, front, hall.Eaves - 0.3f, true);
 
