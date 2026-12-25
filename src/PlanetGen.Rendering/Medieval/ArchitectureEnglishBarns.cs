@@ -22,7 +22,7 @@ public static partial class Architecture
         float s = n % 2 == 0 ? 1 : -1, foot = plan == 0 ? 0.86f : 0, hw = plan == 2 ? 3.8f : 4.1f, reach = k.Framed && plan == 1 ? 0.25f : 0;
         float z0 = -8.0f, z1 = plan == 0 ? 7.3f : 8.05f - reach;
         var storeys = new EnglishStorey[floors];
-        for (int i = 0; i < floors; i++) storeys[i] = k.Floor(plan == 0 ? i + 1 : i, i == 0 ? plan == 0 ? 2.5f : 3.4f : Draw(rng, 2.15f, 2.4f), 4, i == 1 ? reach : 0) with { Frame = !k.Framed || plan == 1 && i == 0 ? EnglishTimber.None : i < 2 ? k.Frame : EnglishTimber.Braces };
+        for (int i = 0; i < floors; i++) storeys[i] = k.Floor(plan == 0 ? i + 1 : i, i == 0 ? plan == 0 ? 2.5f : 3.4f : Draw(rng, 2.15f, 2.4f), 4, i == 1 ? reach : 0) with { Frame = !k.Framed || plan == 1 && i == 0 ? EnglishTimber.None : i == (plan == 1 ? 1 : 0) ? k.Frame : EnglishTimber.Panels };
         EnglishHouse house = EnglishRange(m, k, storeys, -hw, hw, z0, z1, top, k.Pitch * (top == EnglishTop.Hip ? 0.8f : 0.9f), Openings, true, foot, 0.75f);
         if (plan == 0) Staddles();
         if (plan == 2)
@@ -63,7 +63,7 @@ public static partial class Architecture
             if (at % 2 == 1)
             {
                 if (under) return Row(4, wide, new Opening(0, 0, 2.3f, 2.7f, Head.Round, Fill.Dark) { FrameMaterial = KitMaterial.Ashlar, FrameTint = k.Dressed, Frame = 0.2f, Depth = 0.3f });
-                List<Opening> row = Row(plan == 2 ? 4 : k.Framed ? 3 : 5, plan == 2 ? wide - 0.7f : wide, Vent(0));
+                List<Opening> row = Row(plan == 2 || k.Framed ? 4 : 5, plan == 2 ? wide - 0.7f : wide, Vent(0));
                 for (int j = 0; j < row.Count; j++) holes.Add(Vent(j + i * 2 + at) with { X = row[j].X, Frame = k.Framed ? 0 : 0.09f });
                 return holes;
             }
@@ -141,10 +141,10 @@ public static partial class Architecture
         {
             float wide = b - a, half = wide / 2, mid = (a + b) / 2;
             int rooms = (int)MathF.Round(wide / 3.0f);
-            float apart = half / rooms - (plan == 2 ? 0.70f : 0.72f);
+            float apart = half / rooms - (plan == 2 ? 0.635f : 0.72f);
             bool frame = floors == 1 && k.Framed;
             var storeys = new EnglishStorey[floors];
-            for (int i = 0; i < floors; i++) storeys[i] = k.Floor(frame ? 1 : i, i == 0 ? floors == 1 ? 3.2f : 2.75f : 2.8f, rooms);
+            for (int i = 0; i < floors; i++) storeys[i] = k.Floor(frame ? 1 : i, i == 0 ? floors == 1 ? 3.2f : 2.75f : 2.8f, 2 * rooms);
             EnglishHouse row = EnglishRange(m, k, storeys, a, b, z0 + 0.15f, z1, EnglishTop.Eaves, k.Pitch * (plan == 2 ? 1.0f : 0.85f), (i, at, w, tall) =>
             {
                 if (at % 2 == 1) return at == (a < -9 ? 3 : 1) ? [k.Window(0.3f, 0.95f, 0.8f, 1.1f, i == 0)] : [];
@@ -164,7 +164,7 @@ public static partial class Architecture
             {
                 float t = r % 2 == 0 ? 1 : -1, x = At(r) - t * apart, other = r % 2 == 1 && r + 1 < rooms ? At(r + 1) - apart : x;
                 if (r % 2 == 0 && r > 0) continue;
-                EnglishBench(m, f, Math.Max(-half + 0.1f, x - 0.75f), other + 0.75f, k.Wealth > 1 ? k.Dressed : k.Oak, k.Wealth > 1);
+                EnglishBench(m, f, Math.Max(-half + 0.1f, x - 0.52f), other + 0.52f, k.Wealth > 1 ? k.Dressed : k.Oak, k.Wealth > 1);
             }
             for (int r = 1; r < rooms; r += 2) hearths.Add((row, At(r) / half - 0.5f * wide / rooms / half));
             if (plan == 0)

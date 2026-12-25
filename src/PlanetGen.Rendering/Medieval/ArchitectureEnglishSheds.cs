@@ -164,7 +164,7 @@ public static partial class Architecture
         KitMaterial of = stone ? KitMaterial.Ashlar : KitMaterial.Planks;
         m.Slab(f, of, oak, x0, x1, 0.41f, 0.48f, 0.42f, f.Right);
         if (open) m.Quad(of, oak, f.At(x1, 0.41f, 0), f.At(x0, 0.41f, 0), f.At(x0, 0.48f, 0), f.At(x1, 0.48f, 0), f.Right);
-        foreach (float x in (ReadOnlySpan<float>)[x0 + 0.2f, x1 - 0.3f]) m.Slab(f, of, Times(oak, 0.85f), x, x + 0.1f, 0, 0.41f, 0.34f);
+        foreach (float x in (ReadOnlySpan<float>)[x0 + 0.2f, x1 - 0.3f]) m.Slab(f, of, Times(oak, 0.85f), x, x + 0.1f, 0.003f, 0.41f, 0.34f);
         if (open) foreach (float x in (ReadOnlySpan<float>)[x0 + 0.2f, x1 - 0.3f]) m.Quad(of, Times(oak, 0.85f), f.At(x + 0.1f, 0, 0), f.At(x, 0, 0), f.At(x, 0.41f, 0), f.At(x + 0.1f, 0.41f, 0));
     }
 
