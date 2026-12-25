@@ -89,16 +89,63 @@ public sealed partial class TownLife
         {
             if (k == me) continue;
             Citizen o = _people[members[k]];
-            string name = PersonNames.Given(Place.Culture, o.Woman, _key ^ o.Index);
-            bool young = o.Age < Math.Min(_people[members[0]].Age, 200) - 14;
-            string what = me <= 1 && k <= 1 ? o.Woman == c.Woman ? o.Woman ? "sister" : "brother" : o.Woman ? "wife" : "husband"
-                : me <= 1 ? o.Role == Role.Servant && o.Trade == "servant" ? "servant" : young ? o.Woman ? "daughter" : "son" : o.Woman ? "mother" : "father"
-                : k <= 1 ? c.Trade == "servant" ? o.Woman ? "mistress" : "master" : c.Age < o.Age - 14 ? o.Woman ? "mother" : "father" : o.Woman ? "daughter" : "son"
-                : "of the same house";
-            if (what is "mother" or "father" && kin.Exists(q => q.EndsWith($"({what})"))) what += "-in-law";
-            kin.Add($"{name} ({what})");
+            kin.Add($"{PersonNames.Given(Place.Culture, o.Woman, _key ^ o.Index)} ({TieTo(members, me, k)})");
         }
         return string.Join(", ", kin);
+    }
+
+    private enum InHouse : byte { Head, Partner, Child, Parent, OldRelative, Servant, Lodger }
+
+    /// <summary>
+    /// What somebody is in a household. The first is its head and the second their wife or husband, or a sister
+    /// or brother if both are men or both women. The children and the old belong to the head.
+    /// </summary>
+    private InHouse PlaceOf(List<int> members, int k)
+    {
+        Citizen c = _people[members[k]], head = _people[members[0]];
+        if (k <= 1) return k == 0 ? InHouse.Head : InHouse.Partner;
+        if (c.Role == Role.Servant && c.Trade == "servant") return InHouse.Servant;
+        if (c.Age <= head.Age - 18) return InHouse.Child;
+        if (c.Age < head.Age + 18) return InHouse.Lodger;
+        for (int i = 2; i < k; i++)
+            if (_people[members[i]].Woman == c.Woman && PlaceOf(members, i) == InHouse.Parent) return InHouse.OldRelative;
+        return InHouse.Parent;
+    }
+
+    /// <summary>What <paramref name="k"/> is to <paramref name="me"/>, both by their number in the household.</summary>
+    private string TieTo(List<int> members, int me, int k)
+    {
+        const string Stranger = "of the same house";
+        Citizen c = _people[members[me]], o = _people[members[k]];
+        string Of(string woman, string man) => o.Woman ? woman : man;
+        bool married = members.Count > 1 && _people[members[0]].Woman != _people[members[1]].Woman;
+        return (PlaceOf(members, me), PlaceOf(members, k)) switch
+        {
+            (<= InHouse.Partner, <= InHouse.Partner) => married ? Of("wife", "husband") : Of("sister", "brother"),
+            (<= InHouse.Partner, InHouse.Servant) => "servant",
+            (<= InHouse.Partner, InHouse.Lodger) => "lodger",
+            (InHouse.Servant, <= InHouse.Partner) => Of("mistress", "master"),
+            (InHouse.Lodger, <= InHouse.Partner) => Of("landlady", "landlord"),
+            (InHouse.Servant or InHouse.Lodger, _) or (_, InHouse.Servant or InHouse.Lodger) => Stranger,
+
+            (InHouse.Partner, InHouse.Child) when !married => Of("niece", "nephew"),
+            (<= InHouse.Partner, InHouse.Child) => Of("daughter", "son"),
+            (InHouse.Child, InHouse.Partner) when !married => Of("aunt", "uncle"),
+            (InHouse.Child, <= InHouse.Partner) => Of("mother", "father"),
+            (InHouse.Child, InHouse.Child) => Of("sister", "brother"),
+            (InHouse.Child, InHouse.Parent) => Of("grandmother", "grandfather"),
+            (InHouse.Parent, InHouse.Child) => Of("granddaughter", "grandson"),
+
+            (InHouse.Partner, InHouse.Parent) when married => Of("mother-in-law", "father-in-law"),
+            (InHouse.Parent, InHouse.Partner) when married => Of("daughter-in-law", "son-in-law"),
+            (<= InHouse.Partner, InHouse.Parent) => Of("mother", "father"),
+            (InHouse.Parent, <= InHouse.Partner) => Of("daughter", "son"),
+            (InHouse.Parent, InHouse.Parent) => Of("wife", "husband"),
+            (InHouse.Parent, InHouse.OldRelative) or (InHouse.OldRelative, InHouse.Parent) when o.Woman == c.Woman => Of("sister", "brother"),
+            (InHouse.Head, InHouse.OldRelative) => Of("aunt", "uncle"),
+            (InHouse.OldRelative, InHouse.Head) => Of("niece", "nephew"),
+            _ => Stranger
+        };
     }
 
     private static string WeekOf(Citizen c) => c.Living switch
