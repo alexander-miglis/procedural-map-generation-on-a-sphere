@@ -270,7 +270,7 @@ public static partial class Architecture
         Opening Wide(float x) => new(x, 0, 2.7f, 2.75f, Head.Round, Fill.Door) { FrameMaterial = c.East ? c.TrimWork : KitMaterial.Ashlar, FrameTint = c.East ? c.Trim : c.Look.Dressed, Frame = 0.26f, Depth = 0.35f, Tint = c.Leaf, Landmark = true };
         NorseCoat stone = c.Foot.Stuff is NorseStuff.Boards or NorseStuff.Painted or NorseStuff.Logs or NorseStuff.Round ? new(NorseStuff.Rubble, c.Look.Stone, wood) : c.Foot;
         NorseCoat loft = c.Main.Stuff == NorseStuff.Round ? c.Boards : c.Main;
-        IEnumerable<Opening> Malt(int s, float w, int k) => s == 0 ? [hatch, vent with { X = -w * 0.32f }, vent with { X = w * 0.32f }] : s == 2 ? Row(3, w, vent) : Row(4, w, vent);
+        IEnumerable<Opening> Malt(int s, float w, int k) => s == 0 ? [hatch, vent with { X = -w * 0.32f }, vent with { X = w * 0.32f }] : s == 2 ? Row(m.Middle ? 1 : 3, w, vent) : Row(4, w, vent);
         void Cowl(NorseFrame b, float z, float size) { using var _ = m.At((b.X0 + b.X1) / 2, 0, 0); NorseLouvre(m, b.Ridge - 0.06f, z, size, c.Look); }
         void Heap(float x, float z)
         {

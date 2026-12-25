@@ -96,7 +96,7 @@ public static partial class Architecture
         for (int i = 0; i < across; i++)
             for (int j = 0; j < up; j++)
             {
-                float r = 0.11f + (float)m.Trim.Range(0, 0.03), cx = x0 + (x1 - x0) * (i + 0.5f + j % 2 * 0.4f) / (across + 0.4f), cy = y + (h - 0.12f) * (j + 0.5f) / up, cz = z + deep - 0.04f + (float)m.Trim.Range(0, 0.012);
+                float r = 0.11f + (float)m.Trim.Range(0, 0.03), cx = x0 + (x1 - x0) * (i + 0.5f + j % 2 * 0.4f) / (across + 0.4f), cy = y + (h - 0.12f) * (j + 0.5f) / up, cz = z + deep - 0.04f + (i % 2 + j % 3 * 2) * 0.0024f;
                 uint tint = Times(Rgb(1, 0.90f, 0.74f), (float)m.Trim.Range(0.75, 1));
                 m.Poly(KitMaterial.Timber, tint, [new(cx - r, cy - r, cz), new(cx + r, cy - r * 0.8f, cz), new(cx + r * 0.8f, cy + r, cz), new(cx - r * 0.6f, cy + r, cz)]);
             }

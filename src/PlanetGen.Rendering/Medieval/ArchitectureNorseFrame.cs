@@ -328,6 +328,7 @@ public static partial class Architecture
                 if (!front && Blank == Sides.None)
                     foreach (int t in (ReadOnlySpan<int>)[-1, 1])
                     {
+                        if (m.Middle && t != (s == 1 ? 1 : -1)) continue;
                         float x = t * (half - 0.006f);
                         float high = h - 0.01f, proud = m.Near ? 0.041f : 0.049f;
                         m.Both(KitMaterial.Timber, c.Post, f.At(x, 0.01f), f.At(x, 0.01f, proud), f.At(x, high, proud), f.At(x, high));
