@@ -164,7 +164,7 @@ public static partial class Architecture
     // ---- Bodies -----------------------------------------------------------------------------------
 
     /// <summary>What a body has on top. Fore falls away from the street behind a high front, Shed falls towards it.</summary>
-    private enum IberianCap { Eaves, Gable, Fore, Shed, Hip, Flat, Merlons, Left, Right, None }
+    internal enum IberianCap { Eaves, Gable, Fore, Shed, Hip, Flat, Merlons, Left, Right, None }
 
     /// <summary>Four walls and what is on them. Heights are from the ground; a body may stand on another.</summary>
     /// <param name="High">Top of the wall under the eaves, or of the parapet.</param>

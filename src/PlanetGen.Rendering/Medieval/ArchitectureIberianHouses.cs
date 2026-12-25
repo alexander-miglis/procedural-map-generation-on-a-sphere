@@ -358,15 +358,14 @@ public static partial class Architecture
     /// A cortijo: the long white house of an estate, with a porch or a gate in it, a lower wing for the
     /// beasts, and often a squat tower from which the owner looks over his olives.
     /// </summary>
-    private static KitMesh IberianFarmhouse(int seed, int lod)
+    private static KitMesh IberianFarmhouse(int seed, int lod, int plan)
     {
         var rng = new Rng(seed);
         var m = new Mason("iberian farmhouse", seed, lod);
-        int turn = (seed & 0x7fffffff) % 6;
-        IberianSkin skin = IberianSkin.Of("001002"[turn] - '0', rng);
+        IberianSkin skin = IberianCoated(plan switch { 0 => IberianCoat.White, 1 => IberianCoat.Ochre, _ => IberianCoat.Toledo }, rng);
+        if (plan == 1) skin = skin with { Skirt = 0 };
         uint clay = IberianClay(rng), oak = Oak(rng), paint = Choose(rng, [Rgb(0.32f, 0.50f, 0.70f), Rgb(0.42f, 0.56f, 0.40f), Rgb(0.62f, 0.34f, 0.26f), Rgb(0.72f, 0.54f, 0.40f)]);
         float side = Chance(rng, 0.5f) ? 1 : -1, slope = Draw(rng, 0.34f, 0.42f);
-        int plan = turn % 3;
         bool tower = plan != 1, porch = plan != 2;
         const float hw = 5.35f, z0 = -3.05f;
         float z1 = porch ? 1.45f : 2.6f, deep = z1 - z0, zc = (z0 + z1) / 2, high = Draw(rng, 5.3f, 5.9f), low = Draw(rng, 3.0f, 3.3f), wing = Draw(rng, 3.4f, 4.2f);
