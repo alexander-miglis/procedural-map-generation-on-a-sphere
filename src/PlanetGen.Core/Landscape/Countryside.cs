@@ -82,6 +82,14 @@ public sealed partial class Countryside
         _ => Math.Min(FarthestField, place.BuiltRadius + 36 * Math.Sqrt(place.Population))
     };
 
+    /// <summary>Whether a town or its fields may reach within a distance of a spot. This asks next to nothing: no town is laid out for it.</summary>
+    public bool MayBeWorked(Vec3 p, double meters)
+    {
+        foreach (var town in _towns.Near(p, meters + FarthestField))
+            if (town.Meters < meters + FieldRadiusOf(town.Item) * 1.1) return true;
+        return false;
+    }
+
     /// <summary>Everywhere people live within a distance, from capitals down to lone farms.</summary>
     public List<Place> PlacesNear(Vec3 p, double meters)
     {

@@ -120,6 +120,8 @@ internal sealed class NatureRenderer : IDisposable
     private readonly List<(long Id, double Meters)>[] _wanted = { new(), new(), new(), new() };
     private readonly Vec3[] _wantedAt = new Vec3[4];
     private readonly double[] _wantedReach = { -1, -1, -1, -1 };
+    /// <summary>Tiles of country that has not been surveyed yet, but where a town may be: a wood grown over it now would have to be felled again before everyone's eyes.</summary>
+    private readonly HashSet<(int Layer, long Id)> _notYet = new();
     private long _frame;
 
     // What this frame draws.
@@ -324,6 +326,7 @@ internal sealed class NatureRenderer : IDisposable
             // sown stays, but for tiles that were beyond their reach.
             _worked = worked;
             _wilderness = new Wilderness(surface, worked);
+            _notYet.Clear();
         }
 
         Sow(eyeMeters, wait);
@@ -364,6 +367,16 @@ internal sealed class NatureRenderer : IDisposable
                 {
                     held.Used = _frame;
                     if (held.Tile.Sure || !wild.Knows(held.Tile.Origin, held.Tile.Half)) continue;
+                }
+                else if (!wait)
+                {
+                    if (_notYet.Contains((layer, id))) continue;
+                    var (middle, half) = Wilderness.PlaceOf(layer, id);
+                    if (!wild.Knows(middle, half) && _key is Core.Landscape.SettledLand { Country: { } country } && country.MayBeWorked(middle, 1.42 * half))
+                    {
+                        _notYet.Add((layer, id));
+                        continue;
+                    }
                 }
                 if (!wait && (_pending.Count + missing.Count >= most || _pending.ContainsKey((layer, id)))) continue;
                 missing.Add((layer, id));

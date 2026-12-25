@@ -87,6 +87,15 @@ public sealed class Wilderness
         return (face * (long)cells + y) * cells + x;
     }
 
+    /// <summary>The middle of a tile, and at least half its width in metres.</summary>
+    public static (Vec3 Middle, double Half) PlaceOf(int layer, long id)
+    {
+        long cells = Layers[layer].CellsPerFace, rest = id % (cells * cells);
+        double cell = 2.0 / cells;
+        Vec3 middle = CubeMap.FaceToDirection((int)(id / (cells * cells)), -1 + (rest % cells + 0.5) * cell, -1 + (rest / cells + 0.5) * cell).Normalized();
+        return (middle, 0.5 * cell * Geo.Radius);
+    }
+
     /// <summary>Every tile that comes within a distance of a point, nearest first.</summary>
     public static List<(long Id, double Meters)> TilesNear(int layer, Vec3 p, double meters)
     {
