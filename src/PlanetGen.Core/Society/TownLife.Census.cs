@@ -11,6 +11,13 @@ public sealed partial class TownLife
         public required int Building;
         public required Spot Door, Front;
         public readonly List<int> Members = new();
+        /// <summary>Who of them goes for water and bread, or -1.</summary>
+        public int Keeper = -1;
+        /// <summary>The nearest of each that is near enough, from the inn to the smithy in the order that <see cref="Where"/> has them.</summary>
+        public Spot?[] Services = [];
+        /// <summary>Where they wait for bread and for ale, and as the how manieth.</summary>
+        public Queue? Bread, Ale;
+        public int BreadTurn, AleTurn;
     }
 
     private static readonly string[] Crafts =
@@ -23,8 +30,10 @@ public sealed partial class TownLife
     {
         bool farm = Place.Kind == PlaceKind.Farm;
         double room = 0;
-        foreach (Placement b in _buildings) room += b.What.RoomFor();
-        double crowding = room == 0 ? 0 : Math.Clamp(Place.Population / room, 0.55, 1.9);
+        int staff = 0;
+        foreach (Placement b in _buildings) (room, staff) = (room + b.What.RoomFor(), staff + Staff(b.What));
+        double crowding = room == 0 ? 0 : Math.Clamp((Place.Population - staff) / room, 0.55, 1.9);
+        _clear = new Clearance(_buildings, _frame);
 
         var men = new Pool();
         var women = new Pool();
@@ -52,6 +61,7 @@ public sealed partial class TownLife
                 Living living = age < 14 ? Living.Play : age > 61 ? Living.Rest : Living.House;
                 Citizen c = Enrol(house, role, woman, age, door, door, living);
                 // Each has a piece of the doorstep to themselves.
+                if (age >= 14) c.Front = home.Front;
                 if (home.Front.Building >= 0 && age >= 14 && k > 0)
                     c.Front = By(b, 1.6 + (k % 3) * 0.95, Landscape.Towns.Footprint.Of(what).Depth / 2 + 1.1 + 0.9 * (k / 3), (H(b, 29, k) - 0.5) * 1.6, "home");
                 c.Trade = age < 14 ? "child" : age > 61 ? "too old to work" : woman && k <= 1 ? "keeps house" : rich && k > 1 ? "servant" : "day labourer";
@@ -90,6 +100,9 @@ public sealed partial class TownLife
                     Live(b, door, _buildings[b].What switch { Structure.Cathedral => 7, Structure.Church => 2, _ => 1 },
                          (k, r) => (k < 5 && k != 1 ? Role.Priest : Role.Servant, false, 26 + (int)(40 * r), Living.Altar, k == 1 ? "sexton" : _buildings[b].What == Structure.Cathedral && k == 0 ? "bishop" : "priest"));
                     break;
+                default:
+                    Staff(b, door);
+                    break;
             }
         }
 
@@ -117,6 +130,10 @@ public sealed partial class TownLife
                     break;
                 case Structure.TownHall:
                     Hire(men, door!, 7, Role.Merchant, Living.Desk, k => k == 0 ? "mayor" : k < 3 ? "alderman" : "clerk");
+                    break;
+                case Structure.Workshop:
+                    // One more at the bench who has a home of his own.
+                    Hire(men, FrontOf(b, 6), 1, Role.Craftsman, Living.Bench, _ => "journeyman " + CraftOf(b));
                     break;
                 case Structure.Barn:
                     if (_fields.Count > 0 && NearestField(door!, b) is { } land) Hire(men, land, 1, Role.Farmer, Living.Field, _ => "farmhand");
@@ -171,10 +188,11 @@ public sealed partial class TownLife
             {
                 int i = (int)(H(k, 44) * inhabitants);
                 Citizen c = _people[i];
-                if (c.Living is Living.Haul or Living.Bench && c.Age < 45) Employ(c, Role.Thief, Living.Steal, c.House, c.Trade + ", so they say");
+                if (c.Living is Living.Haul or Living.Bench && c.Age < 45 && _buildings[_homes[c.Home].Building].What.IsHouse()) Employ(c, Role.Thief, Living.Steal, c.House, c.Trade + ", so they say");
             }
 
         Allot();
+        TakeStock();
     }
 
     private Household At(int building, Spot door)
@@ -192,6 +210,9 @@ public sealed partial class TownLife
             var (role, woman, age, living, trade) = who(k, H(building, 30, k));
             Citizen c = Enrol(_homes.Count - 1, role, woman, age, door, door, living);
             c.Trade = trade;
+            // Where dozens live under one roof there is no room on the step for all of them.
+            if (k < 6 && age >= Grown) c.Front = k == 0 ? home.Front : FrontOf(building, k);
+            if (living == Living.Bench) c.Work = c.Front ?? door;
             home.Members.Add(c.Index);
         }
     }
@@ -266,6 +287,7 @@ public sealed partial class TownLife
     {
         var churches = Doors(Structure.Church, Structure.Chapel, Structure.Cathedral);
         var inns = Doors(Structure.Inn);
+        List<Spot>[] services = [inns, Doors(Structure.Bakery), Doors(Structure.Brewery), Doors(Structure.Bathhouse), Doors(Structure.Granary), Doors(Structure.Almshouse), Doors(Structure.Stables), Doors(Structure.Smithy)];
         var atWell = new int[_wells.Count];
         int shoppers = 0;
         foreach (Household h in _homes)
@@ -285,10 +307,22 @@ public sealed partial class TownLife
                 c.Church = church;
                 if (c.Age > 15 && (c.Is(Temper.FondOfDrink) || c.Is(Temper.Sociable) || H(i, 46) < 0.25)) c.Tavern = inn;
             }
+            h.Services = [.. services.Select(s => Nearest(s, h.Door, 170))];
             // One of each household goes for water and for bread.
             foreach (int i in h.Members)
                 if (_people[i] is { Living: Living.House } c)
                 {
+                    h.Keeper = i;
+                    if (h.Services[Where.Bakery - Where.Tavern] is { } baker && baker.Building != h.Building)
+                    {
+                        h.Bread = QueueAt(baker.Building, 4, 6.8, 11);
+                        h.BreadTurn = h.Bread.Customers++;
+                    }
+                    if (h.Services[Where.Brewery - Where.Tavern] is { } brewer && brewer.Building != h.Building)
+                    {
+                        h.Ale = QueueAt(brewer.Building, 2, 15.3, 17.7);
+                        h.AleTurn = h.Ale.Customers++;
+                    }
                     if (well >= 0) (c.Well, c.WellTurn) = (well, atWell[well]++);
                     if (market) c.MarketTurn = shoppers++;
                     break;
@@ -321,6 +355,7 @@ public sealed partial class TownLife
             taken[best] = true;
             c.Bench = _benches[best];
         }
+        SetUpButts();
 
         List<Spot> Doors(params Structure[] which)
         {
@@ -329,6 +364,29 @@ public sealed partial class TownLife
             return found;
         }
         static Spot? Nearest(List<Spot> of, Spot to, double within) => of.Where(s => Between(s, to) < within).MinBy(s => Between(s, to));
+    }
+
+    private Spot[] _butts = [];
+
+    /// <summary>A straw man in the field that most men have before their doors, and those who shoot at it on Sundays.</summary>
+    private void SetUpButts()
+    {
+        const double Near = 120;
+        bool Shoots(Citizen c) => !c.Woman && c.Age is > 15 and < 56 && c.Living is Living.Bench or Living.Forge or Living.Haul or Living.Field or Living.Quay;
+        int best = -1, most = 5;
+        for (int f = 0; f < _fields.Count; f += 1 + _fields.Count / 60)
+        {
+            var (x, y, _) = _fields[f];
+            int many = _people.Count(c => Shoots(c) && Math.Abs(c.House.X - x) < Near && Math.Abs(c.House.Y - y) < Near);
+            if (many > most) (most, best) = (many, f);
+        }
+        if (best < 0) return;
+        var (bx, by, at) = _fields[best];
+        double way = at[0].Heading, s = Math.Sin(way), k = Math.Cos(way);
+        _butts = [.. Enumerable.Range(0, 6).Select(n => (n - 2.5) * 1.4).Select(aside => new Spot { X = bx + k * aside, Y = by - s * aside, Heading = way, Node = at[0].Node, Name = "the butts" })];
+        short next = 0;
+        foreach (Citizen c in _people)
+            if (next < 24 && Shoots(c) && H(c.Index, 202) < 0.5 && Between(c.House, _butts[0]) < Near) c.Butt = next++;
     }
 
     private int _shoppers, _poor;

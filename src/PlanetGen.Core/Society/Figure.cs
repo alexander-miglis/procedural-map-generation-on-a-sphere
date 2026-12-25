@@ -52,7 +52,19 @@ public enum Doing : byte
     /// <summary>Walking with a switch behind the beasts.</summary>
     Drive,
     /// <summary>With a wooden sword in the air.</summary>
-    Boast
+    Boast,
+
+    // ---- short things, done with the hands
+    /// <summary>On their knees with both hands at the ground: scrubbing, weeding, picking something up.</summary>
+    Scrub,
+    /// <summary>Both hands to and fro at the height of a bench: planing, kneading, wringing.</summary>
+    Rub,
+    Wave,
+    /// <summary>Out of the hand.</summary>
+    Eat,
+    Point,
+    /// <summary>On the spot.</summary>
+    Dance
 }
 
 /// <summary>Somebody at one moment, ready to be drawn.</summary>

@@ -56,6 +56,16 @@ public sealed class Citizen
     /// <summary>What they do for a living, in words.</summary>
     public string Trade = "";
     internal Living Living;
+    /// <summary>What of all that <see cref="If"/> names is so of them, whatever the day.</summary>
+    internal If Facts;
+    /// <summary>The stages of their work, for those who have a trade.</summary>
+    internal Trade? Craft;
+    /// <summary>The how manieth of their household, or -1.</summary>
+    internal sbyte Rank = -1;
+    /// <summary>Sleeps where they serve or learn, with a family that is not their own.</summary>
+    internal bool Kept;
+    /// <summary>Their number among those who shoot on Sundays, or -1.</summary>
+    internal short Butt = -1;
 
     /// <summary>Lives by stealing, whatever they say they do.</summary>
     public bool Thief => Living == Living.Steal;

@@ -18,8 +18,8 @@ public sealed partial class TownLife
         string given = PersonNames.Given(Place.Culture, c.Woman, _key ^ c.Index);
         if (c.Living == Living.Cloister) return "Brother " + given;
         string family = PersonNames.Family(Place.Culture, _key ^ (c.Home < 0 ? 900_000L + c.Index : c.Home), c.Woman);
-        // Under an inn's or a palace's roof everybody has a name of their own.
-        if (c.Home >= 0 && !_buildings[_homes[c.Home].Building].What.IsHouse()) family = PersonNames.Family(Place.Culture, _key ^ (700_000L + c.Index), c.Woman);
+        // Under an inn's or a palace's roof everybody has a name of their own, and so has a lad who learns a trade.
+        if (c.Home >= 0 && (c.Kept || !IsFamily(_homes[c.Home].Building))) family = PersonNames.Family(Place.Culture, _key ^ (700_000L + c.Index), c.Woman);
         return c.Role == Role.Priest ? $"Father {given}" : $"{given} {family}";
     }
 
@@ -36,9 +36,9 @@ public sealed partial class TownLife
         foreach (Leg leg in plan.Legs)
             if (today.Count == 0 || today[^1].Item2 != leg.Why) today.Add((WorldTime.HourOf(Math.Max(leg.Arrive, day * 24.0 + Dawn)), leg.Why));
 
-        Leg at = LegAt(c, local, now.Pace).Leg;
-        string doing = local >= at.Arrive ? at.To.Indoors || at.Why.Contains(at.To.Name) || at.To.Name is "home" or "the street" || at.Game?.Kind == Play.Doll ? at.Why : at.Game != null ? $"{at.Why} {(at.To.Name.StartsWith("the step") ? "on" : at.Game.Kind is Play.Flock or Play.Crows ? "in" : at.Game.Kind is Play.Lesson or Play.Choir ? "by" : "on")} {at.To.Name}" : $"{at.Why}, by {at.To.Name}"
-            : at.Going == Doing.Run ? at.Why : $"on the way {(at.To == c.House ? "home" : "to " + at.To.Name)}: {at.Why}";
+        Leg at = LegAt(plan, local);
+        string doing = local >= at.Arrive ? at.To.Indoors || at.Why.Contains(at.To.Name) || at.To.Name is "home" or "the street" || at.Game?.Kind == Play.Doll ? at.Why : at.Game != null ? $"{at.Why} {(at.To.Name.StartsWith("the step") ? "on" : at.Game.Kind is Play.Flock or Play.Crows ? "in" : at.Game.Kind is Play.Lesson or Play.Choir ? "by" : "on")} {at.To.Name}" : at.To.Name == "a neighbour's door" ? $"{at.Why}, at a neighbour's door" : $"{at.Why}, by {at.To.Name}"
+            : at.Going == Doing.Run ? at.Why : $"on the way {(at.To == c.House || at.To == c.Front ? "home" : "to " + at.To.Name)}: {at.Why}";
 
         if (at.Game is { Players: > 1 } game && local >= at.Arrive) doing += Company(c, game);
 
@@ -51,9 +51,9 @@ public sealed partial class TownLife
         string Given(int i) => PersonNames.Given(Place.Culture, _people[i].Woman, _key ^ i);
         int teacher = game.Kind is Play.Lesson or Play.Choir ? game.Who[0] : -1;
         if (teacher == c.Index) return $", {game.Players - 1} of them";
-        if (teacher >= 0) return $", from {NameOf(_people[teacher])}, with {game.Players - 2} others";
+        if (teacher >= 0) return $", under the eye of {NameOf(_people[teacher])}, with {game.Players - 2} others";
         var others = game.Who.Where(i => i != c.Index).ToList();
-        return " with " + (others.Count == 1 ? Given(others[0]) : others.Count == 2 ? $"{Given(others[0])} and {Given(others[1])}" : $"{Given(others[0])}, {Given(others[1])} and {(others.Count == 3 ? Given(others[2]) : $"{others.Count - 2} more")}");
+        return ", with " + (others.Count == 1 ? Given(others[0]) : others.Count == 2 ? $"{Given(others[0])} and {Given(others[1])}" : $"{Given(others[0])}, {Given(others[1])} and {(others.Count == 3 ? Given(others[2]) : $"{others.Count - 2} more")}");
     }
 
     private static string NatureOf(Citizen c)
@@ -81,7 +81,7 @@ public sealed partial class TownLife
     {
         if (c.Home < 0) return "nobody that anyone knows of";
         List<int> members = _homes[c.Home].Members;
-        if (!_buildings[_homes[c.Home].Building].What.IsHouse()) return $"{members.Count - 1} others under that roof";
+        if (!IsFamily(_homes[c.Home].Building)) return $"{members.Count - 1} others under that roof";
         if (members.Count == 1) return "lives alone";
         int me = members.IndexOf(c.Index);
         var kin = new List<string>();
@@ -104,7 +104,7 @@ public sealed partial class TownLife
     {
         Citizen c = _people[members[k]], head = _people[members[0]];
         if (k <= 1) return k == 0 ? InHouse.Head : InHouse.Partner;
-        if (c.Role == Role.Servant && c.Trade == "servant") return InHouse.Servant;
+        if (c.Kept || c.Role == Role.Servant && c.Trade == "servant") return InHouse.Servant;
         if (c.Age <= head.Age - 18) return InHouse.Child;
         if (c.Age < head.Age + 18) return InHouse.Lodger;
         for (int i = 2; i < k; i++)

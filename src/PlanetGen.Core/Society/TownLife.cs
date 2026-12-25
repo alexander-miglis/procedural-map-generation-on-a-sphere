@@ -276,14 +276,30 @@ public sealed partial class TownLife
     {
         int day = DayAt(local);
         PlanDay(_people[i], day, m.Pace, plan);
-        int at = 0;
-        while (at + 1 < plan.Legs.Count && plan.Legs[at + 1].Depart <= local) at++;
-        Leg leg = m.Leg[i] = plan.Legs[at];
+        var (leg, until) = Stretch(plan, day, local);
+        m.Leg[i] = leg;
         double dx = leg.To.X - leg.From.X, dy = leg.To.Y - leg.From.Y;
         // Streets go round about, and so may they.
         m.Within[i] = ((float)(leg.From.X + dx / 2), (float)(leg.From.Y + dy / 2), (float)(Math.Sqrt(dx * dx + dy * dy) * 0.85 + 3 + (leg.Game == null ? 0 : 2 * leg.Game.Reach)));
-        m.Until[i] = at + 1 < plan.Legs.Count ? plan.Legs[at + 1].Depart : day * 24.0 + Dawn + 24;
+        m.Until[i] = until;
         m.Route[i] = null;
+    }
+
+    /// <summary>
+    /// What somebody is at and until when, as far as it shows: that a baker has gone from sifting to kneading behind
+    /// a door is for the card to tell, and nothing to plan the day afresh for.
+    /// </summary>
+    private static (Leg Leg, double Until) Stretch(Itinerary plan, int day, double local)
+    {
+        List<Leg> legs = plan.Legs;
+        int from = 0;
+        while (from + 1 < legs.Count && legs[from + 1].Depart <= local) from++;
+        int to = from;
+        while (from > 0 && Same(legs[from - 1], legs[from])) from--;
+        while (to + 1 < legs.Count && Same(legs[to], legs[to + 1])) to++;
+        return (legs[from], to + 1 < legs.Count ? legs[to + 1].Depart : day * 24.0 + Dawn + 24);
+
+        static bool Same(in Leg a, in Leg b) => ReferenceEquals(a.To, b.To) && ReferenceEquals(b.From, b.To) && (a.To.Indoors || a.Then == b.Then && ReferenceEquals(a.Game, b.Game) && a.Seat == b.Seat);
     }
 
     /// <summary>Puts somebody on or off the list of those about, and down for their next change.</summary>
@@ -329,7 +345,10 @@ public sealed partial class TownLife
         if (!Knows(who)) return null;
         int i = (int)(who & 0xFFFFFF);
         double local = Local(now);
-        var (leg, until) = LegAt(_people[i], local, now.Pace);
+        int day = DayAt(local);
+        var plan = new Itinerary(this);
+        PlanDay(_people[i], day, now.Pace, plan);
+        var (leg, until) = Stretch(plan, day, local);
         var (x, y, heading) = (leg.To.X, leg.To.Y, leg.To.Heading);
         double moved = now.Seconds(local - leg.Arrive);
         Doing doing = leg.Then;
@@ -345,13 +364,10 @@ public sealed partial class TownLife
         return new Figure(who, c.Role, c.Woman, (int)(H(i, 8) * 1e6), c.Role is Role.Guard or Role.Sergeant ? Realm : -1, _frame.ToWorld(x, y), heading, doing, moved) { Age = c.Age };
     }
 
-    private (Leg Leg, double Until) LegAt(Citizen c, double local, double pace)
+    private static Leg LegAt(Itinerary plan, double local)
     {
-        var plan = new Itinerary(this);
-        int day = DayAt(local);
-        PlanDay(c, day, pace, plan);
         int at = 0;
         while (at + 1 < plan.Legs.Count && plan.Legs[at + 1].Depart <= local) at++;
-        return (plan.Legs[at], at + 1 < plan.Legs.Count ? plan.Legs[at + 1].Depart : day * 24.0 + Dawn + 24);
+        return plan.Legs[at];
     }
 }
