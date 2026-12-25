@@ -183,9 +183,9 @@ public static partial class Architecture
             Vector3 Rim(int s, float o, float y) => (c + n * (r + o) + right * (s * (r + o) * MathF.Tan(MathF.PI / 8))) with { Y = y };
             if (crown)
             {
-                m.Quad(wall, Times(tint, 0.9f), Rim(1, -0.22f, y1 - 0.8f), Rim(-1, -0.22f, y1 - 0.8f), Rim(-1, -0.22f, y1), Rim(1, -0.22f, y1));
+                m.Quad(wall, Times(tint, 0.9f), Rim(1, -0.22f, y1 - 0.75f), Rim(-1, -0.22f, y1 - 0.75f), Rim(-1, -0.22f, y1), Rim(1, -0.22f, y1));
                 m.Quad(KitMaterial.Ashlar, Mix(frame, White, 0.3f), Rim(-1, 0, y1), Rim(1, 0, y1), Rim(1, -0.22f, y1), Rim(-1, -0.22f, y1), n);
-                m.Poly(KitMaterial.Brick, White, [Rim(-1, -0.22f, y1 - 0.8f), Rim(1, -0.22f, y1 - 0.8f), new(x, y1 - 0.8f, z)]);
+                m.Poly(KitMaterial.Brick, White, [Rim(-1, -0.22f, y1 - 0.75f), Rim(1, -0.22f, y1 - 0.75f), new(x, y1 - 0.75f, z)]);
                 m.Slab(f, wall, tint, -half * 0.62f, half * 0.62f, y1, y1 + 0.42f, -0.01f, default, -0.21f);
                 Vector3 back = f.At(0, 0, -0.21f);
                 Facade g = new(back, -right);
@@ -348,6 +348,219 @@ public static partial class Architecture
         if (!turret) IberianSign(m, front.Plane(ground), side * (porch ? 0.2f - 0.6f : 0.35f), ground - 0.05f, trade, dye);
         IberianAge(m, front, body, body, extra | 1, 2 * hw, -side, ground, paint, false);
         m.Mesh.Footprint = new(4.2f, 4.2f);
+        return m.Mesh;
+    }
+
+    // ---- The tower of an old family -----------------------------------------------------------------
+
+    /// <summary>What a tower ends in: merlons, a roof, an open storey of arches or of posts under one, a terrace with a room on it, or nothing any more since a king had it cut down.</summary>
+    internal enum IberianSpire { Merlons, Hip, Arches, Posts, Lookout, Broken }
+
+    /// <summary>How a tower and the house that has grown on it stand to each other.</summary>
+    internal enum IberianYoke { Alone, Beside, Behind }
+
+    /// <param name="Extra">0 nothing, 1 a box to drop stones from, 2 turrets at two corners, 3 a stair to a door upstairs, 4 a coat of arms.</param>
+    private readonly record struct IberianTowerCard(int Floors, C Low, C High, IberianSpire Spire, int Clay, IberianYoke Yoke, int Extra, U Upper);
+
+    private static readonly IberianTowerCard[] IberianTowerPack =
+    [
+        new(5, C.Gold, C.Gold, IberianSpire.Merlons, 0, IberianYoke.Alone, 1, U.Twins),
+        new(4, C.Rubble, C.White, IberianSpire.Hip, 0, IberianYoke.Beside, 4, U.Balconies),
+        new(5, C.Toledo, C.Toledo, IberianSpire.Merlons, 1, IberianYoke.Beside, 0, U.Twins),
+        new(6, C.Brick, C.Brick, IberianSpire.Arches, 1, IberianYoke.Behind, 0, U.Twins),
+        new(4, C.Earth, C.Earth, IberianSpire.Merlons, 0, IberianYoke.Beside, 4, U.Slits),
+        new(5, C.Gold, C.Gold, IberianSpire.Posts, 2, IberianYoke.Beside, 1, U.Windows),
+        new(4, C.Rubble, C.Rubble, IberianSpire.Broken, 3, IberianYoke.Behind, 3, U.Slits),
+        new(5, C.White, C.White, IberianSpire.Lookout, 0, IberianYoke.Behind, 4, U.Shutters),
+        new(5, C.Gold, C.Gold, IberianSpire.Merlons, 0, IberianYoke.Behind, 2, U.Slits),
+        new(4, C.Toledo, C.Toledo, IberianSpire.Hip, 2, IberianYoke.Alone, 3, U.Twins),
+        new(5, C.Rubble, C.Ochre, IberianSpire.Hip, 4, IberianYoke.Beside, 2, U.Shutters),
+        new(6, C.Rubble, C.Rubble, IberianSpire.Merlons, 1, IberianYoke.Beside, 1, U.Slits)
+    ];
+
+    /// <summary>Steps up along a wall, solid underneath, and a landing at their end.</summary>
+    /// <param name="x0">Where the first step is, and <paramref name="x1"/> where the landing begins.</param>
+    /// <param name="land">Length of the landing.</param>
+    private static void IberianStair(Mason m, in Facade f, float x0, float x1, float high, float land, float reach, KitMaterial wall, uint tint)
+    {
+        float way = x1 > x0 ? 1 : -1, end = x1 + way * land;
+        Facade g = f;
+        void Up(float a, float b, float y0, float y1) => m.Quad(wall, tint, g.At(Math.Min(a, b), y0, reach), g.At(Math.Max(a, b), y0, reach), g.At(Math.Max(a, b), y1, reach), g.At(Math.Min(a, b), y1, reach));
+        void Flat(float a, float b, float y) => m.Quad(KitMaterial.Ashlar, Rgb(1, 0.95f, 0.86f), g.At(Math.Min(a, b), y, reach), g.At(Math.Max(a, b), y, reach), g.At(Math.Max(a, b), y), g.At(Math.Min(a, b), y));
+        // Seen from the side the steps rise from.
+        void Rise(float x, float y0, float y1, float s) { if (s > 0) m.Quad(wall, Times(tint, 0.95f), g.At(x, y0), g.At(x, y0, reach), g.At(x, y1, reach), g.At(x, y1)); else m.Quad(wall, Times(tint, 0.95f), g.At(x, y0, reach), g.At(x, y0), g.At(x, y1), g.At(x, y1, reach)); }
+        Up(x1, end, 0, high);
+        Flat(x1, end, high);
+        Rise(end, 0, high, -way);
+        if (!m.Near)
+        {
+            Vector3 a = g.At(x0, 0, reach), b = g.At(x1, 0, reach), c = g.At(x1, high, reach), d = g.At(x0, 0), e = g.At(x1, high);
+            m.Poly(wall, tint, way > 0 ? [a, b, c] : [b, a, c]);
+            m.Poly(KitMaterial.Ashlar, Rgb(0.94f, 0.88f, 0.80f), way > 0 ? [a, c, e, d] : [c, a, d, e]);
+            return;
+        }
+        int steps = Math.Max(3, (int)MathF.Round(high / 0.24f));
+        for (int i = 0; i < steps; i++)
+        {
+            float a = x0 + (x1 - x0) * i / steps, b = x0 + (x1 - x0) * (i + 1) / steps, y = high * i / steps, h = high * (i + 1) / steps;
+            Up(a, b, 0, h);
+            Flat(a, b, h);
+            Rise(a, y, h, way);
+        }
+    }
+
+    /// <summary>A box of stone over a door, open underneath (ladronera): whoever knocks with an axe gets an answer.</summary>
+    private static void IberianStoneBox(Mason m, in Facade f, float x, float y, float w, float h, in IberianSkin skin, uint clay)
+    {
+        const float reach = 0.62f;
+        KitMaterial wall = skin.Studs != 0 ? KitMaterial.Plaster : skin.Wall;
+        m.Slab(f, wall, skin.Tint, x - w / 2, x + w / 2, y, y + h, reach);
+        if (m.Far) return;
+        IberianLean(m, f, x - w / 2 - 0.08f, x + w / 2 + 0.08f, y + h + 0.32f, y + h, reach + 0.1f, clay, 0.4f);
+        int corbels = Math.Max(2, (int)MathF.Round(w / 0.6f));
+        for (int i = 0; i < corbels; i++)
+        {
+            float u = x - w / 2 + 0.12f + (w - 0.24f) * i / (corbels - 1);
+            m.Slab(f, KitMaterial.Ashlar, Mix(skin.Frame, White, 0.3f), u - 0.1f, u + 0.1f, y - 0.24f, y, reach * 0.92f);
+            if (m.Near) m.Slab(f, KitMaterial.Ashlar, Mix(skin.Frame, White, 0.3f), u - 0.1f, u + 0.1f, y - 0.48f, y - 0.24f, reach * 0.55f);
+        }
+        Facade g = new(f.At(0, 0, reach), f.Right);
+        foreach (int s in (ReadOnlySpan<int>)[-1, 1]) m.Quad(KitMaterial.Plaster, IberianDark, g.At(x + s * w * 0.22f - 0.05f, y + h * 0.35f, 0.012f), g.At(x + s * w * 0.22f + 0.05f, y + h * 0.35f, 0.012f), g.At(x + s * w * 0.22f + 0.05f, y + h * 0.8f, 0.012f), g.At(x + s * w * 0.22f - 0.05f, y + h * 0.8f, 0.012f));
+    }
+
+    private static KitMesh IberianTowerHouse(int seed, int lod)
+    {
+        const float hw = 3.62f, z0 = -4.1f, z1 = 4.05f, eave = 0.17f;
+        var rng = new Rng(seed * 13 + 5);
+        var m = new Mason("iberian tower house", seed, lod);
+        IberianTowerCard card = IberianTowerPack[(seed & 0x7fffffff) % IberianTowerPack.Length];
+        float side = Chance(rng, 0.5f) ? 1 : -1;
+        IberianSkin low = IberianCoated(card.Low, rng), high = card.High == card.Low ? low : IberianCoated(card.High, rng);
+        IberianSkin home = card.Yoke == IberianYoke.Alone || card.Low is C.Earth or C.Brick or C.White ? low : IberianCoated(rng.NextInt(4) switch { 0 => C.Ochre, 1 => C.Rubble, _ => C.White }, rng);
+        IberianCover cover = IberianCover.Of(card.Clay, rng);
+        uint oak = Oak(rng), paint = IberianPaint(rng), dye = Dye(rng);
+        int extra = rng.NextInt(6), floors = card.Floors;
+        float ground = Draw(rng, 3.3f, 3.7f), each = Draw(rng, 2.7f, 2.95f), attic = ground + each * (floors - 1);
+
+        // ---- Where the tower stands on the plot, and the house beside or before it.
+        bool beside = card.Yoke == IberianYoke.Beside, behind = card.Yoke == IberianYoke.Behind;
+        float tw = beside ? 4.7f : behind ? 5.0f : 6.9f, tx0 = side > 0 ? hw - tw : -hw, tx1 = tx0 + tw, tz1 = behind ? 0.9f : z1, tz0 = beside ? -1.3f : behind ? z0 : -3.4f;
+        bool loft = card.Spire is IberianSpire.Arches or IberianSpire.Posts, flat = card.Spire is IberianSpire.Merlons or IberianSpire.Lookout;
+        float eaves = attic + (loft ? 0 : flat ? 0.6f : 0.4f);
+        var levels = new float[floors];
+        for (int k = 1; k < floors; k++) levels[k] = ground + each * (k - 1);
+        var tower = new IberianBody(tx0, tx1, tz0, tz1, eaves)
+        {
+            Top = card.Spire switch { IberianSpire.Merlons => IberianCap.Merlons, IberianSpire.Hip => IberianCap.Hip, IberianSpire.Lookout => IberianCap.Flat, IberianSpire.Broken => IberianCap.Shed, _ => IberianCap.None },
+            Rise = card.Spire == IberianSpire.Broken ? 1.0f : Math.Min(tw, tz1 - tz0) * 0.22f, Eave = eave, Verge = 0.03f, Split = card.Low != card.High ? ground - 0.05f : 0, Below = low, Above = high, Cover = cover, Oak = oak, Floors = [.. levels.Skip(1)], Skirt = 1
+        };
+        // The house: two storeys, its roof well below the windows of the tower.
+        float homeHigh = ground + each + 0.3f;
+        IberianBody? house = beside ? new IberianBody(side > 0 ? -hw : tx1, side > 0 ? tx0 : hw, z0, z1 - 0.7f, homeHigh) { Top = side > 0 ? IberianCap.Right : IberianCap.Left, Rise = 1.0f }
+            : behind ? new IberianBody(-hw, hw, tz1, z1, homeHigh) { Top = IberianCap.Shed, Rise = 1.05f } : null;
+        if (house is { } h0) house = h0 with { Below = home, Above = home, Cover = cover, Oak = oak, Floors = [ground], Eave = beside ? eave : 0.36f, Verge = beside ? 0.03f : 0.006f, Skirt = 0.9f };
+        IberianBody face = behind ? house!.Value : tower;
+
+        // ---- The front at street level.
+        var front = new IberianFront(m, tower, oak, paint, card.Extra == 2 ? 5 : 8);
+        IberianFront hall = house is { } h1 ? new(m, h1, oak, paint, 6) : front, gate = behind ? hall : front;
+        float half = face.Wide / 2, gx = card.Yoke == IberianYoke.Alone ? -side * 0.9f : behind ? side * (half - 1.5f) : 0, up = levels[1];
+        bool stair = card.Extra == 3;
+        if (stair)
+        {
+            // The ground floor has no way up; the family's door is at the head of the stair.
+            float land = -side * (half - 1.45f);
+            gate.Add(gate.Skin(up).Door(land, 1.0f, 2.05f, Head.Round, paint) with { Y = up + 0.02f });
+            gate.Shut(land - 1.0f, up - 0.2f, land + 1.0f, up + 2.7f);
+            gate.Later(() => IberianStair(m, gate.Plane(0), side * (half - 0.35f), -side * (half - 2.15f), up, 1.45f, 0.86f, KitMaterial.Rubble, Mix(low.Tint, White, 0.3f)));
+            gate.Taken.Add(new Opening(0, 0, 2 * half, up + 0.4f, Head.Flat, Fill.Open));
+        }
+        else if (card.Low is C.Earth or C.Brick or C.White) gate.Moorish(gx, 1.3f, 2.6f, extra % 2 == 0 ? Rgb(0.96f, 0.74f, 0.46f) : Rgb(0.42f, 0.60f, 0.66f));
+        else gate.Door(gx, 1.3f, 2.6f, extra % 2 == 0 ? Head.Pointed : Head.Round);
+        if (behind)
+        {
+            hall.Window(-side * 0.4f, 1.2f, 0.85f, 1.1f, false, true);
+            hall.Window(-side * 2.3f, 1.2f, 0.85f, 1.1f, false, true);
+            IberianStorey(hall, extra % 2 == 0 ? U.Balconies : U.Shutters, 1, ground, each, face.Wide, 2, side, paint, oak, true, cover.Clay, extra, false, true);
+        }
+        else if (beside)
+        {
+            float mid = 0;
+            hall.Door(mid, 0.95f, 2.1f, Head.Flat);
+            hall.Window(mid, ground + 0.8f, 0.85f, 1.2f, extra % 2 == 0);
+        }
+        else if (!stair) front.Slit(-side * -2.3f, 1.7f, 0.4f, 0.8f, Head.Round);
+
+        // ---- The tower: slits below, light above.
+        float tm = tower.Wide / 2;
+        if (card.Extra == 1)
+        {
+            float by = levels[2] + 0.1f;
+            front.Later(() => IberianStoneBox(m, front.Plane(by), gx, by, 1.7f, 1.7f, high, cover.Clay));
+            front.Shut(gx - 1.0f, by - 0.5f, gx + 1.0f, by + 2.2f);
+        }
+        if (card.Extra == 4) { float ay = (behind ? homeHigh + 1.6f : up + 0.75f); front.Later(() => IberianArms(m, front.Plane(ay), gx * (behind ? 0 : 1), ay, 0.55f, IberianMarble, dye)); front.Shut(-0.9f, ay - 0.6f, 0.9f, ay + 1.0f); }
+        for (int k = 1; k < floors; k++)
+        {
+            float y = levels[k], room = k + 1 < floors ? each : attic - y;
+            if (behind && y < homeHigh + 0.8f) continue;
+            bool top = k >= floors - 2;
+            U sort = k == floors - 1 ? card.Upper : k == floors - 2 && card.Upper is U.Twins or U.Shutters ? card.Upper : U.Slits;
+            if (sort == U.Slits) front.Slit((k % 2 == 0 ? 0.5f : -0.6f) * side, y + 1.0f, 0.42f, 0.95f, extra % 2 == 0 ? Head.Round : Head.Flat);
+            else IberianStorey(front, sort, k, y, room, tower.Wide, tw > 6 || sort is U.Windows or U.Shutters ? 2 : 1, side, paint, oak, true, cover.Clay, extra, false, true);
+        }
+        List<Opening> Beside(int s)
+        {
+            var holes = new List<Opening>();
+            // Above the roof of the house and of the neighbours there is light on every side.
+            for (int k = 1; k < floors; k++)
+            {
+                if (levels[k] < homeHigh + 1.3f) continue;
+                float x = (k % 2 == 0 ? 0.7f : -0.5f) * (s == 2 ? -1 : 1);
+                holes.Add(k == floors - 1 && s != 2 ? high.Glass(x, levels[k] + 0.9f, 0.8f, 1.2f, Head.Round) : high.Glass(x, levels[k] + 1.0f, 0.42f, 0.9f, Head.Round) with { Uprights = 0, Frame = 0.1f });
+            }
+            if (s == 2 && !beside) holes.Add(low.Door(0.8f, 0.95f, 2.0f, Head.Flat, paint));
+            return holes;
+        }
+        IberianRaise(m, tower, s => s == 0 ? front.Holes : Beside(s));
+        if (house is { } h2)
+        {
+            IberianRaise(m, h2, s => s == 0 ? hall.Holes : beside && s == 2 ? [home.Door(0, 0.95f, 2.0f, Head.Flat, paint), home.Glass(0, ground + 0.9f, 0.7f, 0.9f)] : []);
+            hall.Trim();
+            if (behind)
+            {
+                // Beside the foot of the tower is the yard.
+                IberianSkin wall = home with { Bands = false, Quoins = false, Earth = false, Skirt = 0 };
+                float a = side > 0 ? -hw : tx1, b = side > 0 ? tx0 : hw;
+                IberianRaise(m, new IberianBody(a, b, z0 + 0.6f, tz1, 2.6f) { Top = IberianCap.Fore, Rise = 1.1f, Hidden = Sides.Front, Above = wall, Cover = cover, Oak = oak, Eave = eave, Skirt = 0, Party = side > 0 ? Sides.Right : Sides.Left }, s => s == 2 ? [wall.Door(0, 0.9f, 1.95f, Head.Flat, paint)] : []);
+            }
+            else
+            {
+                IberianSkin wall = home with { Bands = false, Quoins = false, Earth = false, Skirt = 0 };
+                IberianRaise(m, new IberianBody(tx0, tx1, z0 + 0.3f, tz0, 2.5f) { Top = IberianCap.Fore, Rise = 1.0f, Hidden = Sides.Front, Above = wall, Cover = cover, Oak = oak, Eave = eave, Skirt = 0 }, s => s == 2 ? [wall.Glass(0.9f, 1.2f, 0.7f, 0.8f)] : []);
+            }
+        }
+        front.Trim();
+
+        // ---- The top.
+        float zc = (tz0 + tz1) / 2, xc = (tx0 + tx1) / 2, over = tower.Peak;
+        uint lime = high.Wall == KitMaterial.Plaster ? high.Tint : Rgb(1, 0.96f, 0.88f);
+        if (loft) { IberianLookout(m, tx0, tx1, tz0, tz1, eaves, eaves + 2.4f, high with { Bands = false }, cover, oak, card.Spire == IberianSpire.Arches, eave); over = eaves + 2.4f; }
+        if (card.Spire == IberianSpire.Lookout) IberianLookout(m, xc - 1.5f, xc + 1.5f, tz0 + 0.6f, tz0 + 3.4f, m.Far ? tower.High : tower.Deck, tower.Deck + 3.1f, high, cover, oak, true);
+        if (card.Spire == IberianSpire.Hip && !m.Far) IberianCornice(m, tx0, tx1, tz0, tz1, eaves - 0.18f, 0.1f, 0.18f, Mix(high.Frame, White, 0.4f));
+        if (card.Spire == IberianSpire.Broken)
+        {
+            // What the masons of the king left standing.
+            foreach (var (cx, ch) in (ReadOnlySpan<(float, float)>)[(side * (tw / 2 - 0.7f), 1.3f), (side * (tw / 2 - 1.85f), 0.6f)])
+                m.Block(KitMaterial.Rubble, high.Tint, xc + cx, eaves + 0.55f, tz0 + 0.36f + ch * 0.02f, 1.2f, 0.9f + ch, 0.7f, Sides.Bottom);
+        }
+        if (card.Extra == 2)
+            foreach (int s in (ReadOnlySpan<int>)[-1, 1])
+                IberianGarita(m, s > 0 ? tx1 - 0.65f : tx0 + 0.65f, tz1 - 0.35f, 0.66f, attic - 0.6f, eaves + (flat ? 1.5f : 0.9f), high with { Bands = false }, cover, card.Spire == IberianSpire.Merlons, s, 0);
+        float hx = house is { } h3 ? beside ? h3.Middle : -side * 2.6f : xc - side * 1.2f, hz = house != null ? beside ? -0.6f : tz1 + 0.7f : zc - 0.6f;
+        IberianSmoke(m, extra % 3, hx, hz, house != null ? homeHigh : flat ? m.Far ? tower.High + 0.9f : tower.High : over, (house != null ? homeHigh + 1.05f : flat ? tower.High + 0.9f : over + 0.5f) + 1.1f, lime, cover.Clay);
+        IberianAge(m, front, tower, tower, extra | 1, tw, side, behind ? homeHigh + 1.5f : up, paint, false);
+        m.Mesh.Footprint = new(3.8f, 4.2f);
         return m.Mesh;
     }
 }
