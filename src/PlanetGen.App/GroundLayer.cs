@@ -146,7 +146,9 @@ public sealed class GroundLayer : IDisposable
         _pending = null;
         // Something else was on the screen for a moment. It is asked for again with the next frame.
         if (done.Exception?.GetBaseException() is OperationCanceledException) return changed;
+        PeopleScene? before = _built?.People;
         _built = done.Result;
+        _built.People.Follow(before);
         Timing = _built.Timing;
         Upload(_worksVbo, _built.Works);
         Upload(_waysVbo, _built.Ways);

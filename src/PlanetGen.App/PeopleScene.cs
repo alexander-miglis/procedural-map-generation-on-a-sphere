@@ -1,4 +1,5 @@
 using PlanetGen.Core.Civilization;
+using PlanetGen.Core.Internal;
 using PlanetGen.Core.Landscape;
 using PlanetGen.Core.Landscape.Towns;
 using PlanetGen.Core.Maths;
@@ -23,8 +24,28 @@ public sealed class PeopleScene
     private readonly List<Town> _towns = new();
     private readonly List<Figure> _figures = new();
     private readonly List<double> _levels = new();
-    private readonly List<Plaything> _toys = new();
     private readonly Dictionary<object, KitModel> _bodies = new();
+
+    /// <summary>
+    /// Who is about, and what they are at. In a city that is thousands out of a hundred thousand, and to find them takes
+    /// longer than all the rest of a picture. So it is done while the picture before is drawn: everybody is where they
+    /// were one picture ago, which nobody can tell, and the camera never waits for them.
+    /// </summary>
+    private sealed class Sight
+    {
+        public readonly List<(Figure Who, RealmColours Colours, double Level, bool Deck, int? Age)> Folk = new();
+        public readonly List<(Plaything What, double Level)> Toys = new();
+        public readonly List<Figure> Figures = new();
+        public readonly List<Plaything> Playthings = new();
+    }
+
+    private Sight _shown = new(), _next = new();
+    private bool _asked;
+    /// <summary>The same one for all scenes: when a new one takes over, the last may still be being looked at.</summary>
+    private static readonly Work.Mate Scout = new();
+
+    /// <summary>Goes on from the scene there was until now: whoever was in sight still is, while the first look round is being taken.</summary>
+    public void Follow(PeopleScene? before) => _shown = before?._shown ?? _shown;
 
     /// <summary>Everybody drawn in the last frame, for finding out who was clicked on.</summary>
     public IReadOnlyList<Figure> Seen => _figures;
@@ -103,29 +124,48 @@ public sealed class PeopleScene
         (_close, _seconds) = (close, seconds);
         double range = Farthest + height * 0.8;
         if (height > 900) return;
+        if (wait) Look(_shown, eye, range, now, true, forward, aside);
+        else if (!Scout.Busy)
+        {
+            if (_asked) (_shown, _next) = (_next, _shown);
+            Sight to = _next;
+            _asked = true;
+            Scout.Do(() => Look(to, eye, range, now, false, forward, aside));
+        }
+        foreach (var (who, colours, level, deck, age) in _shown.Folk)
+        {
+            _figures.Add(who);
+            Draw(kit, who, colours, level, deck, age);
+        }
+        foreach (var (toy, level) in _shown.Toys) Draw(kit, toy, level);
+        Soldiers.Queue(kit, eye, now, wait, _figures, (f, colours, level, deck) => Draw(kit, f, colours, level, deck));
+    }
+
+    private void Look(Sight to, Vec3 eye, double range, WorldTime now, bool wait, Vec3 forward, double aside)
+    {
+        to.Folk.Clear();
+        to.Toys.Clear();
         foreach (Town town in _towns)
         {
             double away = Geo.Meters(town.People.Middle, eye);
             if (away > town.People.Life.Reach + range) continue;
-            int first = _figures.Count;
             // Shadows fall into view from people who are not in it, but not from far.
-            _toys.Clear();
-            town.People.Life.Collect(eye, range, now, _figures, wait, forward, aside, _toys);
-            for (int i = first; i < _figures.Count; i++)
+            to.Figures.Clear();
+            to.Playthings.Clear();
+            town.People.Life.Collect(eye, range, now, to.Figures, wait, forward, aside, to.Playthings);
+            foreach (Figure f in to.Figures)
             {
-                Figure f = _figures[i];
-                var (x, y) = town.Frame.ToLocal(f.At);
                 double deck = town.Decks.On(f.At);
-                double level = !double.IsNaN(deck) ? deck : town.Levels.TryGetValue((CellOf(x), CellOf(y)), out float known) ? known : town.Level;
-                Draw(kit, f, town.Colours, level, !double.IsNaN(deck), town.People.Life.AgeOf(f.Who));
+                to.Folk.Add((f, town.Colours, !double.IsNaN(deck) ? deck : LevelAt(town, f.At), !double.IsNaN(deck), town.People.Life.AgeOf(f.Who)));
             }
-            foreach (Plaything toy in _toys)
-            {
-                var (x, y) = town.Frame.ToLocal(toy.At);
-                Draw(kit, toy, town.Levels.TryGetValue((CellOf(x), CellOf(y)), out float known) ? known : town.Level);
-            }
+            foreach (Plaything toy in to.Playthings) to.Toys.Add((toy, LevelAt(town, toy.At)));
         }
-        Soldiers.Queue(kit, eye, now, wait, _figures, (f, colours, level, deck) => Draw(kit, f, colours, level, deck));
+    }
+
+    private static double LevelAt(Town town, Vec3 at)
+    {
+        var (x, y) = town.Frame.ToLocal(at);
+        return town.Levels.TryGetValue((CellOf(x), CellOf(y)), out float known) ? known : town.Level;
     }
 
     private PersonRenderer? _close;

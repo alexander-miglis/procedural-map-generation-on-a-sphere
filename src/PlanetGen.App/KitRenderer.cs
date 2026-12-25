@@ -122,12 +122,19 @@ public sealed class KitRenderer : IDisposable
     private readonly uint _vao, _instances;
     private uint _vertices, _indices, _albedo, _normal;
     private readonly uint _corners;         // the vertex buffer again, as a table the shader can look poses up in
-    private int _vertexRoom = 1 << 18, _indexRoom = 1 << 20, _vertexCount, _indexCount;
+    // As much as a city and its people need: to move to a larger buffer half-way means to copy it all.
+    private int _vertexRoom = 1 << 22, _indexRoom = 1 << 22, _vertexCount, _indexCount;
     private readonly float[] _tile = new float[Enum.GetValues<KitMaterial>().Length];
 
     private readonly ConcurrentDictionary<object, KitModel> _models = new();
     private readonly ConcurrentQueue<(KitModel Model, int Lod)> _wanted = new();
-    private readonly ConcurrentQueue<(KitModel Model, int Lod, int Poses, byte[] Vertices, uint[] Indices, int LidCount, float Radius, Vector3[] Chimneys, Vector3? Beacon, Vector3[] Hearths, Vector3[] Torches)> _made = new();
+    private readonly ConcurrentQueue<Made> _made = new();
+    private readonly record struct Made(KitModel Model, int Lod, int Poses, byte[] Vertices, uint[] Indices, int LidCount, float Radius, Vector3[] Chimneys, Vector3? Beacon, Vector3[] Hearths, Vector3[] Torches);
+    /// <summary>How many bytes of models go to the card with one picture, about.</summary>
+    private const int Parcel = 1_500_000;
+    private readonly List<Made> _parcel = new();
+    private byte[] _packedVertices = [];
+    private uint[] _packedIndices = [];
     private Task? _maker;
 
     private readonly List<KitModel> _queue = new();
@@ -222,7 +229,7 @@ public sealed class KitRenderer : IDisposable
             {
                 KitMesh[] poses = job.Model.Make(job.Lod);
                 if (job.Lod == 2) Reglaze(poses[0]);
-                _made.Enqueue((job.Model, job.Lod, poses.Length, Pack(poses), [.. poses[0].Indices, .. poses[0].Lid], poses[0].Lid.Count,
+                _made.Enqueue(new Made(job.Model, job.Lod, poses.Length, Pack(poses), [.. poses[0].Indices, .. poses[0].Lid], poses[0].Lid.Count,
                                poses[0].Vertices.Count == 0 ? 0 : MathF.Sqrt(poses.Max(p => p.Vertices.Max(v => v.Position.LengthSquared()))),
                                poses[0].Anchors.Where(a => a.Kind is "chimney" or "smoke").Select(a => a.Position).ToArray(),
                                poses[0].Anchors.Where(a => a.Kind == "beacon").Select(a => (Vector3?)a.Position).FirstOrDefault(),
@@ -237,18 +244,21 @@ public sealed class KitRenderer : IDisposable
             _maker = Core.Internal.Work.Aside(Run);
         }
 
-        // A frame's worth at a time: uploading a whole city at once would be felt.
-        long room = now ? long.MaxValue : 6_000_000;
+        // A frame's worth at a time, and all of it in one go: the card is busy with what it was sent before, and every
+        // single piece makes the driver work its way round that. The people of a city are a thousand models.
+        long room = now ? long.MaxValue : Parcel;
+        _parcel.Clear();
         while (room > 0 && _made.TryDequeue(out var m))
         {
             room -= m.Vertices.Length + m.Indices.Length * 4L;
-            Upload(m.Model, m.Lod, m.Poses, m.Vertices, m.Indices, m.LidCount, m.Radius);
+            _parcel.Add(m);
             if (m.Chimneys.Length > m.Model.Chimneys.Length) m.Model.Chimneys = m.Chimneys;
             m.Model.Beacon ??= m.Beacon;
             if (m.Hearths.Length > m.Model.Hearths.Length) m.Model.Hearths = m.Hearths;
             if (m.Torches.Length > m.Model.Torches.Length) m.Model.Torches = m.Torches;
             m.Model.Shines = m.Model.Beacon != null || m.Model.Hearths.Length + m.Model.Torches.Length > 0;
         }
+        if (_parcel.Count > 0) Upload();
     }
 
     /// <summary>
@@ -325,24 +335,39 @@ public sealed class KitRenderer : IDisposable
         return panes;
     }
 
-    private unsafe void Upload(KitModel model, int lod, int poses, byte[] vertices, uint[] indices, int lidCount, float radius)
+    /// <summary>Sends everything in the parcel over, behind what is there already.</summary>
+    private unsafe void Upload()
     {
-        int count = vertices.Length / VertexBytes;
-        if (_vertexCount + count > _vertexRoom)
-            _vertices = Grow(_vertices, BufferTargetARB.ArrayBuffer, _vertexCount * (long)VertexBytes, (_vertexRoom = Math.Max(_vertexRoom * 2, _vertexCount + count)) * (long)VertexBytes);
-        if (_indexCount + indices.Length > _indexRoom)
-            _indices = Grow(_indices, BufferTargetARB.ElementArrayBuffer, _indexCount * 4L, (_indexRoom = Math.Max(_indexRoom * 2, _indexCount + indices.Length)) * 4L);
+        int corners = 0, indices = 0;
+        foreach (Made m in _parcel) (corners, indices) = (corners + m.Vertices.Length / VertexBytes, indices + m.Indices.Length);
+        if (_vertexCount + corners > _vertexRoom)
+            _vertices = Grow(_vertices, BufferTargetARB.ArrayBuffer, _vertexCount * (long)VertexBytes, (_vertexRoom = Math.Max(_vertexRoom * 2, _vertexCount + corners)) * (long)VertexBytes);
+        if (_indexCount + indices > _indexRoom)
+            _indices = Grow(_indices, BufferTargetARB.ElementArrayBuffer, _indexCount * 4L, (_indexRoom = Math.Max(_indexRoom * 2, _indexCount + indices)) * 4L);
+
+        if (_packedVertices.Length < corners * VertexBytes) _packedVertices = new byte[Math.Max(corners * VertexBytes, 2 * Parcel)];
+        if (_packedIndices.Length < indices) _packedIndices = new uint[Math.Max(indices, Parcel / 2)];
+        int corner = 0, index = 0;
+        foreach (Made m in _parcel)
+        {
+            int count = m.Vertices.Length / VertexBytes;
+            m.Vertices.CopyTo(_packedVertices, corner * VertexBytes);
+            m.Indices.CopyTo(_packedIndices, index);
+            m.Model.Slots[m.Lod] = new KitModel.Slot(_vertexCount + corner, _indexCount + index, m.Indices.Length - m.LidCount, m.Poses > 1 ? count / m.Poses : 0, m.LidCount);
+            if (count > 0) m.Model.Radius = Math.Max(m.Radius, 0.1f);
+            corner += count;
+            index += m.Indices.Length;
+        }
         _gl.BindVertexArray(0);
         _gl.BindBuffer(BufferTargetARB.CopyWriteBuffer, _vertices);
-        fixed (byte* p = vertices)
-            _gl.BufferSubData(BufferTargetARB.CopyWriteBuffer, (nint)(_vertexCount * (long)VertexBytes), (nuint)vertices.Length, p);
+        fixed (byte* p = _packedVertices)
+            _gl.BufferSubData(BufferTargetARB.CopyWriteBuffer, (nint)(_vertexCount * (long)VertexBytes), (nuint)(corners * (long)VertexBytes), p);
         _gl.BindBuffer(BufferTargetARB.CopyWriteBuffer, _indices);
-        fixed (uint* p = indices)
-            _gl.BufferSubData(BufferTargetARB.CopyWriteBuffer, (nint)(_indexCount * 4L), (nuint)(indices.Length * 4), p);
-        model.Slots[lod] = new KitModel.Slot(_vertexCount, _indexCount, indices.Length - lidCount, poses > 1 ? count / poses : 0, lidCount);
-        if (count > 0) model.Radius = Math.Max(radius, 0.1f);
-        _vertexCount += count;
-        _indexCount += indices.Length;
+        fixed (uint* p = _packedIndices)
+            _gl.BufferSubData(BufferTargetARB.CopyWriteBuffer, (nint)(_indexCount * 4L), (nuint)(indices * 4L), p);
+        _vertexCount += corners;
+        _indexCount += indices;
+        _parcel.Clear();
     }
 
     private unsafe uint Grow(uint old, BufferTargetARB target, long used, long room)

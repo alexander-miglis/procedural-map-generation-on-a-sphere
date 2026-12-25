@@ -13,8 +13,9 @@
     <!-- Raw GL interop: framebuffer readback and texture uploads use pointers. -->
     <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
     <!-- While towns and woods are being made in the background there is a lot to clear away, and the picture stands
-         still for as long as that takes. This way it is let pile up for longer, up to half a gigabyte, and several
-         processors clear it together: hardly ever instead of every few seconds. -->
+         still for as long as that takes. This way several processors clear it together. How long that takes goes by how
+         much has been made that stays, not by how much is thrown away: with 16 MB for each of them (Gen0MaxBudget; without
+         it, whatever the processor's cache can hold) a city comes up with pauses of 15 to 35 ms and not of 60. -->
     <ServerGarbageCollection>true</ServerGarbageCollection>
     <ConcurrentGarbageCollection>true</ConcurrentGarbageCollection>
   </PropertyGroup>
@@ -22,6 +23,9 @@
   <ItemGroup>
     <RuntimeHostConfigurationOption Include="System.GC.HeapCount" Value="8" />
     <RuntimeHostConfigurationOption Include="System.GC.NoAffinitize" Value="true" />
+    <RuntimeHostConfigurationOption Include="System.GC.Gen0MaxBudget" Value="16777216" />
+    <!-- As many threads as Work.PutThisThreadFirst says, and not as many more as keep every processor busy. -->
+    <RuntimeHostConfigurationOption Include="System.Threading.ThreadPool.HillClimbing.Disable" Value="true" />
   </ItemGroup>
 
   <ItemGroup>
