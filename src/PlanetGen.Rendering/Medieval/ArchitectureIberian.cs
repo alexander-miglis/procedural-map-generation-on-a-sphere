@@ -10,9 +10,9 @@ namespace PlanetGen.Rendering.Medieval;
 
 /// <summary>
 /// What the Iberians build their own way: whitewash, golden stone, horseshoe arches and courtyards.
-/// This file holds the registry and the parts everything is put together from; the buildings are in
-/// ArchitectureIberianChurches.cs, ...Civic.cs, ...Cloisters.cs, ...Gardens.cs, ...Houses.cs, ...Parish.cs and
-/// ...Walls.cs.
+/// This file holds the registry and the parts everything is put together from. Houses are planned on a front
+/// (...Fronts.cs) and raised as bodies (...Masses.cs, ...Yards.cs); each kind deals its houses from a pack of
+/// cards, a card to a seed, so that neighbours differ. The rest is named after what is in it.
 /// </summary>
 public static partial class Architecture
 {
@@ -26,12 +26,31 @@ public static partial class Architecture
         new(Structure.Gatehouse, (s, _, l) => IberianGatehouse(s, l), 3000, 1150, 290),
         new(Structure.Lighthouse, (s, _, l) => IberianLighthouse(s, l), 4000, 1000, 200),
         new(Structure.TriumphalArch, (s, _, l) => IberianTriumph(s, l), 3000, 1150, 290),
-        new(Structure.TownHouse, (s, _, l) => IberianHouse("iberian town house", s, l, 6.5f, 10, false), 2700, 600, 60),
-        new(Structure.TerracedHouse, (s, _, l) => IberianHouse("iberian terraced house", s, l, 5.5f, 10, true), 2700, 600, 60),
-        new(Structure.PlasterHouse, (s, _, l) => IberianPlasterHouse(s, l), 2700, 600, 60),
+        new(Structure.TownHouse, (s, _, l) => IberianRowHouse("iberian town house", s, l, 6.5f, 10, IberianTownPack, 60), 2700, 600, 60),
+        new(Structure.TerracedHouse, (s, _, l) => IberianRowHouse("iberian terraced house", s, l, 5.5f, 10, IberianTerracePack, 60), 2700, 600, 60),
+        new(Structure.NarrowHouse, (s, _, l) => IberianRowHouse("iberian narrow house", s, l, 4.4f, 11, IberianNarrowPack, 50), 2200, 450, 50),
+        new(Structure.WideHouse, (s, _, l) => IberianRowHouse("iberian wide house", s, l, 11, 10, IberianWidePack, 110), 3600, 700, 110),
+        new(Structure.CornerHouse, (s, _, l) => IberianCornerHouse(s, l), 3600, 700, 110),
+        new(Structure.CourtyardHouse, (s, _, l) => IberianCourtyardHouse(s, l), 7000, 1500, 260),
+        new(Structure.Tenement, (s, _, l) => IberianTenement(s, l), 3600, 700, 110),
+        new(Structure.Bakery, (s, _, l) => IberianBakery(s, l), 3600, 700, 110),
+        new(Structure.Workshop, (s, _, l) => IberianWorkshop(s, l), 3600, 700, 110),
+        new(Structure.Brewery, (s, _, l) => IberianBrewery(s, l), 4200, 900, 160),
+        new(Structure.Bathhouse, (s, _, l) => IberianBathhouse(s, l), 4200, 900, 160),
+        new(Structure.Granary, (s, _, l) => IberianGranary(s, l), 4200, 900, 160),
+        new(Structure.Stables, (s, _, l) => IberianStables(s, l), 4200, 900, 160),
+        new(Structure.Almshouse, (s, _, l) => IberianAlmshouse(s, l), 4200, 900, 160),
+        new(Structure.TowerHouse, (s, _, l) => IberianTowerHouse(s, l), 3600, 700, 110),
+        new(Structure.ArcadeHouse, (s, _, l) => IberianRowHouse("iberian arcade house", s, l, 8, 12, IberianArcadePack, 110), 3600, 700, 110),
+        new(Structure.PlasterHouse, (s, _, l) => IberianRowHouse("iberian plaster house", s, l, 7.8f, 9, IberianPlasterPack, 60), 2700, 600, 60),
         new(Structure.MerchantHouse, (s, _, l) => IberianMerchantHouse(s, l), 4200, 720, 160),
         new(Structure.Cottage, (s, _, l) => IberianCottage(s, l), 2700, 600, 60),
-        new(Structure.Farmhouse, (s, _, l) => IberianFarmhouse(s, l), 2700, 600, 60),
+        new(Structure.Farmhouse, (s, _, l) => IberianFarm(s, l), 2700, 600, 60),
+        new(Structure.Longhouse, (s, _, l) => IberianLonghouse(s, l), 2700, 600, 60),
+        new(Structure.Barn, (s, _, l) => IberianBarn(s, l), 2700, 600, 60),
+        new(Structure.Inn, (s, _, l) => IberianInn(s, l), 4200, 900, 160),
+        new(Structure.Smithy, (s, _, l) => IberianSmithy(s, l), 2700, 600, 60),
+        new(Structure.Warehouse, (s, _, l) => IberianWarehouse(s, l), 4200, 900, 160),
         new(Structure.Church, (s, _, l) => IberianChurch(s, l), 4500, 950, 200),
         new(Structure.Chapel, (s, _, l) => IberianChapel(s, l), 4500, 950, 200),
         new(Structure.BellTower, (s, _, l) => IberianBellTower(s, l), 5000, 1100, 200),
@@ -439,9 +458,11 @@ public static partial class Architecture
     /// the south; the photograph of flat tiles under them passes for the pans.
     /// </summary>
     /// <param name="a">Left end of the eave seen from outside, then its right end, the right and the left end of the top.</param>
-    private static void IberianPipes(Mason m, Vector3 a, Vector3 b, Vector3 c, Vector3 d, uint tint, float pitch)
+    /// <param name="tile">Glazed or bleached tiles are of another stuff than their pans, and are what gives the roof its colour across a square too.</param>
+    private static void IberianPipes(Mason m, Vector3 a, Vector3 b, Vector3 c, Vector3 d, uint tint, float pitch, KitMaterial tile = KitMaterial.RoofTile)
     {
-        if (!m.Near) return;
+        if (m.Far || (m.Middle && tile == KitMaterial.RoofTile)) return;
+        if (m.Middle) pitch *= 3;
         Vector3 e = Vector3.Normalize(b - a), n = Vector3.Normalize(Vector3.Cross(b - a, (c + d) / 2 - a)), g = Vector3.Cross(n, e);
         float along = Vector3.Distance(a, b), high = Vector3.Dot(d - a, g), xd = Vector3.Dot(d - a, e), xc = Vector3.Dot(c - a, e);
         float from = Math.Min(0, xd), to = Math.Max(along, xc);
@@ -457,9 +478,9 @@ public static partial class Architecture
             if (top - low < 0.5f) continue;
             Vector3 p = a + e * x + g * low, q = a + e * x + g * (top - 0.02f), s = e * wing, r = n * up;
             uint shade = Times(tint, (float)m.Trim.Range(0.80, 1.0));
-            m.Quad(KitMaterial.RoofTile, shade, p + s, q + s, q + r, p + r, g);
-            m.Quad(KitMaterial.RoofTile, shade, q - s, p - s, p + r, q + r, g);
-            m.Poly(KitMaterial.RoofTile, Times(shade, 0.6f), [p - s, p + s, p + r]);
+            m.Quad(tile, shade, p + s, q + s, q + r, p + r, g);
+            m.Quad(tile, shade, q - s, p - s, p + r, q + r, g);
+            m.Poly(tile, Times(shade, 0.6f), [p - s, p + s, p + r]);
         }
     }
 
@@ -524,11 +545,12 @@ public static partial class Architecture
     /// <param name="o">Outer walls: x0, z0, x1, z1.</param>
     /// <param name="i">Walls to the court, in the same order.</param>
     /// <param name="outside">The overhang on the outer side, where a parapet leaves room for none; negative for the same as inside.</param>
-    private static void IberianRing(Mason m, Vector4 o, Vector4 i, float wallTop, float rise, float eave, uint tint, float pitch = 0.8f, float outside = -1)
+    /// <param name="party">The same to the left and to the right, where there may be neighbours.</param>
+    private static void IberianRing(Mason m, Vector4 o, Vector4 i, float wallTop, float rise, float eave, uint tint, float pitch = 0.8f, float outside = -1, float party = -1)
     {
         const float thick = 0.13f;
         float foot = wallTop - eave * 0.35f, peak = wallTop + rise, beyond = outside < 0 ? eave : outside;
-        Vector4 grow = new(-1, -1, 1, 1), outer = o + grow * beyond, inner = i - grow * eave, mid = (o + i) / 2;
+        Vector4 grow = new(-1, -1, 1, 1), outer = o + grow * new Vector4(party < 0 ? beyond : party, beyond, party < 0 ? beyond : party, beyond), inner = i - grow * eave, mid = (o + i) / 2;
         static Vector2 At(Vector4 r, int k) => (k & 3) switch { 0 => new(r.X, r.W), 1 => new(r.Z, r.W), 2 => new(r.Z, r.Y), _ => new(r.X, r.Y) };
         static Vector3 Up(Vector2 p, float y) => new(p.X, y, p.Y);
         for (int k = 0; k < 4; k++)
@@ -738,7 +760,7 @@ public static partial class Architecture
             for (int i = 0; i < across; i++)
             {
                 float x = x0 + (x1 - x0) * (i + (j % 2 == 0 ? 0.35f : 0.65f)) / across, y = y0 + (y1 - y0) * (j + 0.5f) / up;
-                m.Quad(KitMaterial.Plaster, Rgb(0.30f, 0.21f, 0.16f), f.At(x - 0.07f, y - 0.07f, 0.008f), f.At(x + 0.07f, y - 0.07f, 0.008f), f.At(x + 0.07f, y + 0.07f, 0.008f), f.At(x - 0.07f, y + 0.07f, 0.008f));
+                m.Quad(KitMaterial.Plaster, Rgb(0.30f, 0.21f, 0.16f), f.At(x - 0.07f, y - 0.07f, 0.005f), f.At(x + 0.07f, y - 0.07f, 0.005f), f.At(x + 0.07f, y + 0.07f, 0.005f), f.At(x - 0.07f, y + 0.07f, 0.005f));
             }
     }
 
@@ -806,7 +828,8 @@ public static partial class Architecture
 
     /// <summary>A half-orange dome on an eight-sided drum, with a ball on top. Gilded, tiled or scaled.</summary>
     /// <param name="point">How much taller than half round.</param>
-    private static void IberianDome(Mason m, float x, float z, float r, float y, float drum, KitMaterial wall, uint tint, KitMaterial cover, uint coat, uint dressed, float point = 1.05f, bool lantern = false)
+    /// <param name="plain">Its lantern is there for the steam: low, dark, and without gold.</param>
+    private static void IberianDome(Mason m, float x, float z, float r, float y, float drum, KitMaterial wall, uint tint, KitMaterial cover, uint coat, uint dressed, float point = 1.05f, bool lantern = false, bool plain = false)
     {
         int sides = 8;
         m.Lathe(wall, tint, x, z, sides, [new(r, y), new(r, y + drum)], false, 0.5f);
@@ -829,7 +852,7 @@ public static partial class Architecture
                 float t = MathF.Tau * (k + 0.5f) / sides;
                 Vector3 way = new(MathF.Sin(t), 0, MathF.Cos(t));
                 for (int i = 0; i + 1 < steps; i++)
-                    m.Beam(cover, Times(coat, 0.8f), new Vector3(x, cap[i].Y, z) + way * cap[i].X, new Vector3(x, cap[i + 1].Y, z) + way * cap[i + 1].X, r * (i % 2 == 0 ? 0.07f : 0.063f), r * 0.06f, !lantern && i % 2 == 0, way);
+                    m.Beam(cover, Times(coat, 0.8f), new Vector3(x, cap[i].Y, z) + way * cap[i].X, new Vector3(x, cap[i + 1].Y, z) + way * cap[i + 1].X, r * (i % 2 == 0 ? 0.07f : 0.063f), r * 0.06f, plain || !lantern && i % 2 == 0, way);
             }
         }
         if (!m.Far)
@@ -840,19 +863,27 @@ public static partial class Architecture
                 float t = MathF.Tau * k / sides, flat = r * MathF.Cos(MathF.PI / sides);
                 Vector3 way = new(MathF.Sin(t), 0, MathF.Cos(t));
                 var f = new Facade(new Vector3(x, y, z) + way * flat, new(way.Z, 0, -way.X));
-                float w = r * 0.15f, h = drum * 0.72f, l = drum * 0.2f;
-                if (m.Near) m.Poly(KitMaterial.Ashlar, dressed, [f.At(-w - 0.12f, l - 0.1f, 0.012f), f.At(w + 0.12f, l - 0.1f, 0.012f), f.At(w + 0.12f, h - w, 0.012f), f.At(0, h + 0.14f, 0.012f), f.At(-w - 0.12f, h - w, 0.012f)]);
-                m.Poly(KitMaterial.Glass, White, [f.At(-w, l, 0.03f), f.At(w, l, 0.03f), f.At(w, h - w, 0.03f), f.At(0, h, 0.03f), f.At(-w, h - w, 0.03f)]);
+                float w = r * 0.15f, h = drum * 0.72f, l = drum * 0.2f, near = plain ? 0.005f : 0.012f, pane = plain ? 0.012f : 0.03f;
+                if (m.Near) m.Poly(KitMaterial.Ashlar, dressed, [f.At(-w - 0.12f, l - 0.1f, near), f.At(w + 0.12f, l - 0.1f, near), f.At(w + 0.12f, h - w, near), f.At(0, h + 0.14f, near), f.At(-w - 0.12f, h - w, near)]);
+                m.Poly(KitMaterial.Glass, White, [f.At(-w, l, pane), f.At(w, l, pane), f.At(w, h - w, pane), f.At(0, h, pane), f.At(-w, h - w, pane)]);
             }
         if (lantern)
         {
-            float q = r * 0.24f, hq = r * 0.55f;
+            float q = r * 0.24f, hq = r * (plain ? 0.3f : 0.55f);
             m.Lathe(KitMaterial.Ashlar, dressed, x, z, m.Pick(8, 6, 4), [new(q, crown - q * 0.4f), new(q, crown + hq), new(q * 1.25f, crown + hq + 0.05f), new(0.03f, crown + hq + q * 1.5f)], false, 0.5f);
+            if (plain && m.Near)
+                for (int k = 0; k < 8; k++)
+                {
+                    float t = MathF.Tau * k / 8, flat = q * MathF.Cos(MathF.PI / 8);
+                    Vector3 way = new(MathF.Sin(t), 0, MathF.Cos(t));
+                    var f = new Facade(new Vector3(x, crown, z) + way * flat, new(way.Z, 0, -way.X));
+                    m.Quad(KitMaterial.Plaster, IberianDark, f.At(-q * 0.22f, hq * 0.25f, 0.012f), f.At(q * 0.22f, hq * 0.25f, 0.012f), f.At(q * 0.22f, hq * 0.88f, 0.012f), f.At(-q * 0.22f, hq * 0.88f, 0.012f));
+                }
             crown += hq + q * 1.4f;
         }
         // Something has to hide where the ribs run together.
         else if (m.Near) m.Lathe(KitMaterial.Ashlar, dressed, x, z, sides, [new(r * 0.31f, crown - r * point * 0.09f), new(r * 0.27f, crown + 0.08f), new(0.03f, crown + 0.2f)], false, 0.5f);
-        if (m.Near) m.Lathe(KitMaterial.Plaster, IberianGilt, x, z, 6, [new(0.04f, crown), new(0.16f, crown + 0.3f), new(0.05f, crown + 0.5f), new(0.12f, crown + 0.7f), new(0.02f, crown + 1.1f)]);
+        if (m.Near && !plain) m.Lathe(KitMaterial.Plaster, IberianGilt, x, z, 6, [new(0.04f, crown), new(0.16f, crown + 0.3f), new(0.05f, crown + 0.5f), new(0.12f, crown + 0.7f), new(0.02f, crown + 1.1f)]);
     }
 
     /// <summary>An orange tree in a court: clipped round, with fruit at the near level.</summary>
@@ -933,6 +964,8 @@ public static partial class Architecture
             m.Quad(mat, slab, f.At(a, h - reach * 0.55f), f.At(b, h - reach * 0.55f), f.At(b, h, reach * 0.85f), f.At(a, h, reach * 0.85f));
             m.Poly(mat, slab, [f.At(b, h - reach * 0.55f), f.At(b, h), f.At(b, h, reach * 0.85f)]);
             m.Poly(mat, slab, [f.At(a, h - reach * 0.55f), f.At(a, h, reach * 0.85f), f.At(a, h)]);
+            // Over a porch there is no wall behind it.
+            m.Quad(mat, slab, f.At(b, h - reach * 0.55f), f.At(a, h - reach * 0.55f), f.At(a, h), f.At(b, h));
         }
     }
 
