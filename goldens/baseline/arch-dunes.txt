@@ -1,9 +1,10 @@
 GPU (AMD Radeon RX 9070 XT)
 GPU accelerated: True
-120 000 regions at 1280x720: 4,2 ms/frame (240 fps)
+120 000 regions at 1280x720: 5,1 ms/frame (196 fps)
 gpuElevation 0,12498608231544495 octaveCap 13,903716560799191
-ground: land 0, ways 34, fields 361, towns 0, camps 0, swamps 5, shapes 1, models 6, traffic 0, people 0, lights 0 ms; 0 plans, 38 things built, 3 works, 0 patches; 0 parties, 0 vessels under way, 0 fishing, 0 ferries, 0 cattle and sheep, 0 standing or moored; drawn 4 of them, 1 k triangles, queued in 0,0 ms; nature: 1042 tiles sown in 18606 ms of one processor, 100314 plants, drawn 0 models of 0 k triangles and 7291 pictures, picked in 0,1 ms, handed over in 0,1 ms
-gpu ms: ground 0,9, foam 0,0, sky maps 0,0, shadows 0,1, sky 0,0, terrain 2,2, caves 0,0, buildings 0,0, people 0,0, plants 0,0, rivers 0,1, cave water 0,0, sea 0,2, vapour 0,0
+ground: land 0, ways 24, fields 226, towns 0, camps 0, swamps 3, shapes 1, models 10, traffic 0, people 0, lights 0 ms; 0 plans, 38 things built, 3 works, 130 patches; 0 parties, 0 vessels under way, 0 fishing, 0 ferries, 0 cattle and sheep, 0 standing or moored; drawn 44 of them, 8 k triangles, queued in 0,2 ms; nature: 1042 tiles sown in 7641 ms of one processor, 100314 plants, drawn 0 models of 0 k triangles and 7291 pictures, picked in 0,1 ms, handed over in 0,1 ms
+gpu ms: ground 1,2 (6,0), foam 0,0 (0,0), sky maps 0,0 (0,0), shadows 0,1 (0,2), sky 0,0 (0,0), terrain 2,6 (3,8), caves 0,0 (0,0), buildings 0,0 (0,0), people 0,0 (0,0), plants 0,0 (0,1), rivers 0,1 (0,2), cave water 0,0 (0,0), sea 0,2 (0,4), vapour 0,0 (0,0)
+wildlife: 87 animals of 5 kinds, vultures Soarer 262 m off and -115,7 up, oryx Band 310 m off and -301,5 up, vultures Fowl 366 m off and -267,6 up, swallows Soarer 436 m off and -246,5 up, gazelles Band 605 m off and -263,3 up, 0 things on the sea floor
 moonTexture ok
 rockTextures ok
 frame saved: arch-dunes.png

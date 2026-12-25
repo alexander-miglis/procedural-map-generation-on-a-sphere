@@ -28,7 +28,7 @@ if (mode == "parity")
             stage.Stand(lat, lon, 0, -10, 2);
             stage.Frames(2);
             var (metres, where) = stage.Level(level);
-            double cap = Math.Log2(0.5 / (HeightPyramid.SpacingOf(level) * f)), fine = Math.Log2(0.5 / (HeightPyramid.SpacingOf(0) * f));
+            double cap = HeightPyramid.LodOf(level, f), fine = HeightPyramid.LodOf(0, f);
             var errors = new List<double>(); var coarser = new List<double>(); var slopes = new List<double>();
             for (int y = 8; y < 512; y += 33)
                 for (int x = 8; x < 512; x += 33)

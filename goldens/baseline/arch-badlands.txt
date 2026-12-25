@@ -1,9 +1,10 @@
 GPU (AMD Radeon RX 9070 XT)
 GPU accelerated: True
-120 000 regions at 1280x720: 5,3 ms/frame (188 fps)
+120 000 regions at 1280x720: 5,2 ms/frame (192 fps)
 gpuElevation 0,3681166172027588 octaveCap 13,903716560799191
-ground: land 0, ways 0, fields 0, towns 0, camps 0, swamps 0, shapes 0, models 0, traffic 0, people 0, lights 0 ms; 0 plans, 0 things built, 0 works, 0 patches; 0 parties, 0 vessels under way, 0 fishing, 0 ferries, 0 cattle and sheep, 0 standing or moored; drawn 0 of them, 0 k triangles, queued in 0,0 ms; nature: 1266 tiles sown in 10203 ms of one processor, 63373 plants, drawn 0 models of 0 k triangles and 4133 pictures, picked in 0,1 ms, handed over in 0,1 ms
-gpu ms: ground 1,1, foam 0,0, sky maps 0,0, shadows 0,1, sky 0,0, terrain 3,0, caves 0,0, buildings 0,0, people 0,0, plants 0,0, rivers 0,1, cave water 0,0, sea 0,2, vapour 0,0
+ground: land 0, ways 0, fields 0, towns 0, camps 0, swamps 0, shapes 0, models 0, traffic 0, people 0, lights 0 ms; 0 plans, 0 things built, 0 works, 0 patches; 0 parties, 0 vessels under way, 0 fishing, 0 ferries, 0 cattle and sheep, 0 standing or moored; drawn 4 of them, 0 k triangles, queued in 0,1 ms; nature: 1266 tiles sown in 5717 ms of one processor, 63373 plants, drawn 0 models of 0 k triangles and 4133 pictures, picked in 0,1 ms, handed over in 0,1 ms
+gpu ms: ground 1,2 (6,4), foam 0,0 (0,0), sky maps 0,0 (0,0), shadows 0,1 (0,1), sky 0,0 (0,0), terrain 3,0 (4,2), caves 0,0 (0,0), buildings 0,0 (0,0), people 0,0 (0,0), plants 0,0 (0,1), rivers 0,1 (0,1), cave water 0,0 (0,0), sea 0,1 (0,3), vapour 0,0 (0,1)
+wildlife: 37 animals of 5 kinds, cranes Flight 222 m off and 4,6 up, swallows Soarer 299 m off and -254,9 up, ibex Band 318 m off and -278,9 up, ravens Soarer 501 m off and -97,3 up, golden eagle Soarer 780 m off and -256,5 up, 0 things on the sea floor
 moonTexture ok
 rockTextures ok
-frame saved: bad1.png
+frame saved: arch-badlands.png

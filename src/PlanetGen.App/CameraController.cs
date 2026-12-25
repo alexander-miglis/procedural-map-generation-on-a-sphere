@@ -16,7 +16,7 @@ namespace PlanetGen.App;
 /// Surface: left-drag looks around (heading + pitch through the current roll, so the view follows
 /// the mouse in screen space). Right-drag vertical tilts; past straight-down it hands back to the
 /// globe and keeps zooming out in the same motion. Right-drag horizontal (axis-locked) rolls.
-/// WASD walks/strafes at a speed proportional to eye height; Shift sprints; E rises and Q sinks. Where there
+/// WASD walks/strafes at a speed that goes by the eye height; Shift sprints; E rises and Q sinks. Where there
 /// is sea under the camera, going down does not end at the surface: then W swims the way one looks.
 ///
 /// Keys and wheel only say what is wanted. <see cref="Step"/> gets there, once for every picture, without a jerk.
@@ -119,7 +119,31 @@ public sealed class CameraController
     public bool Moving => _goRight != 0 || _goForward != 0 || _goRise != 0 || _notches != 0;
 
     /// <summary>Stands still at once, for whoever is put down somewhere else.</summary>
-    public void Halt() => _goRight = _goForward = _goRise = _hurry = _notches = 0;
+    public void Halt() => _goRight = _goForward = _goRise = _hurry = _notches = _pace = 0;
+
+    /// <summary>The height over the ground that was last asked for (<see cref="Altitude"/>), metres.</summary>
+    public double ChosenHeight { get; set; }
+
+    /// <summary>
+    /// The height, metres, that belongs to the speed one goes at. In the air the ground comes and goes, and to speed up
+    /// and slow down with every hill is as bad as to go up and down with it. So where the ground falls away one goes on as
+    /// fast as before, and only a hill that comes near slows one down, at leisure and not all the way.
+    /// </summary>
+    private double _pace;
+
+    private void Pace(double dt, RenderOptions options)
+    {
+        double eye = options.EyeHeightMeters, want = ChosenHeight <= Altitude.Afoot ? eye : Math.Clamp(eye, 0.5 * ChosenHeight, ChosenHeight);
+        _pace = _pace <= 0 || ChosenHeight <= Altitude.Afoot ? want : _pace * Math.Pow(want / _pace, 1 - Math.Exp(-dt / 0.8));
+    }
+
+    /// <summary>Goes up or down by hand, and then the speed goes along at once.</summary>
+    private void Climb(double times, RenderOptions options)
+    {
+        double before = options.EyeHeightMeters;
+        options.EyeHeightMeters = Math.Clamp(before * times, MinEyeMeters, MaxEyeMeters);
+        if (before > 0) _pace *= options.EyeHeightMeters / before;
+    }
 
     /// <summary>
     /// One picture's worth of moving: <paramref name="right"/>, <paramref name="forward"/> and <paramref name="rise"/>
@@ -132,7 +156,8 @@ public sealed class CameraController
         if (length > 1) { right /= length; forward /= length; }
 
         // On foot one is off in a stride; from the air everything has more weight.
-        double height = options.Projection == ProjectionKind.Surface ? options.EyeHeightMeters : 1000;
+        Pace(dt, options);
+        double height = options.Projection == ProjectionKind.Surface ? _pace : 1000;
         double weight = 0.09 + 0.13 * Math.Clamp(Math.Log10(Math.Max(1, height / 4)) / 2, 0, 1);
         double hurry = Ease(ref _hurry, sprint && (length > 0 || rise != 0) ? 1 : 0, 0.18, dt);
         bool moved = Nudge(Ease(ref _goRight, right, weight, dt), Ease(ref _goForward, forward, weight, dt), dt, hurry, options);
@@ -270,7 +295,7 @@ public sealed class CameraController
 
     /// <summary>
     /// WASD movement: <paramref name="rightUnits"/>/<paramref name="forwardUnits"/> in -1..1,
-    /// applied for <paramref name="dtSeconds"/>. Speed scales with eye height (surface) or with
+    /// applied for <paramref name="dtSeconds"/>. Speed goes by eye height (surface) or by
     /// the visible extent (globe), so travel always feels the same on screen.
     /// </summary>
     /// <param name="hurry">From 0, walking, to 1, running.</param>
@@ -294,7 +319,7 @@ public sealed class CameraController
         {
             options.DiveMeters = 0;
             headingRad = options.HeadingDegrees * Math.PI / 180.0;
-            metersPerSecond = Math.Max(3, options.EyeHeightMeters) * 1.2 * (1 + 4 * hurry);
+            metersPerSecond = Math.Max(3, _pace) * 1.2 * (1 + 4 * hurry);
         }
         else if (options.Projection == ProjectionKind.Globe)
         {
@@ -340,7 +365,7 @@ public sealed class CameraController
         if (units == 0 || options.Projection != ProjectionKind.Surface) return false;
         if (options.DiveMeters > 0 && DeepestDive > 0) Sink(-units * SwimSpeed(hurry, options) * dtSeconds, options, surface: true);
         else if (units < 0 && options.EyeHeightMeters <= MinEyeMeters * 1.02 && DeepestDive > 0) options.DiveMeters = Math.Min(DeepestDive, Shallowest * 1.4);
-        else options.EyeHeightMeters = Math.Clamp(options.EyeHeightMeters * Math.Exp(units * (1 + 2 * hurry) * dtSeconds), MinEyeMeters, MaxEyeMeters);
+        else Climb(Math.Exp(units * (1 + 2 * hurry) * dtSeconds), options);
         return true;
     }
 
@@ -389,8 +414,7 @@ public sealed class CameraController
 
             // One uninterrupted range. There is no longer a second renderer to hand over to, so
             // the wheel runs from standing on the ground to seeing the whole planet.
-            options.EyeHeightMeters = Math.Clamp(
-                options.EyeHeightMeters * Math.Pow(1.0015, -delta), MinEyeMeters, MaxEyeMeters);
+            Climb(Math.Pow(1.0015, -delta), options);
             return true;
         }
 

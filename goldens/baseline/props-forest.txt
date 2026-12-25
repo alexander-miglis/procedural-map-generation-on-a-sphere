@@ -1,9 +1,10 @@
 GPU (AMD Radeon RX 9070 XT)
 GPU accelerated: True
-8 000 regions at 1280x720: 8,3 ms/frame (120 fps)
+8 000 regions at 1280x720: 6,8 ms/frame (146 fps)
 gpuElevation 0,14753520488739014 octaveCap 15,857161858603451
-ground: land 5767, ways 169, fields 564, towns 0, camps 1, swamps 120, shapes 10, models 0, traffic 7, people 0, lights 0 ms; 0 plans, 69 things built, 657 works, 82 patches; 0 parties, 54 vessels under way, 0 fishing, 0 ferries, 0 cattle and sheep, 0 standing or moored; drawn 0 of them, 0 k triangles, queued in 0,0 ms; nature: 878 tiles sown in 17735 ms of one processor, 2476431 plants, drawn 112 models of 110 k triangles and 247571 pictures, picked in 0,6 ms, handed over in 0,2 ms
-gpu ms: ground 1,8, foam 0,0, sky maps 0,0, shadows 1,2, sky 0,0, terrain 3,7, caves 0,0, buildings 0,0, people 0,0, plants 0,5, rivers 0,1, cave water 0,0, sea 0,2, vapour 0,0
+ground: land 3172, ways 92, fields 360, towns 0, camps 0, swamps 199, shapes 1, models 0, traffic 4, people 0, lights 0 ms; 0 plans, 69 things built, 657 works, 134 patches; 0 parties, 54 vessels under way, 0 fishing, 0 ferries, 0 cattle and sheep, 0 standing or moored; drawn 8 of them, 0 k triangles, queued in 0,1 ms; nature: 878 tiles sown in 8336 ms of one processor, 2476431 plants, drawn 112 models of 110 k triangles and 247571 pictures, picked in 0,3 ms, handed over in 0,1 ms
+gpu ms: ground 1,1 (5,1), foam 0,0 (0,0), sky maps 0,0 (0,0), shadows 1,1 (1,1), sky 0,0 (0,0), terrain 3,4 (3,4), caves 0,0 (0,0), buildings 0,0 (0,0), people 0,0 (0,0), plants 0,4 (0,5), rivers 0,1 (0,1), cave water 0,0 (0,0), sea 0,1 (0,2), vapour 0,0 (0,0)
+wildlife: 50 animals of 7 kinds, iguanas Small 65 m off and -53,6 up, macaws Soarer 265 m off and -172,5 up, vultures Soarer 365 m off and -120,6 up, cranes Flight 456 m off and 407,4 up, gorillas Band 596 m off and -219,9 up, 0 things on the sea floor
 moonTexture ok
 rockTextures ok
 frame saved: props-forest.png

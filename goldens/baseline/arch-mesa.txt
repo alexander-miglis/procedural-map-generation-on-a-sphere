@@ -1,9 +1,10 @@
 GPU (AMD Radeon RX 9070 XT)
 GPU accelerated: True
-120 000 regions at 1280x720: 8,1 ms/frame (124 fps)
-gpuElevation 0,5305371880531311 octaveCap 12,903716560799191
-ground: land 0, ways 0, fields 0, towns 0, camps 0, swamps 0, shapes 0, models 0, traffic 0, people 0, lights 0 ms; 0 plans, 0 things built, 0 works, 0 patches; 0 parties, 0 vessels under way, 0 fishing, 0 ferries, 0 cattle and sheep, 0 standing or moored; drawn 0 of them, 0 k triangles, queued in 0,0 ms; nature: 1786 tiles sown in 14085 ms of one processor, 80896 plants, drawn 0 models of 0 k triangles and 5677 pictures, picked in 0,3 ms, handed over in 0,3 ms
-gpu ms: ground 1,8, foam 0,0, sky maps 0,0, shadows 0,1, sky 0,0, terrain 4,2, caves 0,0, buildings 0,0, people 0,0, plants 0,2, rivers 0,1, cave water 0,0, sea 0,2, vapour 0,0
+120 000 regions at 1280x720: 4,6 ms/frame (219 fps)
+gpuElevation 0,530539870262146 octaveCap 13,903716560799191
+ground: land 0, ways 0, fields 0, towns 0, camps 0, swamps 3, shapes 0, models 0, traffic 0, people 0, lights 0 ms; 0 plans, 0 things built, 0 works, 0 patches; 0 parties, 0 vessels under way, 0 fishing, 0 ferries, 0 cattle and sheep, 0 standing or moored; drawn 0 of them, 0 k triangles, queued in 0,1 ms; nature: 1786 tiles sown in 7199 ms of one processor, 80896 plants, drawn 0 models of 0 k triangles and 5677 pictures, picked in 0,1 ms, handed over in 0,2 ms
+gpu ms: ground 0,9 (4,4), foam 0,0 (0,0), sky maps 0,0 (0,0), shadows 0,1 (0,1), sky 0,0 (0,0), terrain 2,6 (3,4), caves 0,0 (0,0), buildings 0,0 (0,0), people 0,0 (0,0), plants 0,1 (0,3), rivers 0,1 (0,1), cave water 0,0 (0,0), sea 0,1 (0,2), vapour 0,0 (0,0)
+wildlife: 18 animals of 3 kinds, chamois Band 691 m off and -596,2 up, golden eagle Soarer 738 m off and -528,1 up, ibex Band 852 m off and -572,6 up, 0 things on the sea floor
 moonTexture ok
 rockTextures ok
 frame saved: arch-mesa.png

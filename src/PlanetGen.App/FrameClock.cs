@@ -18,7 +18,7 @@ public sealed class FrameClock : IDisposable
     private readonly uint[] _marks = new uint[Most * Frames];
     private readonly string[] _names = new string[Most * Frames];
     private readonly int[] _count = new int[Frames];
-    private readonly Dictionary<string, (double Sum, int Count)> _spent = new();
+    private readonly Dictionary<string, (double Sum, int Count, double Most)> _spent = new();
     private int _frame, _read;
 
     /// <summary>Waits for the outcome at the end of every frame.</summary>
@@ -77,8 +77,8 @@ public sealed class FrameClock : IDisposable
             if (i > 0 && _names[first + i - 1] is var name && name != Aside)
             {
                 double ms = (at - before) / 1e6;
-                var (sum, times) = _spent.GetValueOrDefault(name);
-                _spent[name] = (sum + ms, times + 1);
+                var (sum, times, most) = _spent.GetValueOrDefault(name);
+                _spent[name] = (sum + ms, times + 1, Math.Max(most, ms));
                 all += ms;
             }
             before = at;
@@ -90,7 +90,8 @@ public sealed class FrameClock : IDisposable
     /// <summary>Forgets what it has seen, such as the frames in which everything was still being made.</summary>
     public void Reset() => _spent.Clear();
 
-    public override string ToString() => string.Join(", ", _spent.Select(s => $"{s.Key} {s.Value.Sum / s.Value.Count:0.0}"));
+    /// <summary>Of each pass the mean, and the most it took in any frame, milliseconds.</summary>
+    public override string ToString() => string.Join(", ", _spent.Select(s => $"{s.Key} {s.Value.Sum / s.Value.Count:0.0} ({s.Value.Most:0.0})"));
 
     public void Dispose() => _gl.DeleteQueries((uint)_marks.Length, _marks.AsSpan());
 }

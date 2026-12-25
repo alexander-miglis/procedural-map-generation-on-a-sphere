@@ -54,6 +54,16 @@ public static class Work
     {
         _first = true;
         Thread.CurrentThread.Priority = ThreadPriority.AboveNormal;
+        // To go first is not enough: the graphics driver does its part on threads of its own, which are nothing special.
+        // With a city being built on every processor there is, they had to wait for their turn, and one picture in
+        // twenty came late. Half of the processors build it as fast, two of them being one core for the most part.
+        int half = Math.Max(2, Environment.ProcessorCount / 2);
+        ThreadPool.GetMinThreads(out _, out int fewest);
+        ThreadPool.GetMaxThreads(out int most, out int ports);
+        ThreadPool.SetMinThreads(half, fewest);
+        // It sets out with a thread for each processor, and keeps them. A ceiling sends the others home; for good it
+        // would be a danger, since those who wait for one another may need one more.
+        if (ThreadPool.SetMaxThreads(half, ports)) ThreadPool.SetMaxThreads(most, ports);
         _ = Porter.Only;
     }
 
@@ -68,6 +78,43 @@ public static class Work
     /// <inheritdoc cref="Aside{T}(Func{T}, CancellationToken)"/>
     public static Task Aside(Action job, CancellationToken stop = default)
         => Task.Factory.StartNew(job, stop, TaskCreationOptions.HideScheduler, Porter.Only);
+
+    /// <summary>
+    /// Somebody on a thread of their own who does one job after another for a thread that must not wait: it hands one
+    /// over, goes on, and looks in later. One at a time, and never one while the last is still being done.
+    /// </summary>
+    public sealed class Mate
+    {
+        private readonly AutoResetEvent _call = new(false);
+        private Action? _job;
+        private volatile bool _busy;
+        private volatile Exception? _fault;
+        private bool _hired;
+
+        /// <summary>Whether the last job is still being done.</summary>
+        public bool Busy => _busy;
+
+        /// <summary>Hands over a job. What went wrong with the one before comes out here.</summary>
+        public void Do(Action job)
+        {
+            if (_busy) throw new InvalidOperationException("Still at the last one.");
+            if (_fault is { } fault) { _fault = null; ExceptionDispatchInfo.Throw(fault); }
+            (_job, _busy) = (job, true);
+            if (!_hired) { _hired = true; _ = Aside(Serve); }
+            _call.Set();
+        }
+
+        private void Serve()
+        {
+            while (true)
+            {
+                _call.WaitOne();
+                try { _job!(); }
+                catch (Exception e) { _fault = e; }
+                _busy = false;
+            }
+        }
+    }
 
     /// <summary>Has one thread that starts all the others.</summary>
     private sealed class Porter : TaskScheduler

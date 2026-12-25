@@ -182,16 +182,16 @@ foreach ($v in $vantages) {
 # or a level that regenerates against the wrong frame all show up here and are invisible to every
 # stored-image comparison above.
 #
-# The threshold is not zero because perfect equality is not on offer: the flight forces a
-# re-anchor, the new anchor's snapped lattices land at different world points, and the mesh then
-# samples the same continuous surface on a shifted grid -- a diffuse ~1.2 mad of resample noise
-# (measured), concentrated on steep ground. The bug this check exists for is different in kind,
+# The threshold is not zero because perfect equality is not on offer: the levels of the flight hang
+# on the grid it set out with, and the mesh then samples the same continuous surface at other points
+# -- a diffuse ~4.5 mad of resample noise (measured), concentrated on steep ground where snow and
+# rock meet. It was ~2 while a level knew nothing finer than its own texels; see HeightPyramid.Finer. The bug this check exists for is different in kind,
 # not degree: terrain that traveled with the camera measured ~26 mad, flat across the frame.
 $still = Join-Path (Resolve-Path $Out) 'alt-low.png'
 $walked = Join-Path (Resolve-Path $Out) 'walk-alpine.png'
 if ((Test-Path $still) -and (Test-Path $walked)) {
     $mad = Get-Mad $still $walked
-    $verdict = if ($mad -le 3.0) { 'ok  ' } else { $failures++; 'FAIL' }
+    $verdict = if ($mad -le 6.0) { 'ok  ' } else { $failures++; 'FAIL' }
     Write-Output ("{0} {1,-18} mad={2:0.000}  (flown in vs standing still)" -f $verdict, 'walk-invariance', $mad)
 }
 

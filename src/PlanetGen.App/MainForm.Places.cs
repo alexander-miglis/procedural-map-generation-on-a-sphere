@@ -22,7 +22,9 @@ public sealed partial class MainForm
     /// </summary>
     private (double, double, double, double, double)? _arrivedAt;
     private (double, double, double, double, double) Standing
-        => (_renderOptions.CameraLatitude, _renderOptions.CameraLongitude, _renderOptions.EyeHeightMeters, _renderOptions.HeadingDegrees, _renderOptions.PitchDegrees);
+        => (_renderOptions.CameraLatitude, _renderOptions.CameraLongitude, HeightAsked, _renderOptions.HeadingDegrees, _renderOptions.PitchDegrees);
+    /// <summary>The height over the ground as somebody set it. What it is by now changes with the ground that turns up below.</summary>
+    private double HeightAsked => _glTerrain is { ChosenHeight: > 0 and var asked } ? asked : _renderOptions.EyeHeightMeters;
     private bool Bound => _goWhenListed || (_renderOptions.Projection == ProjectionKind.Surface && _arrivedAt == Standing);
     private readonly HashSet<long> _cavesShown = new();
     private bool _seekingCave;
@@ -258,6 +260,7 @@ public sealed partial class MainForm
     {
         _renderOptions.WindClock((_renderOptions.CameraLongitude - longitude) / 15);
         _camera.Halt();
+        _glTerrain?.PutDown();
         (_renderOptions.CameraLatitude, _renderOptions.CameraLongitude) = (latitude, longitude);
         _renderOptions.DiveMeters = 0;
     }

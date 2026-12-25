@@ -9,8 +9,7 @@ namespace PlanetGen.App;
 /// Terrain used to be found by marching 26 octaves of noise per step, per pixel, which is both the
 /// dominant cost and the source of every close-range sampling artifact -- geometry containing detail
 /// finer than the renderer's sampling rate. This caches that height function into textures instead,
-/// and the crucial property is that each level is <b>band-limited by construction</b>: a level whose
-/// texels are 4 m apart is generated with only the octaves a 4 m grid can represent.
+/// and each level is made with the detail that grids up to <see cref="Finer"/> levels below it can carry.
 ///
 /// Structure is a camera-centred clipmap: level i covers a tangent square of half-extent
 /// <c>Extent0 * 2^i</c> around the camera, all levels the same resolution, so cost per level is
@@ -47,6 +46,20 @@ public sealed class HeightPyramid : IDisposable
     /// </summary>
     public const int Levels = 18;
 
+    /// <summary>
+    /// How many levels finer than its own texels the ground of a level is worked out. A level that knows no more than
+    /// its texels can carry has another landscape than the next one: a cliff is as wide as the detail that breaks it up,
+    /// so that in a coarser ring it is lower and further back. Walking to and fro then moved a whole rock face up
+    /// and down, and the trees on it, as the rings passed over it. With the shape settled by detail well below the texels,
+    /// the rings differ only in how closely they follow one and the same ground: at 4, a face stands within some ten pixels
+    /// of where the next ring has it, instead of sixty.
+    /// </summary>
+    public const int Finer = 4;
+
+    /// <summary>The octave the ground of a level is worked out to.</summary>
+    public static double LodOf(int level, double detailFrequency)
+        => Math.Max(0, Math.Log2(0.5 / (SpacingOf(level - Math.Min(level, Finer)) * detailFrequency)));
+
     private const double PlanetRadiusMeters = 6371000.0;
     private const double Level0SpacingMeters = 0.5;
 
@@ -54,10 +67,16 @@ public sealed class HeightPyramid : IDisposable
     /// Re-anchor once the camera has travelled this far, in radians (~64 km). Everything the shader
     /// indexes is measured from the anchor as a float32, so the bound is set by the finest texels
     /// the offsets still have to resolve: at 0.01 rad a float32 step is ~1 cm against level 0's
-    /// 0.5 m texels. Wider than it needs to be for precision costs nothing; narrower would force
-    /// the full-rebuild hitch more often than necessary.
+    /// 0.5 m texels.
     /// </summary>
     private const double AnchorRange = 0.01;
+
+    /// <summary>
+    /// The coarsest level that is carried over to a new anchor as it is. The new one is put a whole number of its steps
+    /// away from the old, so that this level and all finer ones have their texels in the same places as before. Hung on
+    /// the camera itself, each came out on another grid, and every 64 km all the land gave a twitch.
+    /// </summary>
+    private const int Carried = 15;
 
     /// <summary>Marks a texel that has never been generated. Far below any real elevation.</summary>
     public const float NoData = -1e20f;
@@ -75,6 +94,9 @@ public sealed class HeightPyramid : IDisposable
     private readonly double[] _centreE = new double[Levels];
     private readonly double[] _centreN = new double[Levels];
     private readonly bool[] _levelValid = new bool[Levels];
+    private int _stale;     // levels that may be drawn as they are for some frames yet
+    /// <summary>How many levels are made again in one frame because something on the ground has changed.</summary>
+    private const int StalePerFrame = 2;
     private Vec3 _anchor;
     private bool _anchored;
 
@@ -190,14 +212,17 @@ public sealed class HeightPyramid : IDisposable
         if (_program == 0) return;
 
         // Everything is measured from the camera anchor the levels were built around. Re-anchor
-        // once the camera has travelled far enough that the float32 offsets start to coarsen, and
-        // rebuild every level in the new frame.
+        // once the camera has travelled far enough that the float32 offsets start to coarsen.
         AnchorMoved = false;
         if (!_anchored || (camera - _anchor).Length > AnchorRange)
         {
-            _anchor = camera;
+            if (_anchored && !force && (camera - _anchor).Length < 4 * AnchorRange) Reanchor(camera, east, north);
+            else
+            {
+                _anchor = camera;
+                force = true;
+            }
             _anchored = true;
-            force = true;
             AnchorMoved = true;
         }
         if (force) Invalidate();
@@ -213,14 +238,16 @@ public sealed class HeightPyramid : IDisposable
         _gl.Viewport(0, 0, Res, Res);
         _gl.Disable(EnableCap.DepthTest);
 
-        int fresh = 0;
+        int fresh = 0, stale = StalePerFrame;
         for (int level = lodBase; level <= lodTop && level < Levels; level++)
         {
             double snap = 2.0 * SpacingOf(level);
             double wantE = Math.Round(offE / snap) * snap;
             double wantN = Math.Round(offN / snap) * snap;
 
-            if (_levelValid[level] && wantE == _centreE[level] && wantN == _centreN[level]) continue;
+            if (_levelValid[level] && wantE == _centreE[level] && wantN == _centreN[level]
+                && ((_stale & (1 << level)) == 0 || stale-- <= 0)) continue;
+            _stale &= ~(1 << level);
 
             _centreE[level] = wantE;
             _centreN[level] = wantN;
@@ -241,9 +268,7 @@ public sealed class HeightPyramid : IDisposable
             SetVec2(_program, "genAnchorOff", (float)offE, (float)offN);
             SetFloat(_program, "genExtent", (float)ExtentOf(level));
             SetFloat(_program, "genRes", Res);
-            // Band limit: only octaves this texel spacing can represent.
-            SetFloat(_program, "genLod",
-                     (float)Math.Max(0, Math.Log2(0.5 / (SpacingOf(level) * detailFrequency))));
+            SetFloat(_program, "genLod", (float)LodOf(level, detailFrequency));
 
             _gl.DrawArrays(PrimitiveType.Triangles, 0, 3);
             _levelValid[level] = true;
@@ -255,6 +280,24 @@ public sealed class HeightPyramid : IDisposable
             if ((fresh & (1 << level)) != 0) stamp(level, _centreE[level], _centreN[level], offE, offN);
 
         _gl.BindFramebuffer(FramebufferTarget.Framebuffer, 0);
+    }
+
+    private void Reanchor(Vec3 camera, Vec3 east, Vec3 north)
+    {
+        double step = 2.0 * SpacingOf(Carried);
+        Vec3 gone = camera - _anchor;
+        double e = Math.Round(gone.Dot(east) / step) * step, n = Math.Round(gone.Dot(north) / step) * step;
+        double restE = gone.Dot(east) - e, restN = gone.Dot(north) - n;
+        _anchor = camera * Math.Sqrt(1 - restE * restE - restN * restN) - east * restE - north * restN;
+        for (int level = 0; level < Levels; level++)
+        {
+            double snap = 2.0 * SpacingOf(level);
+            _centreE[level] = Math.Round((_centreE[level] - e) / snap) * snap;
+            _centreN[level] = Math.Round((_centreN[level] - n) / snap) * snap;
+            if (level > Carried) _levelValid[level] = false;
+        }
+        _echo?.Shift(e, n);
+        _afar?.Shift(e, n);
     }
 
     /// <summary>
@@ -282,7 +325,8 @@ public sealed class HeightPyramid : IDisposable
         return value;
     }
 
-    private GroundEcho? _echo;
+    private GroundEcho? _echo, _afar;     // underfoot, and wide enough to see what one is flying at
+    private const int Afar = 5;
     private int _checked;
 
     /// <summary>
@@ -309,7 +353,34 @@ public sealed class HeightPyramid : IDisposable
         _gl.BindFramebuffer(FramebufferTarget.Framebuffer, _fbo);
         _gl.FramebufferTextureLayer(FramebufferTarget.Framebuffer, FramebufferAttachment.ColorAttachment0, _texture, 0, level);
         _echo.Ask(level, _centreE[level], _centreN[level], ((e - _centreE[level]) / (2 * ext) + 0.5) * Res, ((n - _centreN[level]) / (2 * ext) + 0.5) * Res);
+        if ((level += Afar) < Levels && _levelValid[level])
+        {
+            ext = ExtentOf(level);
+            _afar ??= new GroundEcho(_gl);
+            _gl.FramebufferTextureLayer(FramebufferTarget.Framebuffer, FramebufferAttachment.ColorAttachment0, _texture, 0, level);
+            _afar.Ask(level, _centreE[level], _centreN[level], ((e - _centreE[level]) / (2 * ext) + 0.5) * Res, ((n - _centreN[level]) / (2 * ext) + 0.5) * Res);
+        }
         _gl.BindFramebuffer(FramebufferTarget.Framebuffer, 0);
+    }
+
+    /// <summary>
+    /// How high one has to be by now to come over what lies ahead without haste: the highest of the ground that is reached
+    /// in the next seconds, each less what one can still rise until then.
+    /// </summary>
+    /// <param name="pace">Of the camera, radii per second.</param>
+    /// <param name="climb">How much one can rise in the first second. In two it is four times as much.</param>
+    public double Looming(Vec3 camera, Vec3 east, Vec3 north, Vec3 pace, double climb)
+    {
+        if (_afar == null || !_anchored) return 0;
+        Vec3 delta = camera - _anchor;
+        double e = delta.Dot(east), n = delta.Dot(north), goE = pace.Dot(east), goN = pace.Dot(north), most = 0;
+        for (int i = 1; i <= 25; i++)
+        {
+            double t = i * 0.1;
+            if (_afar.At(e + goE * t, n + goN * t) is not { } height) break;
+            most = Math.Max(most, height - climb * t * t);
+        }
+        return most;
     }
 
     /// <summary>All heights of one level, row by row from the south-west corner; empty if it has not been made.</summary>
@@ -351,12 +422,19 @@ public sealed class HeightPyramid : IDisposable
     public Vec3 Anchor => _anchor;
 
     /// <summary>Forces a full rebuild (the planet changed under the cache).</summary>
-    /// <param name="slightly">What is known of the ground under the camera is still as good as right.</param>
-    public void Invalidate(bool slightly = false)
+    public void Invalidate()
     {
         Array.Clear(_levelValid);
-        if (!slightly) _echo?.Forget();
+        _stale = 0;
+        _echo?.Forget();
+        _afar?.Forget();
     }
+
+    /// <summary>
+    /// What is built on the ground has changed, up to a level. All rings at once would hold a picture up, so they are
+    /// made again some at a time, the finest first; until then they show what they did.
+    /// </summary>
+    public void Refresh(int levels) => _stale = (1 << Math.Min(levels, Levels)) - 1;
 
     private void SetFloat(uint program, string name, float v) => _gl.Uniform1(Location(program, name), v);
     private void SetVec2(uint program, string name, float x, float y) => _gl.Uniform2(Location(program, name), x, y);
@@ -439,6 +517,7 @@ public sealed class HeightPyramid : IDisposable
         if (_fbo != 0) _gl.DeleteFramebuffer(_fbo);
         if (_program != 0) _gl.DeleteProgram(_program);
         _echo?.Dispose();
+        _afar?.Dispose();
         _gl.DeleteVertexArray(_vao);
     }
 }

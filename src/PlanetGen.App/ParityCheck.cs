@@ -36,7 +36,7 @@ internal static class ParityCheck
         {
             float[] drawn = pyramid.ReadLevel(level);
             if (drawn.Length == 0) continue;
-            double octaves = Math.Max(0, Math.Log2(0.5 / (HeightPyramid.SpacingOf(level) * detailFrequency)));
+            double octaves = HeightPyramid.LodOf(level, detailFrequency);
             var natural = new Natural(query, octaves, unit);
             var worked = new WorkedGround(natural, works);
             var random = new Random(level + 1);

@@ -563,8 +563,8 @@ public sealed partial class MainForm : Form
         p.Slider("Zoom", 0.2, CameraController.MaxZoom, () => _renderOptions.Zoom, v => _renderOptions.Zoom = v, Redraw, "0.##", logarithmic: true);
 
         p.Section("Surface view");
-        p.Note("Projection 'Surface': stand on the planet.\nDrag looks around, wheel changes eye height.");
-        p.Slider("Eye height (m)", 2, 50_000, () => _renderOptions.EyeHeightMeters, v => _renderOptions.EyeHeightMeters = v, Redraw, "0", logarithmic: true);
+        p.Note("Projection 'Surface': stand on the planet.\nDrag looks around, wheel changes your height. In the\nair you stay level above the sea; at 3 m or less\nyou walk, up and down with the ground.");
+        p.Slider("Over the ground (m)", 2, 50_000, () => _renderOptions.EyeHeightMeters, v => _renderOptions.EyeHeightMeters = v, Redraw, "0", logarithmic: true);
         p.Slider("Heading", -180, 180, () => _renderOptions.HeadingDegrees, v => _renderOptions.HeadingDegrees = v, Redraw, "0.0");
         p.Slider("Pitch", -85, RenderOptions.MaxPitchDegrees, () => _renderOptions.PitchDegrees, v => _renderOptions.PitchDegrees = v, Redraw, "0.0");
         p.Slider("Field of view", 30, 110, () => _renderOptions.SurfaceFovDegrees, v => _renderOptions.SurfaceFovDegrees = v, Redraw, "0");
@@ -762,8 +762,7 @@ public sealed partial class MainForm : Form
             ? $"   {_canvas.Backend}: {_lastFrameMs:0.0} ms/frame"
             : $"   {_canvas.Backend}";
 
-        // Where the camera stands: latitude, longitude, and its altitude above sea level (the
-        // terrain under it, read back from the height cache, plus the eye height). Elevation is in
+        // Where the camera stands: latitude, longitude, and its altitude above sea level. Elevation is in
         // rendered metres -- exaggeration included -- so it matches the world on screen.
         double lat = _renderOptions.CameraLatitude;
         double lon = _renderOptions.CameraLongitude;
@@ -771,7 +770,7 @@ public sealed partial class MainForm : Form
                      $"{Math.Abs(lon):0.000}°{(lon >= 0 ? "E" : "W")}";
         if (_renderOptions.Projection == ProjectionKind.Surface && _glTerrain is not null)
         {
-            double asl = _glTerrain.GroundMetersAboveSea + _renderOptions.EyeHeightMeters;
+            double asl = _glTerrain.EyeMetersAboveSea;
             pos += _glTerrain.Dived > 0
                 ? $"   {_glTerrain.Dived:0.0} m under the sea (bottom at {_glTerrain.SeaDepth:N0} m)"
                 : _glTerrain.Caves is { Inside: { } cave } caves

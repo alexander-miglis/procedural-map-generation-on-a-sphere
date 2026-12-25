@@ -60,13 +60,15 @@ Where things stand:
   compiles the main shader's own preamble (`GlSurfaceRenderer.CommonGlsl`) and supplies only its own
   `main()`, so the cached height is by construction the identical function rather than a copy that
   could drift. Levels snap to twice their own texel spacing (which is also what makes the mesh
-  rings crack-free) and regenerate only when the camera crosses a snap cell.
+  rings crack-free) and regenerate only when the camera crosses a snap cell. Each level is worked out
+  four levels finer than its own texels (`HeightPyramid.Finer`): band-limited to its texels, a cliff
+  was wider and lower in every coarser ring, and moved up and down as the rings passed over it.
 - **Mesh path: done, and it is the renderer** (`ClipmapMesh` + the two-pass draw in
   `GlSurfaceRenderer`): one solid grid at the finest useful level, hollow rings above it, morphing
   each ring into the next before the boundary. Sky and the analytic sea render in a fullscreen
   pass that writes logarithmic depth; the mesh composites against it.
-- **Normals from the pyramid: done** -- texel-space central differences on the cached field,
-  band-limited by construction, which retired the `lod - 2` shading fudge.
+- **Normals from the pyramid: done** -- texel-space central differences on the cached field, which
+  retired the `lod - 2` shading fudge.
 - **Biome zones (step 3) and material/bump detail (step 4): not started.** Archetypes still drive
   noise parameters at pyramid-generation time; detail below the mesh's vertex spacing is carried
   by the finest pyramid level's texels and there are no material or bump maps yet.

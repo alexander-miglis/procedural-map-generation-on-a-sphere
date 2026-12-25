@@ -159,6 +159,20 @@ public sealed partial class GlSurfaceRenderer : IDisposable
     /// </summary>
     public double GroundMetersAboveSea { get; private set; }
 
+    /// <summary>The same for the eye.</summary>
+    public double EyeMetersAboveSea { get; private set; }
+
+    private readonly Altitude _altitude = new();
+
+    /// <summary>The height over the ground that was last asked for, metres: in the air it changes with what goes by below.</summary>
+    public double ChosenHeight => _altitude.Chosen;
+
+    /// <summary>Keeps the eye at one height over the ground also in the air, to go along with somebody.</summary>
+    public bool FollowsGround { get; set; }
+
+    /// <summary>To be told when the camera is put down somewhere: what is asked for then is a height over the ground there.</summary>
+    public void PutDown() => _altitude.Restart();
+
     /// <summary>Plants and stones drawn last frame, for the status line.</summary>
     public int PropsDrawn { get; private set; }
 
@@ -3832,7 +3846,10 @@ public sealed partial class GlSurfaceRenderer : IDisposable
         _kit ??= new KitRenderer(_gl) { Vapour = _vapour };
         _groundLayer ??= new GroundLayer(_gl, _kit);
         if (options.ShowWorkedLand && _groundLayer.Update(planet, options, position, eyeAlt * PlanetRadiusMeters, WaitForGround))
-            _pyramid.Invalidate(slightly: true);
+        {
+            if (WaitForGround) _pyramid.Invalidate();
+            else _pyramid.Refresh(GroundLayer.Levels);
+        }
         if (options.ShowWorkedLand != _groundShown)
         {
             _groundShown = options.ShowWorkedLand;
@@ -3881,7 +3898,7 @@ public sealed partial class GlSurfaceRenderer : IDisposable
         {
             GroundMetersAboveSea = Math.Max(groundElev, 0) * 9000.0 * relief;
             GroundElevationField = groundElev;
-            GroundOctaveCap = Math.Max(0, Math.Log2(0.5 / (HeightPyramid.SpacingOf(lodBase) * detailFrequency)));
+            GroundOctaveCap = HeightPyramid.LodOf(lodBase, detailFrequency);
         }
         SeaDepth = groundElev > -1e19f ? Math.Max(0, -groundElev) * 9000.0 * relief : 0;
         // Never through the sea floor, which may have come up since the last frame.
@@ -3889,10 +3906,20 @@ public sealed partial class GlSurfaceRenderer : IDisposable
         else if (_dive > 0) _dive = Math.Max(0, Math.Min(_dive, SeaDepth - BottomClearance));
         if (_dive > 0) eyeAlt = -_dive / PlanetRadiusMeters;
         else if (eyeAlt < 0) eyeAlt = 2 / PlanetRadiusMeters;
+        double groundHere = Math.Max(groundElev > -1e19f ? groundElev : 0, 0) * 9000.0 * relief;
+        double footing = Footing(position, groundHere, eyeAlt * PlanetRadiusMeters);
+        if (!WaitForGround && _dive <= 0 && _caves?.Inside == null && groundElev > -1e19f)
+        {
+            if (_leapt) _altitude.Restart();
+            double unit = 9000.0 * relief, looming = _leapt ? 0 : unit * _pyramid.Looming(position, east, north, _going, _altitude.Chosen / unit);
+            options.EyeHeightMeters = _altitude.Hold(options.EyeHeightMeters, groundHere, footing, looming, FollowsGround, _flown);
+            eyeAlt = (options.EyeHeightMeters + (_caves?.Lift ?? 0)) / PlanetRadiusMeters;
+        }
+        else _altitude.Restart();
+        EyeMetersAboveSea = footing + eyeAlt * PlanetRadiusMeters;
         // Of whatever goes by how far the eye is from what it looks at.
         double overGround = _dive > 0 ? Math.Clamp(SeaDepth - _dive, 2, 60) : eyeAlt * PlanetRadiusMeters;
         var (lamp, clarity, frozen) = DiverSees(planet, options, position);
-        double footing = Footing(position, Math.Max(groundElev > -1e19f ? groundElev : 0, 0) * 9000.0 * relief, eyeAlt * PlanetRadiusMeters, dtSeconds);
         float eyeOver = WaitForGround || _dive > 0 ? 0f : (float)(footing / PlanetRadiusMeters + eyeAlt);
 
         EnsureFramebuffer(rw, rh);
@@ -4603,7 +4630,9 @@ public sealed partial class GlSurfaceRenderer : IDisposable
             _gl.Viewport(0, 0, (uint)width, (uint)height);
             _gl.Disable(EnableCap.DepthTest);
             _gl.BindVertexArray(0);
+            _clock.Turn("asking");
             if (!WaitForGround) _pyramid.AskAround(lodBase, position, east, north);
+            _clock.Turn("timing");
             _clock.EndFrame();
         }
     }
@@ -4612,8 +4641,10 @@ public sealed partial class GlSurfaceRenderer : IDisposable
     private uint _moonSeen;
     private readonly Dictionary<(uint Program, string Name), int> _generatorAt = new();
 
-    private double _footing, _tread;
-    private Vec3 _footed;
+    private double _footing, _tread, _flown;
+    private bool _leapt = true;
+    private Vec3 _footed, _going;       // where the camera was, and its pace in radii per second
+    private long _footedAt;
 
     /// <summary>Milliseconds the graphics card has worked on the last frame of which that is known, or 0.</summary>
     public double CardMs => _clock?.Last ?? 0;
@@ -4623,14 +4654,21 @@ public sealed partial class GlSurfaceRenderer : IDisposable
 
     /// <summary>
     /// The level the eye is carried over, metres above the sea. Somebody who walks does not go up and down with every
-    /// stone, and whoever flies over a town does not jump over its terraces: it follows the ground a little late, and the
-    /// later the higher one is. Twice over, for once would still pass on every kink of the ground as a jolt.
+    /// stone: it follows the ground a little late, and the later the higher one is. Twice over, for once would still pass
+    /// on every kink of the ground as a jolt.
     /// </summary>
-    private double Footing(Vec3 position, double ground, double height, double dt)
+    private double Footing(Vec3 position, double ground, double height)
     {
-        double went = (position - _footed).Length * PlanetRadiusMeters;
+        long time = System.Diagnostics.Stopwatch.GetTimestamp();
+        double dt = _footedAt == 0 ? 0 : System.Diagnostics.Stopwatch.GetElapsedTime(_footedAt, time).TotalSeconds;
+        _footedAt = time;
+        Vec3 step = position - _footed;
+        double went = step.Length * PlanetRadiusMeters;
         _footed = position;
-        if (WaitForGround || _dive > 0 || _caves?.Inside != null || went > Math.Max(30, height)) return _footing = _tread = ground;
+        _flown = went < 0.001 ? 0 : dt;
+        _leapt = went > Math.Max(30, height);
+        _going = _leapt || dt <= 0 ? Vec3.Zero : _going + (step / dt - _going) * (1 - Math.Exp(-dt / 0.1));
+        if (WaitForGround || _dive > 0 || _caves?.Inside != null || _leapt) return _footing = _tread = ground;
         double high = Math.Clamp(Math.Log10(Math.Max(1, height / 2)) / 1.4, 0, 1), late = 0.06 + 0.50 * high, slack = 0.35 * height;
         double keep = Math.Exp(-Math.Clamp(dt, 0, 0.1) / late);
         _tread = Math.Clamp(ground + (_tread - ground) * keep, ground - 3 * slack, ground + 3 * slack);
