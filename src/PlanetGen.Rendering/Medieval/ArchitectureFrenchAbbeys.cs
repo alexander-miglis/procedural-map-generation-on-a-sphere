@@ -299,7 +299,7 @@ public static partial class Architecture
         FrenchTown t = FrenchTown.Of(seed);
         int look = (seed & 0xFFFF) % 4;
         bool pointed = look is 1 or 3;
-        float hn = Draw(rng, 2.75f, 3.0f), high = Draw(rng, 4.6f, 5.2f), rise = hn * (pointed ? 1.75f : 1.35f), z0 = -2.9f, z1 = 5.6f, y = high + rise;
+        float hn = Draw(rng, 2.55f, 2.8f), high = Draw(rng, 4.6f, 5.2f), rise = hn * (pointed ? 1.75f : 1.35f), z0 = -2.9f, z1 = 5.6f, y = high + rise;
         List<Opening> front =
         [
             new(0, 0, 1.3f, 2.6f, pointed ? Head.Pointed : Head.Round, Fill.Door) { FrameMaterial = KitMaterial.Ashlar, FrameTint = t.Dressed, Frame = 0.36f, Depth = 0.5f, Tint = t.Shutter, Landmark = true },
