@@ -375,7 +375,7 @@ public static partial class Architecture
                 using (m.At(0, 0, 0, QuarterTurn))
                 {
                     float ridge = b.Top == IberianCap.Gable ? b.Middle : b.Top == IberianCap.Left ? b.X1 : b.X0, side = b.Verge < 0.02f ? 0.006f : b.Eave;
-                    IberianTiled(m, new(-z1, -b.Z0, b.X0, b.X1, ridge, b.High, b.High, peak) { Eave0 = side, Eave1 = side, Verge0 = 0.26f, Verge1 = 0.12f, Sag = b.Sag }, b.Cover);
+                    IberianTiled(m, new(-z1, -b.Z0, b.X0, b.X1, ridge, b.High, b.High, peak) { Eave0 = side, Eave1 = side, Verge0 = b.Hidden.HasFlag(Sides.Front) ? 0.01f : 0.26f, Verge1 = 0.12f, Sag = b.Sag }, b.Cover);
                 }
                 break;
             case IberianCap.Hip:
