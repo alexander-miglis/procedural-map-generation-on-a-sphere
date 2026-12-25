@@ -30,7 +30,7 @@ public static partial class Architecture
         int kind = seed % 4, more = seed / 4;
         bool logs = c.Main.Stuff == NorseStuff.Round, still = c.Main.Stuff is NorseStuff.Brick;
         if (logs) c = c with { Carve = c.Carve with { Thick = 0.48f, Plain = true }, Foot = c.Foot.Stuff == NorseStuff.Round ? new(NorseStuff.Plaster, Rgb(1, 0.97f, 0.91f), c.Look.Post) : c.Foot };
-        float side = (more & 1) == 0 ? 1 : -1, ground = Draw(rng, 3.05f, 3.25f), h = Draw(rng, 2.4f, 2.6f), door, front = z1;
+        float side = (more & 1) == 0 ? 1 : -1, ground = Draw(rng, 3.05f, 3.25f), h = Draw(rng, 2.4f, 2.6f), door;
         uint wood = c.Look.Post;
         bool shutters = seed % 3 == 0 && !logs && c.Arch == Head.Flat;
         Opening pane = c.Pane(shutters ? 0.78f : 0.92f, 1.15f, shutters), low = c.Pane(1.15f, 1.2f), small = c.Pane(0.65f, 0.85f) with { Y = 1 }, hatch = c.Hatch(0.2f, 1.1f, 1.6f);
@@ -142,7 +142,6 @@ public static partial class Architecture
             NorseTable(m, -side * 1.6f, 4.2f, wood);
             NorseTable(m, -side * 4.6f, 4.25f, wood);
             foreach (int s in (ReadOnlySpan<int>)[-1, 1]) b.Stack(s * 4.6f - side * 1.2f, -2.0f, s == side ? 0.4f : 0.7f, 0.95f, c.FlueWork, c.Flue);
-            front = 5.35f;
         }
         float post = kind == 2 ? side * 2.75f : kind == 3 ? cutSign() : door - side * 1.0f, yard = kind == 3 ? z1 - 0.2f : z1;
         NorseSign(m, post, ground - 0.1f, yard, 1.15f, more % 2 == 0 ? NorseEmblem.Jug : NorseEmblem.Cask, c.Trim, c.Leaf);

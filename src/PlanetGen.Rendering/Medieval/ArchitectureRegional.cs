@@ -60,7 +60,7 @@ public static partial class Architecture
             Structure.TerracedHouse => TownHouse(seed, (float)Footprint.Of(what).Width, 2 + seed % 2, true, lod),
             Structure.MerchantHouse => MerchantHouse(seed, lod),
             Structure.Longhouse or Structure.Farmhouse => Longhouse(seed, lod),
-            Structure.PlasterHouse => PlasterHouse(seed, lod),
+            Structure.PlasterHouse => IberianRowHouse("iberian plaster house", seed, lod, 7.8f, 9, IberianPlasterPack, 60),
             Structure.NarrowHouse => TownHouse(seed, (float)Footprint.Of(what).Width, 3 + seed % 2, true, lod),
             Structure.WideHouse or Structure.Tenement or Structure.CourtyardHouse => MerchantHouse(seed, lod),
             Structure.CornerHouse or Structure.TowerHouse or Structure.ArcadeHouse => TownHouse(seed, lod: lod),
