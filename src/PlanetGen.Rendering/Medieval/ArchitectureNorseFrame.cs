@@ -332,7 +332,7 @@ public static partial class Architecture
                         float high = m.Near ? h - 0.01f : 0.217f, proud = m.Near ? 0.041f : 0.034f;
                         m.Both(KitMaterial.Timber, c.Post, f.At(x, 0.01f), f.At(x, 0.01f, proud), f.At(x, high, proud), f.At(x, high));
                     }
-                if (m.Middle && !front && Blank == Sides.None && f.Origin.Y > 0.5f) m.Quad(KitMaterial.Timber, c.Post, f.At(-half, 0.217f, 0.036f), f.At(half, 0.217f, 0.036f), f.At(half, 0.217f), f.At(-half, 0.217f), f.Right);
+                if (m.Middle && !front && Blank == Sides.None && f.Origin.Y > 0.5f) m.Quad(KitMaterial.Timber, c.Post, f.At(-half, 0.217f, 0.043f), f.At(half, 0.217f, 0.043f), f.At(half, 0.217f), f.At(-half, 0.217f), f.Right);
                 if (m.Middle && front && f.Origin.Y > 0.5f) m.Quad(KitMaterial.Timber, c.Post, f.At(-half, 0.22f, 0.042f), f.At(half, 0.22f, 0.042f), f.At(half, 0.22f), f.At(-half, 0.22f), f.Right);
                 return;
             }

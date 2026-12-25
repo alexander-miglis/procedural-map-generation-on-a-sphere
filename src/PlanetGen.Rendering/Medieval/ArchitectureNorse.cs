@@ -18,7 +18,7 @@ public static partial class Architecture
         new(Structure.TownHall, (s, _, l) => NorseTownHall(s, l), 9000, 2000, 350),
         new(Structure.TownHouse, (s, _, l) => NorseTownHouse(s, l), 2700, 600, 60),
         new(Structure.TerracedHouse, (s, _, l) => NorseTerracedHouse(s, l), 2700, 600, 60),
-        new(Structure.MerchantHouse, (s, _, l) => NorseMerchant(s, l), 4200, 720, 160),
+        new(Structure.MerchantHouse, (s, _, l) => NorseMerchantHouse(s, l), 4200, 720, 160),
         new(Structure.Cottage, (s, _, l) => NorseCottage(s, l), 2700, 600, 60),
         new(Structure.Longhouse, (s, _, l) => NorseLonghouse(s, 18, 6, l), 2700, 600, 60),
         new(Structure.Farmhouse, (s, _, l) => NorseFarmhouse(s, l), 2700, 600, 60),

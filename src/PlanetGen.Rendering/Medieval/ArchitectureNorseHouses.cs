@@ -47,60 +47,6 @@ public static partial class Architecture
     }
 
     /// <summary>
-    /// The house of a merchant who owns ships: a stone cellar, two or three boarded floors standing out
-    /// over it, hatches and a hoist in the gable, and more carving than his neighbours like.
-    /// </summary>
-    private static KitMesh NorseMerchant(int seed, int lod)
-    {
-        var rng = new Rng(seed);
-        var m = new Mason("norse merchant house", seed, lod);
-        NorseLook c = NorseLook.Of(seed + 1, rng);
-        c = c with { Board = NorsePaint(seed * 3 + 1, rng) };
-        bool logs = Chance(rng, 0.4f), high = Chance(rng, 0.6f);
-        float hw = Draw(rng, 3.5f, 3.85f), hd = Draw(rng, 5.2f, 5.6f), ground = Draw(rng, 2.7f, 3.1f), h = high ? 5.0f : 2.7f, pitch = Draw(rng, 1.15f, 1.45f), over = 0.42f, z = -0.5f;
-        uint turf = Chance(rng, 0.25f) ? NorseTurf(rng) : 0, leaf = Paint(rng);
-        Opening pane = NorsePane(0, 0.9f, 1.0f, 1.15f, c, Chance(rng, 0.4f) ? leaf : 0), slit = NorseSlit(0, 1.1f, 0.65f, 1.1f, c);
-        Opening hatch = new(0, 0.3f, 1.25f, 1.85f, Head.Flat, Fill.Boards) { FrameTint = c.Trim, Frame = 0.15f, Depth = 0.14f, Tint = leaf };
-        float ridge;
-        using (m.At(0, 0, z))
-        {
-            ridge = NorseLoft(m, hw, hd, ground, over, h, (hw + over) * pitch, Draw(rng, 0, 0.5f), logs && !high ? NorseWall.Logs : NorseWall.Boards, c,
-                s => s switch
-                {
-                    0 => [new Opening(-1.5f, 0, 1.7f, 2.25f, Head.Round, Fill.Door) { FrameMaterial = KitMaterial.Ashlar, FrameTint = c.Dressed, Frame = 0.28f, Depth = 0.35f, Tint = leaf, Landmark = true },
-                          new Opening(1.6f, 0.9f, 1.9f, 1.2f, Head.Flat, Fill.Dark) { FrameTint = c.Trim, Frame = 0.14f, Depth = 0.4f }],
-                    2 => [slit], _ => Row(2, 2 * hd, slit)
-                },
-                s =>
-                {
-                    var holes = new List<Opening>();
-                    for (int k = 0; k < (high ? 2 : 1); k++)
-                    {
-                        float y = k * 2.45f;
-                        if (s == 0) { holes.Add(hatch with { Y = y + 0.3f }); holes.Add(pane with { X = -2.45f, Y = y + 0.9f }); holes.Add(pane with { X = 2.45f, Y = y + 0.9f }); }
-                        else holes.AddRange(Row(s == 2 ? 2 : 3, 2 * (s == 2 ? hw : hd), pane with { Y = y + 0.9f, Shutters = 0 }).Where((_, i) => s == 2 || (i + k) % 2 == 0));
-                    }
-                    if (s == 0) holes.Add(hatch with { Y = h + 0.35f, W = 1.05f, H = 1.5f });
-                    return holes;
-                }, 1.45f, turf);
-            float front = hd + over;
-            NorseHoist(m, ground + h + 2.45f, front, 1.25f, c.Post, c.Shingle, true);
-            if (m.Near)
-            {
-                var f = new Facade(new(0, ground, front), Vector3.UnitX);
-                m.Bar(f, c.Trim, 0.02f - hw - over, 0.14f, hw + over - 0.02f, 0.14f, 0.28f, 0.06f, true);
-                NorseKnot(m, f, -hw * 0.98f, 0.14f, hw * 0.98f, 0.14f, 0.08f, c.Post, 0.065f);
-                m.Block(KitMaterial.Ashlar, c.Dressed, -1.5f, 0, hd + 0.3f, 2.3f, 0.16f, 0.6f);
-                Barrel(m, 3.2f, 0, hd + 0.42f, 0.32f, 0.85f, c.Post);
-            }
-            Chimney(m, hw * 0.4f, -hd * 0.35f, ground + h + 1.2f, ridge + 0.8f, 0.95f, 0.8f, KitMaterial.Rubble, c.Stone);
-            m.Anchor("torch", new(0.1f, 2.2f, hd + 0.3f), Vector3.UnitZ);
-        }
-        m.Mesh.Footprint = new(4.5f, 6.5f);
-        return m.Mesh;
-    }
-
-    /// <summary>
     /// A cottage of logs under turf: one room and an entry, or a storehouse whose upper floor stands out
     /// over a narrow foot, out of the reach of mice and snow. Door and long side to +z.
     /// </summary>
