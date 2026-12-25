@@ -1,6 +1,7 @@
 using System.Runtime.CompilerServices;
 using PlanetGen.Core.Civilization;
 using PlanetGen.Core.Generation;
+using PlanetGen.Core.Internal;
 using PlanetGen.Core.Landscape;
 using PlanetGen.Core.Maths;
 using PlanetGen.Core.Society;
@@ -98,7 +99,7 @@ internal static class TradeOverlay
     {
         var people = land.People;
         var roads = new Vec3[]?[people.Roads.Count];
-        Parallel.For(0, roads.Length, i =>
+        Work.For(roads.Length, i =>
         {
             if (!trade.IsOpen(i)) return;
             // The plan runs from the middle of one cell of the mesh to the next, which is a crooked way to go.

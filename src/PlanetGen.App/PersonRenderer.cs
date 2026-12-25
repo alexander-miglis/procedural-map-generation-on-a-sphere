@@ -1,6 +1,7 @@
 using System.Collections.Concurrent;
 using System.Numerics;
 using System.Text.Json;
+using PlanetGen.Core.Internal;
 using PlanetGen.Core.Landscape;
 using PlanetGen.Core.Maths;
 using PlanetGen.Core.Society;
@@ -275,7 +276,7 @@ internal sealed class PersonRenderer : IDisposable
     {
         if (_shown.Count == 0) return;
         if (_shown.Count < 4) foreach (Shown one in _shown) Pose(one);
-        else Parallel.ForEach(_shown, Pose);
+        else Work.For(_shown.Count, i => Pose(_shown[i]));
         _gl.BindBuffer(BufferTargetARB.TextureBuffer, _bones);
         _gl.BufferData(BufferTargetARB.TextureBuffer, (ReadOnlySpan<float>)_data.AsSpan(0, _used * 4), BufferUsageARB.StreamDraw);
     }

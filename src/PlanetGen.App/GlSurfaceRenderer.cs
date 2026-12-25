@@ -89,6 +89,9 @@ public sealed partial class GlSurfaceRenderer : IDisposable
     /// </summary>
     public bool WaitForGround { get; set; }
 
+    /// <summary>What stands on the ground around the camera is not known yet.</summary>
+    public bool BuildingGround => _groundLayer is { Building: true };
+
     public string? GroundError => _groundLayer?.Error ?? _kit?.Note ?? _natureMap?.Error ?? _nature?.Error;
 
     /// <summary>Starts the timing of passes afresh, once everything has been made.</summary>

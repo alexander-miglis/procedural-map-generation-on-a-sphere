@@ -39,8 +39,9 @@ and C# extensions). Then press **F5** and pick a configuration:
 
 | Configuration | What it does |
 |---|---|
-| **Interactive app** | The WinForms editor, debuggable. |
-| **Interactive app (Release)** | Same, built optimised — generation is CPU bound, so large meshes are much more responsive. |
+| **Interactive app** | The WinForms editor, debuggable. Optimised in Debug too, because planning the towns takes several times as long without. |
+| **Interactive app (step through code, slow)** | Same without optimisation, for following code line by line. Towns take a minute and a half to appear. |
+| **Interactive app (Release)** | The Release build. |
 | **CLI: default globe** | Renders `planet.png` in the workspace root. |
 | **CLI: Mollweide world map** | A 2000×1080 world map with the legend. |
 | **CLI: mesh and plates debug view** | Coarse mesh with the triangulation, cell edges, plate boundaries and wind drawn on top — the view to use when debugging geometry. |
@@ -89,11 +90,13 @@ every IDE; they need a Release build of `PlanetGen.App` first.
 ### Interactive app
 
 A window with the map on the left and every control on the right. Drag the map to rotate it,
-scroll to zoom, press `R` for a new seed and `S` to save a PNG. Generation runs on a background
+scroll to zoom, press `F5` for a new planet and `Ctrl+S` to save a PNG. Generation runs on a background
 thread and is debounced, so dragging a slider re-renders continuously without freezing the UI.
 Settings can be saved to and loaded from JSON presets.
 
-It opens standing in a town. The first start on a computer, and the first after a new graphics driver,
+The rivers, towns and roads of a planet are planned while you look around, which takes 10 to 20 seconds. The corner
+of the picture says so. When it is done the list under *Places* fills, and if you have not moved by then you are taken to
+the largest city. The first start on a computer, and the first after a new graphics driver,
 takes about half a minute longer: the driver compiles the shaders then, and the window says so.
 
 ![The interactive app](docs/images/app.png)

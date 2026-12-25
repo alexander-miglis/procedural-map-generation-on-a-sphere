@@ -44,7 +44,7 @@ public sealed class CaveScene : IDisposable
     private readonly GL _gl;
     private readonly GroundSurvey _survey;
     private Planet? _planet;
-    private object? _key;
+    private (LandKey, bool)? _key;
     private Task<CaveField>? _opening;
     private CaveField? _field;
     private ConcurrentDictionary<long, Task<Cave?>> _spots = new();
@@ -141,9 +141,8 @@ public sealed class CaveScene : IDisposable
     /// <summary>Drops what belonged to another planet or another shape of this one.</summary>
     private void Open(Planet planet, RenderOptions options, bool worked)
     {
-        object key = (options.SurfaceRelief, options.DetailAmplitude, options.DetailRidged, options.DetailFrequencyScale,
-                      options.MountainRelief, options.CliffRelief, options.RiverThreshold, worked);
-        if (ReferenceEquals(planet, _planet) && key.Equals(_key)) return;
+        var key = (LandKey.Of(options), worked);
+        if (ReferenceEquals(planet, _planet) && key == _key) return;
         (_planet, _key) = (planet, key);
         foreach (Shown s in _shown.Values) s.Dispose();
         _shown.Clear();
@@ -174,7 +173,9 @@ public sealed class CaveScene : IDisposable
         if (_opening is { IsCompleted: true } done)
         {
             _opening = null;
-            if (done.IsFaulted) Error = done.Exception!.GetBaseException().ToString();
+            // Something else was on the screen for a moment: asked for again with the next frame.
+            if (done.Exception?.GetBaseException() is OperationCanceledException) _key = null;
+            else if (done.IsFaulted) Error = done.Exception!.GetBaseException().ToString();
             else _field = done.Result;
         }
         (EyeLevel, Lift) = (double.NaN, 0);

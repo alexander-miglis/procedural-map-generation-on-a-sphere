@@ -29,6 +29,13 @@ public sealed partial class MainForm
     private IReadOnlyList<Tiding> _marches = [];
     private DateTime _cried;
 
+    /// <summary>What the picture is still waiting for, in its corner.</summary>
+    private readonly Label _planning = new()
+    {
+        Visible = false, AutoSize = true, Location = new Point(12, 12), Padding = new Padding(10, 6, 10, 6),
+        BackColor = Color.FromArgb(24, 26, 34), ForeColor = Color.FromArgb(214, 220, 232), Font = new Font("Segoe UI", 9f)
+    };
+
     /// <summary>A line of the town crier's.</summary>
     /// <param name="Look">What there is to look at from <paramref name="At"/>, or nothing for whatever is there.</param>
     private sealed record Tiding(double Hours, Vec3 At, string Text, Vec3? Look = null, bool Battle = false);
@@ -48,6 +55,8 @@ public sealed partial class MainForm
         _cardFollow.Click += (_, _) => { _following = !_following; _followedAt = double.NaN; _cardAt = default; RefreshCard(); _canvas.Focus(); };
         _cardClose.Click += (_, _) => { CloseCard(); _canvas.Focus(); };
         host.Controls.Add(_card);
+        host.Controls.Add(_planning);
+        _planning.BringToFront();
         _card.BringToFront();
     }
 
