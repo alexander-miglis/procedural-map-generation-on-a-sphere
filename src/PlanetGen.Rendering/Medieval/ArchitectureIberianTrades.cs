@@ -82,7 +82,7 @@ public static partial class Architecture
                 IberianSmoke(m, 2, ox + way * 0.2f, oz - 1.5f, 0, house.High + (house.Top == IberianCap.Flat ? 1.3f : house.Rise + 0.6f), of.Lime, of.Cover.Clay);
                 // The bakehouse behind it, and a roof over the man at the peel.
                 IberianRaise(m, new IberianBody(c, d, z0, oz - 1.65f, 2.7f) { Top = IberianCap.Shed, Rise = 1.0f, Above = plain, Cover = of.Cover, Oak = of.Oak, Party = way > 0 ? Sides.Right : Sides.Left },
-                    s => s == 2 && !m.Far ? [plain.Glass(0, 1.3f, 0.8f, 0.7f)] : s == 0 ? [plain.Door(way * 0.9f, 0.85f, 1.9f, Head.Flat, of.Paint) with { Frame = 0.1f }] : []);
+                    s => s == 2 ? [plain.Glass(0, 1.3f, 0.8f, 0.7f)] : s == 0 ? [plain.Door(way * 0.9f, 0.85f, 1.9f, Head.Flat, of.Paint) with { Frame = 0.1f }] : []);
                 IberianTiled(m, new(c + (way > 0 ? 0.02f : 0), d - (way > 0 ? 0 : 0.02f), oz + 1.45f, z1, oz + 1.45f, 3.1f, 2.55f, 3.1f) { Eave1 = 0.3f, Open = true }, of.Cover);
                 if (!m.Far) m.Beam(KitMaterial.Timber, of.Oak, new(c + 0.03f, 2.45f, z1 - 0.12f), new(d - 0.03f, 2.45f, z1 - 0.12f), 0.16f, 0.2f);
                 if (!m.Far) m.Beam(KitMaterial.Timber, of.Oak, new(c + 0.03f, 2.98f, oz + 1.6f), new(d - 0.03f, 2.98f, oz + 1.6f), 0.16f, 0.2f);

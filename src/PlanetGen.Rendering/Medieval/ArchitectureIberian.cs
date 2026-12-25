@@ -10,9 +10,9 @@ namespace PlanetGen.Rendering.Medieval;
 
 /// <summary>
 /// What the Iberians build their own way: whitewash, golden stone, horseshoe arches and courtyards.
-/// This file holds the registry and the parts everything is put together from; the buildings are in
-/// ArchitectureIberianChurches.cs, ...Civic.cs, ...Cloisters.cs, ...Gardens.cs, ...Houses.cs, ...Parish.cs and
-/// ...Walls.cs.
+/// This file holds the registry and the parts everything is put together from. Houses are planned on a front
+/// (...Fronts.cs) and raised as bodies (...Masses.cs, ...Yards.cs); each kind deals its houses from a pack of
+/// cards, a card to a seed, so that neighbours differ. The rest is named after what is in it.
 /// </summary>
 public static partial class Architecture
 {
@@ -50,6 +50,7 @@ public static partial class Architecture
         new(Structure.Barn, (s, _, l) => IberianBarn(s, l), 2700, 600, 60),
         new(Structure.Inn, (s, _, l) => IberianInn(s, l), 4200, 900, 160),
         new(Structure.Smithy, (s, _, l) => IberianSmithy(s, l), 2700, 600, 60),
+        new(Structure.Warehouse, (s, _, l) => IberianWarehouse(s, l), 4200, 900, 160),
         new(Structure.Church, (s, _, l) => IberianChurch(s, l), 4500, 950, 200),
         new(Structure.Chapel, (s, _, l) => IberianChapel(s, l), 4500, 950, 200),
         new(Structure.BellTower, (s, _, l) => IberianBellTower(s, l), 5000, 1100, 200),
@@ -544,11 +545,12 @@ public static partial class Architecture
     /// <param name="o">Outer walls: x0, z0, x1, z1.</param>
     /// <param name="i">Walls to the court, in the same order.</param>
     /// <param name="outside">The overhang on the outer side, where a parapet leaves room for none; negative for the same as inside.</param>
-    private static void IberianRing(Mason m, Vector4 o, Vector4 i, float wallTop, float rise, float eave, uint tint, float pitch = 0.8f, float outside = -1)
+    /// <param name="party">The same to the left and to the right, where there may be neighbours.</param>
+    private static void IberianRing(Mason m, Vector4 o, Vector4 i, float wallTop, float rise, float eave, uint tint, float pitch = 0.8f, float outside = -1, float party = -1)
     {
         const float thick = 0.13f;
         float foot = wallTop - eave * 0.35f, peak = wallTop + rise, beyond = outside < 0 ? eave : outside;
-        Vector4 grow = new(-1, -1, 1, 1), outer = o + grow * beyond, inner = i - grow * eave, mid = (o + i) / 2;
+        Vector4 grow = new(-1, -1, 1, 1), outer = o + grow * new Vector4(party < 0 ? beyond : party, beyond, party < 0 ? beyond : party, beyond), inner = i - grow * eave, mid = (o + i) / 2;
         static Vector2 At(Vector4 r, int k) => (k & 3) switch { 0 => new(r.X, r.W), 1 => new(r.Z, r.W), 2 => new(r.Z, r.Y), _ => new(r.X, r.Y) };
         static Vector3 Up(Vector2 p, float y) => new(p.X, y, p.Y);
         for (int k = 0; k < 4; k++)

@@ -67,7 +67,7 @@ public static partial class Architecture
                 float wide = 4.4f, deep = zi - z0, cx = -way * (hw - wide / 2), cz = (zi + z0) / 2;
                 IberianMakings lime = of with { High = of.Low, Side = way };
                 using (m.At(cx, 0, cz, way * QuarterTurn))
-                    IberianHouseOn(m, lime, new(-deep / 2, deep / 2, -wide / 2, wide / 2 - 0.8f, 2, 2.9f, 2.5f, R.Eaves, null, U.Corridor) { Party = Sides.Back | both, Kept = 0, Bays = 3, Eave = 0.9f, Slope = 0.36f }, front =>
+                    IberianHouseOn(m, lime, new(-deep / 2, deep / 2, -wide / 2, wide / 2 - 0.8f, 2, 2.9f, 2.5f, R.Shed, null, U.Corridor) { Party = Sides.Back | both, Kept = 0, Bays = 3, Eave = 0.9f, Slope = 0.36f }, front =>
                     {
                         IberianStall(m, front, -1.6f, 1.2f, 2.1f, of.Paint, of.Oak);
                         front.Door(0.4f, 1.0f, 2.05f, Head.Flat);

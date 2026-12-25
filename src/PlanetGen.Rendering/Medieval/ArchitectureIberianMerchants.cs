@@ -87,7 +87,7 @@ public static partial class Architecture
                     f.Window(-side * 3.0f, 1.45f, 0.9f, 1.35f, false, true);
                 }, null, Rear);
                 // From up there one sees the sails before the harbour master does.
-                float deck = m.Far ? body.High : body.Deck, tx = side > 0 ? -hw + 0.02f : hw - 3.02f, top = body.Deck + 6.4f;
+                float deck = m.Far ? body.High : body.Deck, tx = side > 0 ? -hw + 0.27f : hw - 3.27f, top = body.Deck + 6.4f;
                 IberianLookout(m, tx, tx + 3.0f, z1 - 3.9f, z1 - 0.75f, deck, top, of.Plain, of.Cover, of.Oak, true);
                 if (!m.Far)
                     for (int s = 0; s < 4; s++)
@@ -144,7 +144,7 @@ public static partial class Architecture
                 smokeX = side * (hw - 1.2f);
                 break;
             default:
-                body = IberianHouseOn(m, of, house with { Z1 = 5.85f, Jetty = 0.38f, Slope = 0.52f, Bays = 3, Door = D.Arch, Trade = trade, Awning = 1 + extra % 2, Verge = 0.32f }, f =>
+                body = IberianHouseOn(m, of, house with { Z1 = 5.85f, Jetty = 0.38f, Slope = 0.52f, Bays = 3, Door = D.Arch, Trade = trade, Awning = 1 + extra % 2 }, f =>
                 {
                     float y = ground + each * 2 + 0.35f;
                     f.Add(of.High.Door(0, 1.15f, 1.6f, Head.Flat, of.Paint) with { Y = y });

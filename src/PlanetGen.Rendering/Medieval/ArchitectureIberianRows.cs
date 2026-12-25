@@ -264,7 +264,7 @@ public static partial class Architecture
         {
             bool lookout = card.Crest == R.Mirador;
             IberianSmoke(m, smoke, side * (hw - 0.6f), back, m.Far ? body.High : body.Deck, body.High + 1.1f, lime, cover.Clay);
-            float a = Math.Min(2.1f, w * 0.36f), x0 = side > 0 ? -hw + 0.28f : hw - 0.28f - a, aw = thin ? w - 1.35f : Math.Min(3.4f, w * 0.46f), ax = side > 0 ? -hw + 0.02f : hw - 0.02f - aw;
+            float a = Math.Min(2.1f, w * 0.36f), x0 = side > 0 ? -hw + 0.28f : hw - 0.28f - a, aw = thin ? w - 1.35f : Math.Min(3.4f, w * 0.46f), ax = side > 0 ? -hw + 0.27f : hw - 0.27f - aw;
             if (lookout) IberianLookout(m, ax, ax + aw, body.Z0 + 0.02f, body.Z0 + Math.Max(3.2f, a * 1.4f), m.Far ? body.High : body.Deck, body.Deck + 2.75f, high, cover, oak, extra % 2 == 0);
             else IberianStairHead(m, x0, x0 + a, body.Z0 + 0.02f, body.Z0 + 2.7f, body.High, body.Deck, high, cover, paint);
             IberianOnTerrace(m, -hw + 0.35f, hw - 0.35f, body.Z0 + 3.4f, body.Face - 0.4f, body.Deck, side, extra, oak, dye);

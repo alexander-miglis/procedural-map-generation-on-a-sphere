@@ -136,11 +136,7 @@ public static partial class Architecture
         IberianSkin plain = of.Plain;
         // Two marks on a line from the middle to the side the house turns to, in order from left to right.
         (float, float) Span(float a, float b) => way > 0 ? (a, b) : (-b, -a);
-        void Loft(IberianFront front, float x, float y, float w = 1.2f, float h = 1.7f)
-        {
-            front.Add(front.Skin(y).Door(x, w, h, Head.Flat, of.Paint) with { Y = y, Fill = Fill.Boards, Frame = 0.14f });
-            front.Later(() => IberianHoist(m, front.Plane(y), x, y + h + 0.42f, 0.85f, 1.9f, of.Oak));
-        }
+        void Loft(IberianFront front, float x, float y, float w = 1.2f, float h = 1.7f) => IberianLoft(m, front, of, x, y, w, h, 1.9f);
         float stackX, stackZ, stackTop;
         switch (card.Plan)
         {

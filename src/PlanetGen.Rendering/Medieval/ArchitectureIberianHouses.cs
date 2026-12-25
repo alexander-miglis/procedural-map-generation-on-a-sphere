@@ -344,7 +344,7 @@ public static partial class Architecture
         if (plant == 0) IberianTree(m, 0, zc, 0.03f, 3.6f);
         else if (plant == 1) IberianPool(m, -0.6f, 0.6f, zc - 0.9f, zc + 0.9f, 0.04f);
         else if (!m.Far) m.Lathe(KitMaterial.Ashlar, dressed, 0, zc, m.Pick(8, 6, 4), [new(0.75f, 0.04f), new(0.75f, 0.9f), new(0.5f, 0.9f), new(0.5f, 0.5f), new(0.04f, 0.5f)]);
-        IberianRing(m, new(-hw, z0, hw, z1), court, top, 1.15f, 0.38f, clay, 0.5f);
+        IberianRing(m, new(-hw, z0, hw, z1), court, top, 1.15f, 0.38f, clay, 0.5f, -1, 0.03f);
         IberianRafters(m, front, -hw, hw, top, 0.36f, oak, 0.6f);
         IberianFlue(m, -hw + 1.1f, z0 + 1.6f, top + 0.3f, top + 2.0f, Rgb(1, 0.97f, 0.9f), clay);
         IberianFlue(m, hw - 1.1f, 2.6f, top + 0.3f, top + 2.1f, Rgb(1, 0.97f, 0.9f), clay);

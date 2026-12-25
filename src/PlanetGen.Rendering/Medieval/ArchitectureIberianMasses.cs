@@ -130,7 +130,9 @@ public static partial class Architecture
             if (!fore) m.Quad(edge, dim, R(i, 0), R(i + 1, 0), R(i + 1, thick), R(i, thick));
             // Coarse pipes are open at their upper end, and somebody may look at them from there.
             if (m.Middle && !(fore && aft) && cover.Pipe != KitMaterial.RoofTile && !straw) m.Both(cover.Pipe, cover.Over, R(i, thick), R(i + 1, thick), R(i + 1, thick + 0.12f), R(i, thick + 0.12f));
-            Vector3 lift = new(0, 0.03f, 0), inset = new(i == 0 ? 0.02f : 0, 0, 0), outset = new(i == n - 1 ? 0.02f : 0, 0, 0);
+            // The tiles of a ridge on a wall lie on this side of it: beyond it is the neighbour.
+            float half = straw ? 0.24f : 0.12f;
+            Vector3 lift = fore && aft ? new(0, 0.03f, 0) : fore ? new(0, 0.03f - half * s1, half) : new(0, 0.03f - half * s0, -half), inset = new(i == 0 ? 0.02f : 0, 0, 0), outset = new(i == n - 1 ? 0.02f : 0, 0, 0);
             if (m.Near) m.Beam(cover.Pipe, Times(cover.Over, 0.85f), R(i, thick) + lift + inset, R(i + 1, thick) + lift - outset, straw ? 0.5f : 0.26f, straw ? 0.24f : 0.17f);
         }
         if (m.Far) return;
