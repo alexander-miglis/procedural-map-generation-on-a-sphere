@@ -199,5 +199,6 @@ public static partial class Architecture
         Vector3 p = f.At(x, y - 0.14f, reach - 0.14f);
         m.Beam(KitMaterial.Rope, White, p, p - new Vector3(0, drop, 0), 0.035f, 0.035f, false);
         CampFullSack(m, Rgb(0.95f, 0.88f, 0.74f), p.X, p.Y - drop - 0.6f, p.Z, 0.24f, 0.66f, false, 0);
+        m.Lathe(KitMaterial.Canvas, Rgb(0.80f, 0.74f, 0.62f), p.X, p.Z, 6, [new(0.01f, p.Y - drop - 0.60f), new(0.2f, p.Y - drop - 0.59f)]);
     }
 }

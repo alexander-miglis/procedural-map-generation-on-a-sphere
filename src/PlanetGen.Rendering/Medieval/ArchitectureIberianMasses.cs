@@ -289,6 +289,13 @@ public static partial class Architecture
                     if (h < 0.6f) continue;
                     Facade g = new(f.At(0, y), f.Right);
                     if (!party) Framing(m, g, 2 * half - (side == 2 ? 0.16f : 0), h, openings.Where(o => o.Y >= y - 0.02f && o.Y < y + h).Select(o => o with { Y = o.Y - y }).ToList(), Math.Max(2, (int)MathF.Round(half / (b.Wide > 8 ? 0.95f : 0.75f))), (side + (int)(b.X1 * 7)) % 3 == 0 && b.Wide < 8 ? 2 : 0, skin.Studs, true, side % 2 != 0 || side == 2 && b.Wide > 8);
+                    if (!party && m.Near && side % 2 != 0)
+                    {
+                        // From behind one looks along the wall, between it and its last post.
+                        float e = side == 1 ? half : -half;
+                        Vector3 a0 = g.At(e, 0), a1 = g.At(e, 0, 0.041f), up1 = new(0, h, 0);
+                        if (side == 3) m.Quad(KitMaterial.Timber, skin.Studs, a0, a1, a1 + up1, a0 + up1); else m.Quad(KitMaterial.Timber, skin.Studs, a1, a0, a0 + up1, a1 + up1);
+                    }
                     if (!party && m.Near && side == 2 && b.Wide > 8)
                         foreach (int s in (ReadOnlySpan<int>)[-1, 1])
                         {

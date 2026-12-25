@@ -225,6 +225,8 @@ public static partial class Architecture
     private static void IberianJar(Mason m, float x, float z, float y, float r, float h, uint tint)
     {
         if (m.Far) return;
+        // The big ones, for wine and oil, are looked at from near by.
+        if (m.Near && r > 0.35f) { m.Lathe(KitMaterial.Plaster, tint, x, z, 9, [new(r * 0.45f, y), new(r * 0.86f, y + h * 0.28f), new(r, y + h * 0.52f), new(r * 0.86f, y + h * 0.74f), new(r * 0.52f, y + h * 0.9f), new(r * 0.64f, y + h), new(r * 0.5f, y + h), new(0.01f, y + h * 0.9f)]); return; }
         m.Lathe(KitMaterial.Plaster, tint, x, z, m.Pick(7, 4, 4), m.Near ? [new(r * 0.55f, y), new(r, y + h * 0.45f), new(r * 0.62f, y + h * 0.82f), new(r * 0.74f, y + h), new(0.01f, y + h * 0.96f)] : [new(r * 0.6f, y), new(r, y + h * 0.5f), new(0.01f, y + h)]);
     }
 

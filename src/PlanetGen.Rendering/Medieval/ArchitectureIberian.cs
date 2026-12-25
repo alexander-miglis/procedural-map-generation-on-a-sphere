@@ -35,6 +35,7 @@ public static partial class Architecture
         new(Structure.Tenement, (s, _, l) => IberianTenement(s, l), 3600, 700, 110),
         new(Structure.Bakery, (s, _, l) => IberianBakery(s, l), 3600, 700, 110),
         new(Structure.Workshop, (s, _, l) => IberianWorkshop(s, l), 3600, 700, 110),
+        new(Structure.Brewery, (s, _, l) => IberianBrewery(s, l), 4200, 900, 160),
         new(Structure.TowerHouse, (s, _, l) => IberianTowerHouse(s, l), 3600, 700, 110),
         new(Structure.ArcadeHouse, (s, _, l) => IberianRowHouse("iberian arcade house", s, l, 8, 12, IberianArcadePack, 110), 3600, 700, 110),
         new(Structure.PlasterHouse, (s, _, l) => IberianRowHouse("iberian plaster house", s, l, 7.8f, 9, IberianPlasterPack, 60), 2700, 600, 60),
