@@ -100,16 +100,21 @@ public static partial class Architecture
         var m = new Mason(name, seed, lod);
         NorseHome c = NorseHome.Of(seed, salt, rng);
         int n = floors[NorseDeal(seed, salt + 1, 16)], top = NorseDeal(seed, salt + 4, 8), front = NorseDeal(seed, salt + 2, 4), out_ = NorseDeal(seed, salt + 3, 4), extra = NorseDeal(seed, salt, 8);
-        float side = Chance(rng, 0.5f) ? 1 : -1, hw = party ? width / 2 - 0.02f : width / 2 - 0.35f - Draw(rng, 0, 0.2f), hd = depth / 2, ground = Draw(rng, 2.55f, 2.95f), h = Draw(rng, 2.3f, 2.55f), pitch = Draw(rng, 1.15f, 1.6f);
+        var flank = (NorseFlank)(party ? 0 : NorseDeal(seed, salt + 6, 3));
+        float side = Chance(rng, 0.5f) ? 1 : -1, wing = seed / 2 % 2 == 0 ? 1 : -1, hw = party ? width / 2 - 0.02f : width / 2 - (flank == NorseFlank.None ? 0.45f : 0.95f), hd = depth / 2, ground = Draw(rng, 2.55f, 2.95f), h = Draw(rng, 2.3f, 2.55f), pitch = Draw(rng, 1.15f, 1.6f);
         bool hatches = front == 2, shop = extra % 2 == 0, shutters = front is 0 or 3 && extra % 3 != 1;
-        int bays = width > 5 ? 3 : 2;
+        int bays = hw > 2.4f ? 3 : 2;
+        using var place = m.At(flank == NorseFlank.None ? 0 : -wing * 0.6f, 0, 0);
         float cell = 2 * hw / bays, wide = Math.Min(shutters ? cell * 0.45f : cell - 0.55f, 1.0f);
         NorseFrame b = c.Frame(m, -hw, hw, -hd + Draw(rng, 0.2f, 0.5f), hd - 0.35f - Draw(rng, 0, 0.3f), party ? NorseBothSides : Sides.None);
         b.Limit = hd + 0.9f;
         Opening pane = c.Pane(wide, Math.Min(Draw(rng, 0.95f, 1.2f), h - 1.28f), shutters), hatch = c.Hatch(0.2f, 1.0f, 1.7f), small = c.Pane(0.7f, 0.8f);
         IEnumerable<Opening> Plain(int s, float w) => s == 2 ? Row(2, w, small with { Y = 1 }).Skip(seed % 2) : Row(party ? 1 : 2, w, small with { Y = 1 });
+        // The first floor has a door where the stairs come up.
+        int built = flank == NorseFlank.None ? -1 : wing > 0 ? 1 : 3;
+        IEnumerable<Opening> Flank(int k, float w) => k > 1 || flank != NorseFlank.Stairs ? Plain(built, w) : [c.Door(wing * (1.1f + (b.Z0 + b.Z1) / 2), 0.85f, 1.85f) with { Y = 0.03f, Fill = Fill.Boards }];
         float door = side * (hw - 0.8f), rest = -side * 0.62f;
-        b.Raise(ground, c.Foot, (s, w) => s != 0 ? Plain(s, w).Take(1)
+        b.Raise(ground, c.Foot, (s, w) => s != 0 ? s == built ? [] : Plain(s, w).Take(1)
             : shop ? [c.Door(door, 1.0f, 2.0f, seed % 3 == 0), c.Shop(rest, 2 * hw - 2.1f)] : bays == 3 ? [c.Door(door, 1.05f, 2.05f, true), pane with { X = -side * hw * 0.08f, Shutters = 0 }, pane with { X = -side * hw * 0.68f, Shutters = 0 }] : [c.Door(door, 1.05f, 2.05f, true), pane with { X = rest, Shutters = 0, W = 1.0f }]);
         if (m.Near && c.Foot.Stuff != NorseStuff.Rubble) NorseFoot(m, b.Side(0), -hw + 0.01f, hw - 0.01f, 0.28f, 0.09f, c.Look.Stone);
         if (shop) NorseCounter(m, rest - hw + 1.05f, rest + hw - 1.05f, 0.93f, b.Z1, c.Look.Post, seed % 5);
@@ -120,7 +125,7 @@ public static partial class Architecture
             bool last = k == n - 1;
             float reach = out_ switch { 0 => k == 1 ? 0.35f : 0, 1 => k <= 2 ? 0.22f : 0, 2 => last ? 0.4f : 0, _ => 0 };
             int kind = (front + (gallery && last ? 1 : 0)) % 4, floor = k;
-            b.Raise(last ? h * 0.96f : h, c.Main, (s, w) => s != 0 ? Plain(s, w) : gallery && last ? [c.Door(0, 0.9f, 1.85f) with { Y = 0.02f, Fill = Fill.Boards }, small with { X = hw * 0.62f }, small with { X = -hw * 0.62f }] : kind switch
+            b.Raise(last ? h * 0.96f : h, c.Main, (s, w) => s == built ? Flank(floor, w) : s != 0 ? Plain(s, w) : gallery && last ? [c.Door(0, 0.9f, 1.85f) with { Y = 0.02f, Fill = Fill.Boards }, small with { X = hw * 0.62f }, small with { X = -hw * 0.62f }] : kind switch
             {
                 // Windows in line; hatches one over the other with a light at each side; one broad window; and windows that do not line up.
                 2 => bays == 3 ? [hatch, small with { X = hw * 0.66f }, small with { X = -hw * 0.66f }] : [hatch with { X = side * hw * 0.4f }, small with { X = -side * hw * 0.5f }],
@@ -160,6 +165,7 @@ public static partial class Architecture
         if (extra is 1 or 4) NorseCask(m, -side * (hw - 0.45f), 0, hd + 0.2f, 0.29f, 0.8f, c.Look.Post);
         if (extra == 3) NorseBench(m, rest - 0.7f, rest + 0.7f, sill + 0.25f, c.Look.Post);
         if (extra is 6 or 7) NorseMend(m, b.Side(0, ground + (n > 2 ? h : 0)), -side * hw * 0.02f, 0.25f, 0.5f, 1.7f, Rgb(0.95f, 0.86f, 0.74f));
+        NorseBesides(m, c, b, flank, wing, ground, n > 2);
         m.Anchor("torch", new(door - side * 0.75f, 2.1f, hd - 0.2f), Vector3.UnitZ);
         m.Mesh.Footprint = new(width / 2, depth / 2);
         return m.Mesh;
@@ -167,6 +173,7 @@ public static partial class Architecture
 
     private static KitMesh NorseNarrowHouse(int seed, int lod) => NorseRowHouse("norse narrow house", seed, 4.4f, 11, [3, 4, 4, 5, 3, 4, 3, 5, 4, 4, 3, 5, 4, 3, 4, 4], 0, true, lod);
 
+    private static KitMesh NorseTownHouse(int seed, int lod) => NorseRowHouse("norse town house", seed, 6.5f, 10, [2, 3, 2, 3, 3, 2, 4, 2, 3, 3, 2, 3, 2, 4, 3, 2], 10, false, lod);
     private static KitMesh NorseTerracedHouse(int seed, int lod) => NorseRowHouse("norse terraced house", seed, 5.5f, 10, [2, 3, 3, 2, 3, 4, 2, 3, 3, 2, 3, 3, 4, 2, 3, 3], 5, true, lod);
 
     /// <summary>The underside of what stands out over a street or a passage.</summary>

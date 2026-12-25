@@ -185,7 +185,7 @@ public static partial class Architecture
     private static void SlavicBarrelTop(Mason m, NorseFrame b, NorseHome c, float rise, SlavicArch kind, uint field, bool window)
     {
         b.Close();
-        b.Cap();
+        b.Cap(high: 0.2f);
         float w = b.Width - (b.Blank != Sides.None && !m.Far ? 0.02f : 0);
         using (m.At((b.X0 + b.X1) / 2, 0, 0)) SlavicBarrelRoof(m, w, b.Y, b.Z0, b.Z1, rise, kind, c.Carve, field, window, 0.45f);
         (b.Ridge, b.Slope) = (b.Y + rise, rise / b.Width);

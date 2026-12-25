@@ -240,7 +240,7 @@ public static partial class Architecture
         }
 
         /// <summary>Logs lie a little behind the line of the walls: closes the joint above them, and the underside of what stands on them.</summary>
-        public void Cap(bool under = false, bool above = true)
+        public void Cap(bool under = false, bool above = true, float high = 0.05f)
         {
             if (m.Far || _capped || m.Near && !under) return;
             _capped = true;
@@ -249,7 +249,7 @@ public static partial class Architecture
                 if (Skip.HasFlag((Sides)(1 << s)) || Blind(s)) continue;
                 Facade f = Side(s, Y);
                 float half = (s % 2 == 0 ? Width : Deep) / 2, back = m.Near ? -0.115f : Blank == Sides.None ? -0.05f : -0.012f;
-                if (m.Middle && above) m.Quad(KitMaterial.Timber, Times(Look.Log, 0.86f), f.At(-half - back, 0, back), f.At(half + back, 0, back), f.At(half + back, 0.05f, back), f.At(-half - back, 0.05f, back), f.Right);
+                if (m.Middle && above) m.Quad(KitMaterial.Timber, Times(Look.Log, 0.86f), f.At(-half - back, 0, back), f.At(half + back, 0, back), f.At(half + back, high, back), f.At(-half - back, high, back), f.Right);
                 float low = -0.003f - s % 2 * 0.003f;
                 if (under) m.Quad(KitMaterial.Planks, Times(Look.Log, 0.6f), f.At(-half, low, back), f.At(half, low, back), f.At(half, low), f.At(-half, low), f.Right);
             }
@@ -324,6 +324,15 @@ public static partial class Architecture
             {
                 if (m.Middle && s == 2) return;
                 Framing(m, f, w, h, open, bays, front ? style : 1, c.Post, true, !front && (Blank == Sides.None || m.Middle));
+                // At a corner that stands free one looks along the wall, behind the timbers.
+                if (!front && Blank == Sides.None)
+                    foreach (int t in (ReadOnlySpan<int>)[-1, 1])
+                    {
+                        float x = t * (half - 0.006f);
+                        float high = m.Near ? h - 0.01f : 0.217f, proud = m.Near ? 0.041f : 0.034f;
+                        m.Both(KitMaterial.Timber, c.Post, f.At(x, 0.01f), f.At(x, 0.01f, proud), f.At(x, high, proud), f.At(x, high));
+                    }
+                if (m.Middle && !front && Blank == Sides.None && f.Origin.Y > 0.5f) m.Quad(KitMaterial.Timber, c.Post, f.At(-half, 0.217f, 0.036f), f.At(half, 0.217f, 0.036f), f.At(half, 0.217f), f.At(-half, 0.217f), f.Right);
                 if (m.Middle && front && f.Origin.Y > 0.5f) m.Quad(KitMaterial.Timber, c.Post, f.At(-half, 0.22f, 0.042f), f.At(half, 0.22f, 0.042f), f.At(half, 0.22f), f.At(-half, 0.22f), f.Right);
                 return;
             }

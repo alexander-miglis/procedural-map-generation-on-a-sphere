@@ -28,6 +28,57 @@ public static partial class Architecture
             NorsePillar(m, x0 + 0.13f + (x1 - x0 - 0.26f) * i / bays, z, 0, y - 0.2f, 0.22f, turned ? c.TrimWork : KitMaterial.Timber, turned ? c.Trim : c.Look.Post, turned, c.Look.Post, i == 0 ? 2 : i == bays ? 1 : 3);
     }
 
+    /// <summary>A low room along the side of a house, its roof leant on the house's wall.</summary>
+    /// <param name="inner">The wall of the house it stands against, and <paramref name="outer"/> its own.</param>
+    /// <param name="high">Where its roof meets the house.</param>
+    private static void NorseLeanTo(Mason m, NorseHome c, NorseCover cover, NorseCoat wall, float inner, float outer, float z0, float z1, float h, float high, float over, Func<int, float, IEnumerable<Opening>> holes)
+    {
+        float s = MathF.Sign(outer - inner), low = h - 0.05f, fall = (high - low) / MathF.Abs(outer - inner);
+        NorseFrame b = c.Frame(m, Math.Min(inner, outer), Math.Max(inner, outer), z0, z1);
+        b.Skip = s > 0 ? Sides.Left : Sides.Right;
+        b.Raise(h, wall, holes);
+        b.Close();
+        // The wedge between its walls and the slope is boarded.
+        NorseCoat board = wall.Stuff == NorseStuff.Round || wall.Stuff == NorseStuff.Logs || wall.Timbered ? c.Boards : wall;
+        foreach (int q in (ReadOnlySpan<int>)[-1, 1])
+        {
+            float z = q > 0 ? z1 - 0.02f : z0 + 0.02f;
+            if (!m.Far) NorseSkin(m, board.Material, board.Tint, new(0, 0, q), [new(inner, h, z), new(outer, h, z), new(inner, high, z)]);
+        }
+        float edge = outer + s * over, y = low - over * fall, along = Math.Min(over, 0.35f);
+        if (m.Far)
+        {
+            NorseSkin(m, cover.Material, cover.Tint, Vector3.UnitY, [new(inner, high, z1), new(outer, h, z1), new(outer, h, z0), new(inner, high, z0)]);
+            foreach (int q in (ReadOnlySpan<int>)[-1, 1]) NorseSkin(m, board.Material, board.Afar, new(0, 0, q), [new(inner, h, q > 0 ? z1 : z0), new(outer, h, q > 0 ? z1 : z0), new(inner, high, q > 0 ? z1 : z0)]);
+            return;
+        }
+        NorseShell(m, cover, [[new(inner, high, z1 + along), new(edge, y, z1 + along), new(edge, y, z0 - along), new(inner, high, z0 - along)]], cover.Thick * 1.1f, h, board.Material, board.Afar);
+    }
+
+    /// <summary>What is built on to one side of a house that stands by itself.</summary>
+    private enum NorseFlank { None, Shed, Stairs }
+
+    /// <summary>
+    /// A shed along the side of a house, or stairs up to a door on its first floor, with a gallery at their head and, if there
+    /// is a floor above to hold it, a roof over that.
+    /// </summary>
+    /// <param name="wing">Which side: 1 right, -1 left.</param>
+    /// <param name="ground">Height of the first floor.</param>
+    private static void NorseBesides(Mason m, NorseHome c, NorseFrame b, NorseFlank what, float wing, float ground, bool roofed)
+    {
+        NorseCover little = c.Roof with { Thick = c.Roof.Thick * 0.8f };
+        float wall = wing > 0 ? b.X1 : b.X0;
+        if (what == NorseFlank.Shed)
+            NorseLeanTo(m, c, little, c.Boards, wall, wall + wing * 1.25f, b.Z0 + 0.5f, 2.6f, ground - 0.75f, ground - 0.12f, 0.2f, (s, w) => m.Far ? [] : s == 0 ? [c.Door(0, 0.75f, 1.6f) with { Fill = Fill.Boards, Frame = 0.09f }] : s == 2 ? [] : Row(2, w, c.Hatch(0.9f, 0.55f, 0.55f) with { Frame = 0.08f }));
+        if (what != NorseFlank.Stairs) return;
+        uint wood = c.Look.Post;
+        using var _ = m.At(wall, 0, 0, wing * QuarterTurn);
+        float foot = -wing * 3.4f, head = -wing * 0.5f, end = wing * 2.0f, x0 = Math.Min(head, end), x1 = Math.Max(head, end), y = ground + 0.02f;
+        NorseStairs(m, foot, 0, head, y, 0.03f, 0.95f, wood, wood);
+        NorseGallery(m, new Facade(Vector3.Zero, Vector3.UnitX), x0, x1, y, 0.98f, roofed ? ground + 2.1f : y + 0.98f, 0, 2, roofed ? NorseRail.Bars : NorseRail.Boards, wood, c.East ? c.Trim : wood, wing > 0 ? 2 : 1, c.East ? c.TrimWork : KitMaterial.Timber);
+        if (roofed) NorseShell(m, little, [[new(x0 - 0.15f, ground + 2.6f, 0.01f), new(x1 + 0.15f, ground + 2.6f, 0.01f), new(x1 + 0.15f, ground + 2.06f, 1.15f), new(x0 - 0.15f, ground + 2.06f, 1.15f)]], little.Thick * 1.1f, ground + 2.08f, KitMaterial.Planks, wood);
+    }
+
     /// <summary>An open tub with water in it.</summary>
     private static void NorseTub(Mason m, float x, float z, float r, float h, uint wood, uint fill)
     {
@@ -132,19 +183,10 @@ public static partial class Architecture
             NorseFinish(m, b, c, 2 + seed / 4 % 2, 0.45f);
             foreach (int s in (ReadOnlySpan<int>)[-1, 1])
             {
-                NorseFrame aisle = logs.Frame(m, s > 0 ? t : -hw, s > 0 ? hw : -t, z0 + 0.4f + (s == side ? 0 : 1.2f), s == side ? 4.1f : 3.1f);
-                aisle.Skip = s > 0 ? Sides.Left : Sides.Right;
-                aisle.Raise(2.45f, logs.Main, (q, w) => q == 0 ? [small with { X = 0 }] : q == 2 ? [] : Row(4, w, small));
-                aisle.Close();
-                // The wedge between the logs and the slope is boarded.
-                NorseCoat board = logs.Boards;
-                float inner = s * t, outer = s * hw, a = low + 1.1f, e = 2.4f;
-                foreach (int q in (ReadOnlySpan<int>)[-1, 1])
-                    if (!m.Far) NorseSkin(m, board.Material, board.Tint, new(0, 0, q), [new(inner, aisle.Y, q > 0 ? aisle.Z1 - 0.02f : aisle.Z0 + 0.02f), new(outer, aisle.Y, q > 0 ? aisle.Z1 - 0.02f : aisle.Z0 + 0.02f), new(inner, a, q > 0 ? aisle.Z1 - 0.02f : aisle.Z0 + 0.02f)]);
-                float fall = (a - e) / (hw - t);
-                NorseShell(m, green, [[new(inner, a, aisle.Z1 + 0.35f), new(outer + s * 0.4f, e - 0.4f * fall, aisle.Z1 + 0.35f), new(outer + s * 0.4f, e - 0.4f * fall, aisle.Z0 - 0.35f), new(inner, a, aisle.Z0 - 0.35f)]], green.Thick * 1.1f, 2.45f, board.Material, board.Afar);
+                float end = s == side ? 4.1f : 3.1f;
+                NorseLeanTo(m, logs, green, logs.Main, s * t, s * hw, z0 + 0.4f + (s == side ? 0 : 1.2f), end, 2.45f, low + 1.1f, 0.4f, (q, w) => q == 0 ? [small with { X = 0 }] : q == 2 ? [] : Row(4, w, small));
                 Chimney(m, s * 4.1f, s == side ? -3.2f : -1.4f, 2.2f, s == side ? 6.4f : 5.4f, 0.95f, 0.95f, c.FlueWork, c.Flue);
-                NorseTub(m, s * 3.4f, aisle.Z1 + 0.75f, 0.58f, 0.7f, Rgb(0.9f, 0.76f, 0.6f), water);
+                NorseTub(m, s * 3.4f, end + 0.75f, 0.58f, 0.7f, Rgb(0.9f, 0.76f, 0.6f), water);
             }
             NorsePentice(m, c, other, -1.5f, 1.5f, 5.02f, 3.55f, 7.1f, 2.65f, 1);
             foreach (float z in (ReadOnlySpan<float>)[2.6f, -0.9f, -4.4f]) NorseLouvre(m, b.Ridge - 0.06f, z, 1.15f, c.Look);
