@@ -75,12 +75,12 @@ public static partial class Architecture
                 float x = -half + 0.14f + (wide - 0.28f) * i / bays;
                 if (kind == S.Posts) m.Beam(KitMaterial.Timber, oak, f.At(x, y, -0.14f), f.At(x, top - 0.25f, -0.14f), 0.17f, 0.17f, false);
                 else { Vector3 p = f.At(x, 0, -0.14f); m.Lathe(KitMaterial.Plaster, IberianMarble, p.X, p.Z, m.Pick(6, 4, 4), [new(0.12f, y), new(0.105f, top - 0.38f), new(0.17f, top - 0.25f)]); }
-                if (m.Near) m.Beam(KitMaterial.Timber, oak, f.At(Math.Max(x - 0.42f, -half), top - 0.32f, -0.14f), f.At(Math.Min(x + 0.42f, half), top - 0.32f, -0.14f), 0.18f, 0.13f);
+                if (m.Near) m.Beam(KitMaterial.Timber, oak, f.At(Math.Max(x - 0.42f, 0.012f - half), top - 0.32f, -0.14f), f.At(Math.Min(x + 0.42f, half - 0.012f), top - 0.32f, -0.14f), 0.18f, 0.13f);
             }
             if (rail <= 0) return;
             float high = y + rail;
             m.Beam(KitMaterial.Timber, oak, f.At(-half + (side % 2) * 0.05f, high - 0.04f, -0.12f), f.At(half - (side % 2) * 0.05f, high - 0.04f, -0.12f), 0.09f, 0.08f, false);
-            int bars = m.Near ? (int)(wide / 0.34f) : 0;
+            int bars = m.Near ? (int)(wide / 0.4f) : 0;
             for (int i = 1; i < bars; i++)
             {
                 float x = -half + wide * i / bars;
@@ -98,7 +98,7 @@ public static partial class Architecture
         if (rail <= 0) return;
         m.Quad(wall, tint, f.At(-half, y), f.At(half, y), f.At(half, foot), f.At(-half, foot));
         m.Quad(wall, dim, f.At(right ? half + thick : half, y, -thick), f.At(left ? -half - thick : -half, y, -thick), f.At(left ? -half - thick : -half, foot, -thick), f.At(right ? half + thick : half, foot, -thick));
-        m.Slab(f, KitMaterial.Ashlar, IberianMarble, -half + 0.05f * (side % 2), half - 0.05f * (side % 2), foot - 0.08f, foot + 0.02f, 0.04f, default, -thick - 0.02f);
+        m.Slab(f, KitMaterial.Ashlar, IberianMarble, -half + 0.012f + 0.05f * (side % 2), half - 0.012f - 0.05f * (side % 2), foot - 0.08f, foot + 0.02f, 0.04f, default, -thick - 0.02f);
     }
 
     /// <summary>A well with a beam over it for the rope.</summary>
