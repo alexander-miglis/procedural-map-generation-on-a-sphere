@@ -39,8 +39,9 @@ and C# extensions). Then press **F5** and pick a configuration:
 
 | Configuration | What it does |
 |---|---|
-| **Interactive app** | The WinForms editor, debuggable. |
-| **Interactive app (Release)** | Same, built optimised — generation is CPU bound, so large meshes are much more responsive. |
+| **Interactive app** | The WinForms editor, debuggable. Optimised in Debug too, because planning the towns takes several times as long without. |
+| **Interactive app (step through code, slow)** | Same without optimisation, for following code line by line. Towns take a minute and a half to appear. |
+| **Interactive app (Release)** | The Release build. |
 | **CLI: default globe** | Renders `planet.png` in the workspace root. |
 | **CLI: Mollweide world map** | A 2000×1080 world map with the legend. |
 | **CLI: mesh and plates debug view** | Coarse mesh with the triangulation, cell edges, plate boundaries and wind drawn on top — the view to use when debugging geometry. |
@@ -89,11 +90,13 @@ every IDE; they need a Release build of `PlanetGen.App` first.
 ### Interactive app
 
 A window with the map on the left and every control on the right. Drag the map to rotate it,
-scroll to zoom, press `R` for a new seed and `S` to save a PNG. Generation runs on a background
+scroll to zoom, press `F11` for full screen (`Esc` leaves it), `F5` for a new planet and `Ctrl+S` to save a PNG. Generation runs on a background
 thread and is debounced, so dragging a slider re-renders continuously without freezing the UI.
 Settings can be saved to and loaded from JSON presets.
 
-It opens standing in a town. The first start on a computer, and the first after a new graphics driver,
+The rivers, towns and roads of a planet are planned while you look around, which takes 10 to 20 seconds. The corner
+of the picture says so. When it is done the list under *Places* fills, and if you have not moved by then you are taken to
+the largest city. The first start on a computer, and the first after a new graphics driver,
 takes about half a minute longer: the driver compiles the shaders then, and the window says so.
 
 ![The interactive app](docs/images/app.png)
@@ -226,6 +229,7 @@ src/PlanetGen.Rendering   SkiaSharp renderer, projections, palettes, presets
   Medieval/               buildings, ships, carts and people, modelled in code
   Nature/                 trees, plants and stones, and where they grow
   Caves/                  where caves are and what shape they have
+  Wildlife/               wild animals and the sea floor, modelled in code, and where each lives
 src/PlanetGen.App         interactive WinForms app and the OpenGL surface view
 src/PlanetGen.Cli         headless PNG renderer
 tools/                    asset preparation, golden pictures, camera and cave checks
@@ -264,7 +268,7 @@ timings on a loaded machine vary by ±20%.
 ### Rendering backends
 
 The app prefers the GPU and falls back to CPU raster automatically. The status bar shows which one
-is live and the current frame time; `PlanetGen.exe --probe-backend` reports it without opening the
+is live and how many pictures a second it makes; `PlanetGen.exe --probe-backend` reports it without opening the
 window.
 
 Frame times for a full-quality 3510×2160 frame (all overlays on):
@@ -411,8 +415,15 @@ however the fractal detail falls.
   in the same motion); right-drag horizontal rolls. Wheel raises/lowers the eye.
   **WASD walks and strafes** (speed scales with eye height, Shift sprints) — works on the globe
   too, panning at the visible scale. F5 randomises the seed; Ctrl+S saves a PNG.
-- While dragging or moving, the renderer drops to the Fast tier **and half resolution**
-  (quartering pixel work), snapping back to a sharp frame on release.
+- **Under water:** over the sea, keep going down with the wheel or **Q** and you dive. **W** then swims the
+  way you look, **E** rises and leaves the water at the top, **Q** sinks, and Shift swims faster.
+- **Full screen:** `F11`, `Alt+Enter` or the button in the panel; the same or `Esc` to come back.
+- **One step for every picture** (`MainForm.Frames`): keys, mouse and clock move on together, once each time the
+  screen is refreshed, and by equal steps. Speed eases in and out, and the eye follows the ground smoothly.
+- *Keep it smooth* (`Sharpness`) draws the surface view a little smaller when the graphics card cannot keep up with
+  the screen, down to half, and full size again as soon as it can. It goes by the time the card itself needs.
+- **Edges are smoothed over time** (`GlSurfaceRenderer.Steady`): each picture is taken a fraction of a pixel off the last
+  and laid over what the earlier ones showed of the same place. Golden pictures are taken without it.
 - The gesture mapping lives in `CameraController` and is covered by a numeric test harness —
   29 checks: grab tracking, roll decompositions, pole crossing, axis locks, both seam
   transitions mid-gesture, and WASD direction/speed.
@@ -600,6 +611,9 @@ takes several seconds and runs in the background; the bare land is shown until i
 - **Five ways of building** (`Culture`): English, Norse, French, Slavic and Iberian realms each have their
   own houses, churches, gates and walls. The larger a town, the more it has to show: statues, obelisks,
   fountains and parks, then cathedrals, palaces and triumphal arches.
+- **Streets are mixed** (`TownDraft.Quarters`): narrow houses, wide ones, corner and tower houses, arcades, courtyards and
+  tenements stand between bakeries, breweries, bathhouses, workshops, granaries, almshouses and stables, richer towards the
+  market and poorer towards the wall. Each kind has up to sixteen models of its own in each of the five ways of building.
 - **Farmland** surrounds the towns and the scattered farms, in strips and hedged fields whose crops
   depend on the climate. Many of the larger islands have a fishing hamlet with boats on the beach.
 - **Lighthouses** (`Seamarks`) stand where ships need them: braziers on poles, stone towers with an open
@@ -615,9 +629,16 @@ the town, and clicking a line takes you there just before it does.
 - **Townspeople** (`Society/TownLife`) have a home, a family, a trade, a temper and a week: work from
   Monday to Saturday, market on Wednesday and Saturday, church and the tavern on Sunday. Ask where
   somebody is at any hour and the answer is the same whether or not they were being watched.
+- **Their days are full** (`TownLife.Days`): a grown-up has some thirty-five things to do in a day, a child some twenty-five. A baker
+  wakes the oven, sifts, kneads, shapes and sells; there are meals at the family's own hours, errands, prayers, quarrels
+  and courting. The card says what somebody is at now and lists the whole of their day.
+- **Children** go by their age. Small ones stay near the house. A few bigger ones have school by the church in
+  the mornings, the others help with water, firewood, sheep and crows, and at eleven or so many are apprentices.
+  In between they roll hoops, fight with wooden swords, dance in a ring and play tag.
 - **Trouble**: some have no home and drift about, a few steal now and then, and guards walk their rounds,
   run after thieves and move beggars on.
-- **Chimneys smoke** when somebody is cooking, and all day when it is cold.
+- **Chimneys smoke** (`TownLife.Fires`) when a fire has just been lit or fed: about one in five at any time of the day,
+  each in spells of its own, more on a winter evening and few at night.
 - **Trade** (`TradeNetwork`): every place sells what its land yields and buys what it lacks. Twenty-six
   goods go by cart, packhorse, drove and ship along the roads and sea lanes. Click a cart to see its load;
   *What is traded* draws the routes on the maps.
@@ -637,11 +658,37 @@ the town, and clicking a line takes you there just before it does.
   tropics, colonnades and theatres in warm dry lands, castles and abbeys in mild ones, barrows and
   standing stones in the north. A footpath leads to each, or a cart road if a village is near.
 
+### Wild animals
+
+146 kinds, listed under *Animals and the sea* in the panel, which takes you to the nearest. Click an animal to read
+about it.
+
+- **Where each lives** (`Wildlife/Ecology`) follows from warmth, rain, height, slope, woods and water: reindeer and
+  musk oxen on the tundra, lions, zebras and elephants on the savanna, camels and fennecs in the desert,
+  ibex and snow leopards in the mountains, gorillas and toucans in the rainforest, penguins on southern ice and polar
+  bears on northern.
+- **What they do** (`WildlifeScene`) is a function of the clock, like everything else that moves. Herds graze, walk
+  on and lie down, some of them run from whoever comes too close, eagles circle and geese cross the sky.
+- **What they look like** is modelled in code (`Fauna`), male, female and young, in eight poses for every motion, with
+  fur, feathers and scales drawn by the program itself.
+
+### Under the sea
+
+- **The coast and the deep** have different fish. Over the shelf there are cod, herring, seals and crabs, or in warm
+  water a coral reef with its own. Tuna, sharks, sunfish and whales keep to the open sea, and lanternfish, anglerfish
+  and giant squid to the dark below it.
+- **The sea floor** (`SeabedScene`) has coral reefs, forests of kelp, meadows of seagrass, sponges, shipwrecks, hot
+  springs in the deep and the bones of whales. The panel finds each of them.
+- **Light** (`DepthsGlsl`) goes with depth, red first and blue last. Near the top the sun flickers over the bottom, and
+  in the dark a lamp comes on.
+
 ### Weather and the calendar
 
 - **Weather** (`WeatherMap`) comes and goes over the whole planet as the climate has it: clear, fair,
   overcast, rain, thunderstorm, snow, blizzard and fog. It drives the wind and the sea. *Weather* in the
   panel overrules it.
+- **From space** the clouds are weather systems: fronts, fields of small ones and high ice, with light on their
+  tops and shadows on the land. Between 13 and 30 km up they pass into the clouds one can fly through.
 - **The clock** runs at thirty times real time, so a day takes 48 minutes; *Day speed* changes that. The
   year has 96 days, and winter brings snow to the ground and smoke to the chimneys.
 

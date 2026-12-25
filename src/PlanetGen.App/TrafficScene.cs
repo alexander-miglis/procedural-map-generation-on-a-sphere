@@ -468,6 +468,7 @@ public sealed class TrafficScene
             var ends = new List<int>();
             foreach (Placement p in plan.Buildings)
                 if (p.What is Structure.Gatehouse or Structure.Warehouse or Structure.Inn or Structure.MarketHall or Structure.Quay or Structure.TownHall or Structure.Palace or Structure.Watermill
+                        or Structure.Brewery or Structure.Granary or Structure.Stables
                     && ways.Nearest(p.At, 45) is { Node: >= 0 } near && !ends.Exists(e => Geo.Meters(ways.At(e), ways.At(near.Node)) < 30)) ends.Add(near.Node);
             foreach (var (line, _) in wide)
                 foreach (Vec3 end in new[] { line[0], line[^1] })

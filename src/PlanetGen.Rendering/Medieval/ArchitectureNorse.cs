@@ -16,12 +16,16 @@ public static partial class Architecture
         new(Structure.Cathedral, (s, _, l) => NorseCathedral(s, l), 16000, 3200, 600),
         new(Structure.Palace, (s, _, l) => NorsePalace(s, l), 14000, 3000, 500),
         new(Structure.TownHall, (s, _, l) => NorseTownHall(s, l), 9000, 2000, 350),
-        new(Structure.TownHouse, (s, _, l) => NorseTownHouse(s, 6.5f, 10, false, l), 2700, 600, 60),
-        new(Structure.TerracedHouse, (s, _, l) => NorseTownHouse(s, 5.5f, 10, true, l), 2700, 600, 60),
-        new(Structure.MerchantHouse, (s, _, l) => NorseMerchant(s, l), 4200, 720, 160),
+        new(Structure.TownHouse, (s, _, l) => NorseTownHouse(s, l), 2700, 600, 60),
+        new(Structure.TerracedHouse, (s, _, l) => NorseTerracedHouse(s, l), 2700, 600, 60),
+        new(Structure.MerchantHouse, (s, _, l) => NorseMerchantHouse(s, l), 4200, 720, 160),
         new(Structure.Cottage, (s, _, l) => NorseCottage(s, l), 2700, 600, 60),
         new(Structure.Longhouse, (s, _, l) => NorseLonghouse(s, 18, 6, l), 2700, 600, 60),
         new(Structure.Farmhouse, (s, _, l) => NorseFarmhouse(s, l), 2700, 600, 60),
+        new(Structure.Barn, (s, _, l) => NorseBarn(s, l), 2700, 600, 110),
+        new(Structure.Inn, (s, _, l) => NorseInn(s, l), 4200, 1000, 160),
+        new(Structure.Smithy, (s, _, l) => NorseSmithy(s, l), 2700, 600, 110),
+        new(Structure.Warehouse, (s, _, l) => NorseWarehouse(s, l), 4200, 1000, 160),
         new(Structure.Keep, (s, _, l) => NorseKeep(s, l), 7000, 1500, 300),
         new(Structure.Church, (s, _, l) => NorseChurch(s, l), 4500, 950, 200),
         new(Structure.Chapel, (s, _, l) => NorseChapel(s, l), 4500, 950, 200),
@@ -35,6 +39,20 @@ public static partial class Architecture
         new(Structure.WaysideCross, (s, _, l) => NorseWayside(s, l), 1500, 350, 60),
         new(Structure.TriumphalArch, (s, _, l) => NorseTriumph(s, l), 3000, 1150, 290),
         new(Structure.Lighthouse, (s, _, l) => NorseBeacon(s, l), 4000, 1000, 200),
+        new(Structure.NarrowHouse, (s, _, l) => NorseNarrowHouse(s, l), 2200, 450, 50),
+        new(Structure.WideHouse, (s, _, l) => NorseWideHouse(s, l), 3600, 700, 110),
+        new(Structure.CornerHouse, (s, _, l) => NorseCornerHouse(s, l), 3600, 700, 110),
+        new(Structure.TowerHouse, (s, _, l) => NorseTowerHouse(s, l), 3600, 700, 110),
+        new(Structure.ArcadeHouse, (s, _, l) => NorseArcadeHouse(s, l), 3600, 700, 110),
+        new(Structure.Tenement, (s, _, l) => NorseTenement(s, l), 3600, 700, 110),
+        new(Structure.CourtyardHouse, (s, _, l) => NorseCourtyardHouse(s, l), 7000, 1500, 260),
+        new(Structure.Bakery, (s, _, l) => NorseBakery(s, l), 3600, 700, 110),
+        new(Structure.Workshop, (s, _, l) => NorseWorkshop(s, l), 3600, 700, 110),
+        new(Structure.Brewery, (s, _, l) => NorseBrewery(s, l), 4200, 900, 160),
+        new(Structure.Bathhouse, (s, _, l) => NorseBathhouse(s, l), 4200, 900, 160),
+        new(Structure.Granary, (s, _, l) => NorseGranary(s, l), 4200, 900, 160),
+        new(Structure.Almshouse, (s, _, l) => NorseAlmshouse(s, l), 4200, 900, 160),
+        new(Structure.Stables, (s, _, l) => NorseStables(s, l), 4200, 900, 160),
     ];
 
     // ---- What it is painted with ------------------------------------------------------------------
@@ -566,7 +584,7 @@ public static partial class Architecture
         if (m.Near)
             foreach (int s in (ReadOnlySpan<int>)[-1, 1])
                 for (int k = 0; k < 2; k++)
-                    m.Block(KitMaterial.Timber, c.Post, s * size * 0.42f, y + size * (0.12f + 0.24f * k), 0, 0.08f, 0.08f, size * 1.24f, Sides.None, Vector3.UnitZ);
+                    m.Block(KitMaterial.Timber, c.Post, s * size * 0.42f, y + size * (0.12f + 0.24f * k), 0, 0.08f, 0.08f, size * 1.24f, s > 0 ? Sides.Left : Sides.Right, Vector3.UnitZ);
         m.Roof(new RoofPlan(size * 0.9f, -size * 0.65f, size * 0.65f, y + size * 0.55f, size * 0.6f)
         {
             Material = KitMaterial.Slate, Tint = c.Shingle, EdgeTint = c.Post, Thick = 0.07f, Eave = size * 0.22f, VergeFront = size * 0.2f, VergeBack = size * 0.2f, Along = 1, Up = 1,

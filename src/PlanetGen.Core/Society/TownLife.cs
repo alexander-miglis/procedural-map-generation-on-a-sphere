@@ -39,7 +39,7 @@ public sealed partial class TownLife
     public double Reach { get; private set; }
     public IReadOnlyList<Citizen> People => _people;
 
-    /// <param name="buildings">All that stands there, in the order that <see cref="Hearth"/> counts them.</param>
+    /// <param name="buildings">All that stands there, in the order that <see cref="Smoke"/> counts them.</param>
     /// <param name="ways">Everything that can be walked along, and half the width of each.</param>
     /// <param name="fields">Worked ground in reach.</param>
     /// <param name="name">What the place is called.</param>
@@ -58,6 +58,7 @@ public sealed partial class TownLife
         _plan = new Itinerary(this);
         FindSpots(fields);
         Settle();
+        Gather();
         foreach (Citizen c in _people) Reach = Math.Max(Reach, Math.Max(Far(c.House), Far(c.Work)) + 60);
         static double Far(Spot s) => Math.Sqrt(s.X * s.X + s.Y * s.Y);
     }
@@ -87,33 +88,58 @@ public sealed partial class TownLife
         public readonly List<int> Out = new();
         public required int[] OutAt;
         public readonly PriorityQueue<int, double> Next = new();
+        /// <summary>Those whose next change is a matter of seconds, and what it will be, as far as that is known.</summary>
+        public readonly PriorityQueue<int, double> Soon = new();
+        public required Outlook?[] Then;
         public double At, Pace;
     }
 
+    /// <summary>What somebody will be at from a certain hour on.</summary>
+    private sealed record Outlook(double From, Leg Leg, double Until, (float X, float Y, float Radius) Within, WalkRoute? Route);
+
     private Moment? _moment;
     private Task<Moment>? _making;
+    /// <summary>The hour last asked for, how often the clock has been set until then, and which of those times the moment is of, and the one being made.</summary>
+    private double _seen = double.NaN;
+    private int _leaps, _momentOf = -1, _makingFor = -1;
     private readonly ConcurrentDictionary<(Spot, Spot), WalkRoute> _routes = new();
     private readonly ConcurrentQueue<(Moment, int, Leg)> _asked = new();
     private int _routing;
 
-    /// <summary>Adds everybody who can be seen within a distance.</summary>
+    /// <summary>Adds everybody who can be seen within a distance, and what children there have with them.</summary>
     /// <param name="wait">For a still picture: do not leave anything for the next frame.</param>
     /// <param name="ahead">The way the camera looks, or nothing to have those behind it too.</param>
     /// <param name="aside">Cosine of the widest angle from there that still matters.</param>
-    public void Collect(Vec3 eye, double meters, WorldTime now, List<Figure> to, bool wait = false, Vec3 ahead = default, double aside = -1)
+    public void Collect(Vec3 eye, double meters, WorldTime now, List<Figure> to, bool wait = false, Vec3 ahead = default, double aside = -1, List<Plaything>? toys = null)
     {
         double local = Local(now);
-        Moment? m = _moment;
+        _playing.Clear();
         // A clock set forward or back, or one that now runs at another rate, changes everybody's plans at once.
-        bool stale = m == null || local < m.At - 1e-6 || local - m.At > 0.4 || Math.Abs(now.Pace - m.Pace) > 1e-9;
-        if (stale && _making == null) _making = Task.Run(() => MomentAt(local, now.Pace));
-        if (_making != null && (wait || _making.IsCompleted))
+        // To catch up with half a day of a city takes a second, so that is never done here.
+        if (!(local >= _seen - 1e-6 && local - _seen <= 0.4)) _leaps++;
+        _seen = local;
+        void Take()
         {
-            m = _moment = _making.Result;
+            if (_makingFor == _leaps) (_moment, _momentOf) = (_making!.Result, _makingFor);
             _making = null;
         }
+        if (_making != null && (wait || _making.IsCompleted)) Take();
+        if (_making == null && (_moment == null || _momentOf != _leaps || Math.Abs(now.Pace - _moment.Pace) > 1e-9))
+        {
+            (double at, double pace) = (local, now.Pace);
+            _makingFor = _leaps;
+            _making = Internal.Work.Aside(() => MomentAt(at, pace));
+            if (wait) Take();
+        }
+        Moment? m = _moment;
         if (m == null) return;
-        if (Math.Abs(now.Pace - m.Pace) <= 1e-9) KeepUp(m, local);
+        // Until it is known what they are at now, they stay as they were.
+        if (_momentOf != _leaps) local = m.At;
+        else if (Math.Abs(now.Pace - m.Pace) <= 1e-9)
+        {
+            if (wait) KeepUp(m, local);
+            else LookAhead(m, local, _frame.ToLocal(eye), meters);
+        }
 
         var (ex, ey) = _frame.ToLocal(eye);
         double ax = ahead.Dot(_frame.X), ay = ahead.Dot(_frame.Y), al = Math.Sqrt(ax * ax + ay * ay);
@@ -134,7 +160,14 @@ public sealed partial class TownLife
                 Citizen c = _people[i];
                 double x, y, heading, moved;
                 Doing doing;
-                if (local >= leg.Arrive)
+                if (local >= leg.Arrive && leg.Game is { } game)
+                {
+                    double at = now.Seconds(local - game.From);
+                    (x, y, heading, doing, moved) = Playing(leg, now.Seconds(local - leg.Arrive), now.Seconds(m.Until[i] - local), at);
+                    _playing[game] = at;
+                    if (Outside(x, y)) continue;
+                }
+                else if (local >= leg.Arrive)
                 {
                     if (leg.To.Indoors) continue;
                     (x, y, heading) = (leg.To.X, leg.To.Y, leg.To.Heading);
@@ -169,14 +202,20 @@ public sealed partial class TownLife
                     (doing, moved) = (leg.Going, s);
                 }
                 to.Add(new Figure(_key | (uint)i, c.Role, c.Woman, (int)(H(i, 8) * 1e6), c.Role is Role.Guard or Role.Sergeant ? Realm : -1,
-                                  _frame.ToWorld(x, y), heading, doing, moved));
+                                  _frame.ToWorld(x, y), heading, doing, moved) { Age = c.Age });
             }
             if (!asked || !wait || pass == 1) break;
             FindWays();
             to.RemoveRange(start, to.Count - start);
         }
+        if (toys != null)
+        {
+            foreach (var (game, at) in _playing) game.Playthings(_frame, at, toys);
+            foreach (School s in _schools)
+                if (s.Forms is { } forms && !Outside(s.Ground.X, s.Ground.Y)) forms.Forms(_frame, toys);
+        }
         if (asked && !wait && Interlocked.CompareExchange(ref _routing, 1, 0) == 0)
-            Task.Run(() => { try { FindWays(); } finally { Volatile.Write(ref _routing, 0); } });
+            Internal.Work.Aside(() => { try { FindWays(); } finally { Volatile.Write(ref _routing, 0); } });
 
         bool Outside(double x, double y)
         {
@@ -186,6 +225,22 @@ public sealed partial class TownLife
             double front = dx * ax + dy * ay;
             return aside > 0 ? front <= 0 || front * front < aside * aside * d2 : front < 0 && front * front > aside * aside * d2;
         }
+    }
+
+    /// <summary>What is being played in sight just now, and for how many seconds it has gone on.</summary>
+    private readonly Dictionary<Game, double> _playing = new();
+
+    /// <summary>Somebody in a game: running to join in at first, and at the end back to where they came from.</summary>
+    private static (double X, double Y, double Heading, Doing Doing, double Moved) Playing(in Leg leg, double since, double left, double seconds)
+    {
+        // Across all of it at a run, or a few steps to the side.
+        double joining = 1.5 + 0.62 * leg.Game!.Reach;
+        var there = leg.Game.At(leg.Seat, seconds);
+        double u = Math.Min(since, left) / joining, dx = there.X - leg.To.X, dy = there.Y - leg.To.Y, far = Math.Sqrt(dx * dx + dy * dy);
+        if (u >= 1 || far < 0.4) return there;
+        double k = Geo.Smooth(0, 1, u);
+        bool leaves = left < since;
+        return (leg.To.X + dx * k, leg.To.Y + dy * k, Math.Atan2(dx, dy) + (leaves ? Math.PI : 0), there.Doing is Doing.Hoop or Doing.Gallop or Doing.Drive ? there.Doing : far > 1.5 ? Doing.Run : Doing.Walk, far * (leaves ? 1 - k : k));
     }
 
     private void FindWays()
@@ -218,7 +273,7 @@ public sealed partial class TownLife
     private Moment MomentAt(double local, double pace)
     {
         int n = _people.Count;
-        var m = new Moment { Leg = new Leg[n], Until = new double[n], Within = new (float, float, float)[n], Route = new WalkRoute?[n], OutAt = new int[n], At = local, Pace = pace };
+        var m = new Moment { Leg = new Leg[n], Until = new double[n], Within = new (float, float, float)[n], Route = new WalkRoute?[n], OutAt = new int[n], Then = new Outlook?[n], At = local, Pace = pace };
         Array.Fill(m.OutAt, -1);
         Parallel.For(0, n, new ParallelOptions { MaxDegreeOfParallelism = Math.Max(1, Environment.ProcessorCount / 2) },
                      () => new Itinerary(this), (i, _, plan) => { Look(m, i, local, plan); return plan; }, _ => { });
@@ -227,18 +282,36 @@ public sealed partial class TownLife
     }
 
     /// <summary>What somebody is at, from their plan for the day.</summary>
-    private void Look(Moment m, int i, double local, Itinerary plan)
+    private void Look(Moment m, int i, double local, Itinerary plan) => Turn(m, i, OutlookOf(i, local, m.Pace, plan));
+
+    private static void Turn(Moment m, int i, Outlook to) => (m.Leg[i], m.Until[i], m.Within[i], m.Route[i]) = (to.Leg, to.Until, to.Within, to.Route);
+
+    private Outlook OutlookOf(int i, double local, double pace, Itinerary plan)
     {
         int day = DayAt(local);
-        PlanDay(_people[i], day, m.Pace, plan);
-        int at = 0;
-        while (at + 1 < plan.Legs.Count && plan.Legs[at + 1].Depart <= local) at++;
-        Leg leg = m.Leg[i] = plan.Legs[at];
+        PlanDay(_people[i], day, pace, plan);
+        var (leg, until) = Stretch(plan, day, local);
         double dx = leg.To.X - leg.From.X, dy = leg.To.Y - leg.From.Y;
         // Streets go round about, and so may they.
-        m.Within[i] = ((float)(leg.From.X + dx / 2), (float)(leg.From.Y + dy / 2), (float)(Math.Sqrt(dx * dx + dy * dy) * 0.85 + 3));
-        m.Until[i] = at + 1 < plan.Legs.Count ? plan.Legs[at + 1].Depart : day * 24.0 + Dawn + 24;
-        m.Route[i] = null;
+        return new Outlook(local, leg, until, ((float)(leg.From.X + dx / 2), (float)(leg.From.Y + dy / 2),
+                                               (float)(Math.Sqrt(dx * dx + dy * dy) * 0.85 + 3 + (leg.Game == null ? 0 : 2 * leg.Game.Reach))), null);
+    }
+
+    /// <summary>
+    /// What somebody is at and until when, as far as it shows: that a baker has gone from sifting to kneading behind
+    /// a door is for the card to tell, and nothing to plan the day afresh for.
+    /// </summary>
+    private static (Leg Leg, double Until) Stretch(Itinerary plan, int day, double local)
+    {
+        List<Leg> legs = plan.Legs;
+        int from = 0;
+        while (from + 1 < legs.Count && legs[from + 1].Depart <= local) from++;
+        int to = from;
+        while (from > 0 && Same(legs[from - 1], legs[from])) from--;
+        while (to + 1 < legs.Count && Same(legs[to], legs[to + 1])) to++;
+        return (legs[from], to + 1 < legs.Count ? legs[to + 1].Depart : day * 24.0 + Dawn + 24);
+
+        static bool Same(in Leg a, in Leg b) => ReferenceEquals(a.To, b.To) && ReferenceEquals(b.From, b.To) && (a.To.Indoors || a.Then == b.Then && ReferenceEquals(a.Game, b.Game) && a.Seat == b.Seat);
     }
 
     /// <summary>Puts somebody on or off the list of those about, and down for their next change.</summary>
@@ -275,6 +348,62 @@ public sealed partial class TownLife
         m.At = Math.Max(m.At, local);
     }
 
+    private readonly ConcurrentQueue<(Moment M, int Who, double When, bool Near)> _coming = new();
+    private int _foreseeing;
+    private long _foresaw;
+
+    /// <summary>
+    /// Keeps up without ever planning anybody's day here: what they will do next is worked out by others some seconds
+    /// before they do it, and the way there with it. When the bells ring that is hundreds of people at once, and it
+    /// used to be felt. Whoever nobody has got round to yet goes on as before for a moment.
+    /// </summary>
+    private void LookAhead(Moment m, double local, (double X, double Y) eye, double meters)
+    {
+        double soon = 2.5 * m.Pace;
+        while (m.Next.TryPeek(out int i, out double when) && when <= local + soon)
+        {
+            m.Next.Dequeue();
+            m.Soon.Enqueue(i, when);
+            m.Then[i] = null;
+            if (m.Until[i] > when) continue;
+            var (x, y, radius) = m.Within[i];
+            double dx = x - eye.X, dy = y - eye.Y, near = meters + radius;
+            _coming.Enqueue((m, i, when, dx * dx + dy * dy < near * near));
+        }
+        // A few at a time: there are seconds left.
+        if (!_coming.IsEmpty && Environment.TickCount64 - _foresaw > 300 && Interlocked.CompareExchange(ref _foreseeing, 1, 0) == 0)
+        {
+            _foresaw = Environment.TickCount64;
+            Internal.Work.Aside(() => { try { Foresee(); } finally { Volatile.Write(ref _foreseeing, 0); } });
+        }
+
+        while (m.Soon.TryPeek(out int i, out double when) && when <= local)
+        {
+            if (m.Until[i] <= when)
+            {
+                if (Volatile.Read(ref m.Then[i]) is not { } then) break;
+                Turn(m, i, then);
+            }
+            m.Soon.Dequeue();
+            Note(m, i, local);
+        }
+        m.At = Math.Max(m.At, local);
+    }
+
+    private void Foresee()
+    {
+        var wanted = new List<(Moment M, int Who, double When, bool Near)>();
+        while (_coming.TryDequeue(out var ask)) wanted.Add(ask);
+        Parallel.ForEach(wanted, new ParallelOptions { MaxDegreeOfParallelism = 4 }, () => new Itinerary(this), (w, _, plan) =>
+        {
+            // A breath later, so that it is what begins then and not what ends.
+            Outlook then = OutlookOf(w.Who, w.When + 1e-7, w.M.Pace, plan);
+            if (w.Near && then.Leg.Arrive > w.When) then = then with { Route = RouteOf(then.Leg.From, then.Leg.To) };
+            Volatile.Write(ref w.M.Then[w.Who], then);
+            return plan;
+        }, _ => { });
+    }
+
     /// <summary>How many there are, and how many of them are out of doors just now.</summary>
     public (int All, int Out) Count => (_people.Count, _moment?.Out.Count ?? 0);
 
@@ -284,7 +413,10 @@ public sealed partial class TownLife
         if (!Knows(who)) return null;
         int i = (int)(who & 0xFFFFFF);
         double local = Local(now);
-        Leg leg = LegAt(_people[i], local, now.Pace);
+        int day = DayAt(local);
+        var plan = new Itinerary(this);
+        PlanDay(_people[i], day, now.Pace, plan);
+        var (leg, until) = Stretch(plan, day, local);
         var (x, y, heading) = (leg.To.X, leg.To.Y, leg.To.Heading);
         double moved = now.Seconds(local - leg.Arrive);
         Doing doing = leg.Then;
@@ -295,14 +427,13 @@ public sealed partial class TownLife
             (x, y, heading) = route.At(moved, leg.Lane);
             doing = leg.Going;
         }
+        else if (leg.Game is { } game) (x, y, heading, doing, moved) = Playing(leg, moved, now.Seconds(until - local), now.Seconds(local - game.From));
         Citizen c = _people[i];
-        return new Figure(who, c.Role, c.Woman, (int)(H(i, 8) * 1e6), c.Role is Role.Guard or Role.Sergeant ? Realm : -1, _frame.ToWorld(x, y), heading, doing, moved);
+        return new Figure(who, c.Role, c.Woman, (int)(H(i, 8) * 1e6), c.Role is Role.Guard or Role.Sergeant ? Realm : -1, _frame.ToWorld(x, y), heading, doing, moved) { Age = c.Age };
     }
 
-    private Leg LegAt(Citizen c, double local, double pace)
+    private static Leg LegAt(Itinerary plan, double local)
     {
-        var plan = new Itinerary(this);
-        PlanDay(c, DayAt(local), pace, plan);
         int at = 0;
         while (at + 1 < plan.Legs.Count && plan.Legs[at + 1].Depart <= local) at++;
         return plan.Legs[at];

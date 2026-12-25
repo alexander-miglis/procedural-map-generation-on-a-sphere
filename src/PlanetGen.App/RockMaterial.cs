@@ -163,7 +163,7 @@ public sealed class RockMaterial : IDisposable
     /// </summary>
     private static byte[] Decode(string path, out int size)
     {
-        using SKCodec codec = SKCodec.Create(path) ?? throw new InvalidDataException(Path.GetFileName(path));
+        using SKCodec codec = PictureFile.Open(path) ?? throw new InvalidDataException(Path.GetFileName(path));
         var info = new SKImageInfo(codec.Info.Width, codec.Info.Height, SKColorType.Rgba8888, SKAlphaType.Opaque);
         if (info.Width != info.Height) throw new InvalidDataException(Path.GetFileName(path) + " is not square");
         SKCodecResult result = codec.GetPixels(info, out byte[] pixels);

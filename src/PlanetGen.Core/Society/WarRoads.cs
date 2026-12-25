@@ -137,8 +137,8 @@ internal sealed class WarRoad
         {
             double rank = b.What switch
             {
-                Structure.Keep => 6, Structure.Guildhall => 4, Structure.Inn => 3.5, Structure.Warehouse => 3, Structure.MerchantHouse => 2.4,
-                Structure.TownHouse or Structure.PlasterHouse or Structure.Longhouse or Structure.TerracedHouse => 1.6, Structure.Cottage => 1, _ => 0
+                Structure.Keep => 6, Structure.Guildhall => 4, Structure.Inn => 3.5, Structure.Warehouse or Structure.Granary => 3, Structure.Brewery => 2.8, Structure.Cottage or Structure.Farmhouse => 1,
+                _ => b.What.IsRich() ? 2.4 : b.What.IsHouse() ? 1.6 : 0
             };
             if (rank == 0) continue;
             P2 middle = _map.Local(b.At);

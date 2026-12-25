@@ -13,6 +13,7 @@ public sealed partial class MainForm
     private readonly Panel _card = new() { Visible = false, BackColor = Color.FromArgb(24, 26, 34), Padding = new Padding(12, 10, 12, 10), Location = new Point(14, 14), Size = new Size(372, 300) };
     private readonly Label _cardTitle = new() { ForeColor = Color.FromArgb(240, 226, 192), Font = new Font("Segoe UI Semibold", 11f), AutoSize = true, MaximumSize = new Size(348, 0), Dock = DockStyle.Top };
     private readonly Label _cardText = new() { ForeColor = Color.FromArgb(206, 212, 224), Font = new Font("Segoe UI", 8.75f), AutoSize = true, MaximumSize = new Size(348, 0), Dock = DockStyle.Top, Padding = new Padding(0, 6, 0, 4) };
+    private readonly DayList _cardDay = new() { Visible = false, Font = new Font("Segoe UI", 8.75f), Dock = DockStyle.Top, Height = 236 };
     private readonly Button _cardFollow = new() { Text = "Follow", Width = 84, Height = 26, FlatStyle = FlatStyle.Flat, ForeColor = Color.FromArgb(226, 230, 240), BackColor = Color.FromArgb(52, 56, 70) };
     private readonly Button _cardClose = new() { Text = "Close", Width = 84, Height = 26, FlatStyle = FlatStyle.Flat, ForeColor = Color.FromArgb(226, 230, 240), BackColor = Color.FromArgb(52, 56, 70) };
 
@@ -29,6 +30,13 @@ public sealed partial class MainForm
     private IReadOnlyList<Tiding> _marches = [];
     private DateTime _cried;
 
+    /// <summary>What the picture is still waiting for, in its corner.</summary>
+    private readonly Label _planning = new()
+    {
+        Visible = false, AutoSize = true, Location = new Point(12, 12), Padding = new Padding(10, 6, 10, 6),
+        BackColor = Color.FromArgb(24, 26, 34), ForeColor = Color.FromArgb(214, 220, 232), Font = new Font("Segoe UI", 9f)
+    };
+
     /// <summary>A line of the town crier's.</summary>
     /// <param name="Look">What there is to look at from <paramref name="At"/>, or nothing for whatever is there.</param>
     private sealed record Tiding(double Hours, Vec3 At, string Text, Vec3? Look = null, bool Battle = false);
@@ -43,11 +51,15 @@ public sealed partial class MainForm
         buttons.Controls.Add(_cardClose);
         // Docked to the top, the last one added is uppermost.
         _card.Controls.Add(buttons);
+        _card.Controls.Add(_cardDay);
+        _cardDay.Click += (_, _) => { _cardDay.ClearSelected(); _canvas.Focus(); };
         _card.Controls.Add(_cardText);
         _card.Controls.Add(_cardTitle);
         _cardFollow.Click += (_, _) => { _following = !_following; _followedAt = double.NaN; _cardAt = default; RefreshCard(); _canvas.Focus(); };
         _cardClose.Click += (_, _) => { CloseCard(); _canvas.Focus(); };
         host.Controls.Add(_card);
+        host.Controls.Add(_planning);
+        _planning.BringToFront();
         _card.BringToFront();
     }
 
@@ -73,6 +85,7 @@ public sealed partial class MainForm
         double x = 2.0 * at.X / _canvas.Width - 1, y = 1 - 2.0 * at.Y / _canvas.Height;
         if (_glTerrain.Point(x, y) is not { } met) { if (!_following) CloseCard(); return; }
         if (met.Person is { } who) Meet(who.Who);
+        else if (met.Animal is { } animal) ShowAnimal(animal);
         else
         {
             CloseCard();
@@ -98,12 +111,17 @@ public sealed partial class MainForm
         Meet(near[Random.Shared.Next(near.Count)].Who);
     }
 
-    private void Say(string title, string text, bool person = false)
+    private void Say(string title, string text, bool person = false, IReadOnlyList<(string Hour, string What)>? day = null, int at = 0)
     {
-        (_cardTitle.Text, _cardText.Text) = (title, text);
+        if (_cardTitle.Text != title) _cardTitle.Text = title;
+        if (_cardText.Text != text) _cardText.Text = text;
+        if (day != null) _cardDay.Tell(day, at);
         _cardFollow.Visible = person;
         _cardFollow.Text = _following ? "Let go" : "Follow";
-        _card.Height = _cardTitle.Height + _cardText.Height + 64;
+        int words = _cardTitle.Height + _cardText.Height + LogicalToDeviceUnits(54);
+        if (day != null) _cardDay.Height = Math.Min(_cardDay.Whole, Math.Clamp(_canvas.Height - words - 40, LogicalToDeviceUnits(80), LogicalToDeviceUnits(260)));
+        _cardDay.Visible = day != null;
+        _card.Height = words + (day != null ? _cardDay.Height : 0);
         _card.Visible = true;
     }
 
@@ -120,10 +138,10 @@ public sealed partial class MainForm
         double Since(double h) => (h + 21) % 24;
         int at = p.Today.Count - 1;
         while (at > 0 && Since(p.Today[at].Hour) > Since(hour) + 0.01) at--;
-        var day = p.Today.Select((d, i) => $"{(i == at ? "▸" : "   ")} {Clock(d.Hour)}  {d.What}").Skip(Math.Max(0, at - 3)).Take(11);
-        string trade = p.Role is Role.Child ? "" : ", " + p.Trade;
+        var day = p.Today.Select(d => (Clock(d.Hour), Capital(d.What))).ToList();
+        string trade = p.Trade is "child" ? "" : ", " + p.Trade;
         Say($"{p.Name}, {p.Age}{trade}",
-            $"{Capital(p.Now)}.\n\n{Capital(p.Nature)}. {Capital(p.Home)}.\nFamily: {p.Kin}.\n{Capital(p.Week)}.\n\nToday\n{string.Join("\n", day)}", true);
+            $"{Capital(p.Now)}.\n\n{Capital(p.Nature)}. {Capital(p.Home)}.\nFamily: {p.Kin}.\n{Capital(p.Week)}.\n\nToday, {day.Count} things to do", true, day, at);
     }
 
     private void ShowSoldier(PeopleScene about, Soldier s)
@@ -182,6 +200,7 @@ public sealed partial class MainForm
         if (double.IsNaN(_followedAt)) { _renderOptions.HeadingDegrees = f.Heading * 180 / Math.PI + 14; _renderOptions.PitchDegrees = -8; }
         _followedAt = Now.Hours;
         Vec3 at = Geo.Offset(f.At, _renderOptions.HeadingDegrees * Math.PI / 180 + Math.PI, back);
+        _camera.Halt();
         (_renderOptions.CameraLatitude, _renderOptions.CameraLongitude) = (at.Latitude * 180 / Math.PI, at.Longitude * 180 / Math.PI);
     }
 
@@ -267,6 +286,7 @@ public sealed partial class MainForm
         Vec3.TangentFrame(from, out Vec3 east, out Vec3 north);
         Vec3 way = look - from;
         (_renderOptions.CameraLatitude, _renderOptions.CameraLongitude) = (from.Latitude * 180 / Math.PI, from.Longitude * 180 / Math.PI);
+        _renderOptions.DiveMeters = 0;
         (_renderOptions.HeadingDegrees, _renderOptions.PitchDegrees, _renderOptions.EyeHeightMeters) = (Math.Atan2(way.Dot(east), way.Dot(north)) * 180 / Math.PI, n.Look == null ? -18 : -9, n.Look == null ? 6.5 : n.Battle ? 4.5 : 8);
         _renderOptions.WindClock(n.Hours - Now.Hours - 25 * Now.Pace);
         _panel.RefreshAll();

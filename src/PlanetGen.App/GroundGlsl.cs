@@ -184,6 +184,8 @@ internal static class GroundGlsl
             vec2 way = textureLod(wayMap, vec3(uv, float(lvl)), 0.0).rg;
             if (way.x > 0.01) {
                 float ragged = clamp(way.x * 1.35 - 0.35 * (1.0 - way.x) * (1.0 + 1.6 * patchy), 0.0, 1.0);
+                // A street over a paved square has no verges.
+                ragged *= mix(1.0, smoothstep(0.25, 0.75, way.y), laidOn.z);
                 vec3 worn = mix(COVER[14], COVER[17], smoothstep(0.05, 0.6, patchy + 0.2 * broad)) * (1.0 + 0.30 * grain + 0.10 * patchy);
                 vec3 paved = vec3(0.47, 0.425, 0.365) * paving(m, strip, wide, vec2(0.21, 0.17), 1.0, 0.45);
                 paved = mix(paved, COVER[14] * 0.85, 0.65 * smoothstep(0.08, 0.5, wear)) * (1.0 + 0.32 * wear + 0.15 * patchy);

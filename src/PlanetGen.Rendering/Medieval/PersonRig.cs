@@ -244,7 +244,7 @@ internal sealed class PersonRig
     }
 
     /// <summary>Those doings that are written down pose by pose; the others can be asked for at any moment.</summary>
-    private static bool InSteps(Doing d) => d is Doing.Hammer or Doing.Drink or Doing.Fight or Doing.Shoot or Doing.Shove or Doing.Cower or Doing.Fall or Doing.Dead;
+    private static bool InSteps(Doing d) => d is Doing.Hammer or Doing.Drink or Doing.Fight or Doing.Shoot or Doing.Shove or Doing.Cower or Doing.Fall or Doing.Dead or Doing.Fence or Doing.Kick;
 
     /// <param name="steps">Kept by the caller for as long as dress and doing stay the same.</param>
     /// <param name="phase">0 to 1 for the round.</param>
@@ -380,6 +380,8 @@ internal sealed class PersonRig
     internal struct Life
     {
         public float Blink, GazeAcross, GazeUp, HeadAcross, HeadUp, HeadTilt, Jaw, Breath;
+        /// <summary>The head beside that of the body as it was made; nothing for the same.</summary>
+        public float HeadSize;
     }
 
     /// <summary>What a hand is closed round.</summary>
@@ -425,6 +427,20 @@ internal sealed class PersonRig
         // Both upper lids turn about the line through both eyes, and go along with where these look.
         Vector3 eyes = (J(_eye[0]) + J(_eye[1])) / 2;
         to[_lids] = About(eyes, Matrix4x4.CreateRotationX(life.Blink * 0.62f - life.GazeUp * 0.45f) * Turn(head), Vector3.Transform(eyes, head));
+
+        if (life.HeadSize > 0)
+        {
+            // Children's heads are ahead of the rest of them. Everything on it grows from where it sits on the neck.
+            Vector3 seat = J(_head);
+            var grow = Matrix4x4.CreateScale(life.HeadSize);
+            foreach (int b in (ReadOnlySpan<int>)[_head, _jaw, _lids, _eye[0], _eye[1]])
+            {
+                Vector3 pivot = b == _lids ? eyes : J(b);
+                Matrix4x4 m = Turn(to[b]);
+                m.Translation = Vector3.Transform(seat + (pivot - seat) * life.HeadSize, head);
+                to[b] = Matrix4x4.CreateTranslation(-pivot) * grow * m;
+            }
+        }
 
         for (int i = 0; i < 2; i++) Leg(rest, s, i, ankle[i], up[i], toe[i], hips, to);
         for (int i = 0; i < 2; i++) Arm(rest, s, i, lower, holds[i], chest, to);

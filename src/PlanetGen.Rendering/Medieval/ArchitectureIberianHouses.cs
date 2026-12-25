@@ -14,6 +14,15 @@ public static partial class Architecture
     /// <param name="Bands">Field stone between courses of brick, the way of the Mudejar masons.</param>
     private readonly record struct IberianSkin(KitMaterial Wall, uint Tint, uint Skirt, KitMaterial Dress, uint Frame, bool Bands)
     {
+        /// <summary>Colour of the timbers of a framed wall; 0 for a wall without any.</summary>
+        public uint Studs { get; init; }
+        /// <summary>Rammed between boards: the holes of the scaffolding show.</summary>
+        public bool Earth { get; init; }
+        /// <summary>Dressed stones up the corners.</summary>
+        public bool Quoins { get; init; }
+        /// <summary>What shows where the plaster has come off.</summary>
+        public KitMaterial Core { get; init; } = KitMaterial.Rubble;
+
         /// <param name="style">0 whitewash, 1 rubble and brick, 2 coloured limewash, 3 golden blocks.</param>
         public static IberianSkin Of(int style, Rng rng)
         {
@@ -29,7 +38,7 @@ public static partial class Architecture
             };
         }
 
-        public Opening Glass(float x, float y, float w, float h, Head head = Head.Flat) => new(x, y, w, h, head) { FrameMaterial = Dress, FrameTint = Frame, Frame = 0.13f, Depth = 0.22f, Uprights = 1, Levels = h > 1.6f ? 2 : 1 };
+        public Opening Glass(float x, float y, float w, float h, Head head = Head.Flat) => new(x, y, w, h, head) { FrameMaterial = Dress, FrameTint = Frame, Frame = Studs != 0 ? 0.115f : 0.13f, Depth = 0.22f, Uprights = 1, Levels = h > 1.6f ? 2 : 1 };
 
         /// <summary>A window towards the street. It stays, as a dark patch, on the far model: a street of blank walls reads as a row of boxes. Where a gallery or a porch already breaks the wall it need not be kept.</summary>
         public Opening Street(float x, float y, float w, float h, bool kept = true) => Glass(x, y, w, h) with { Landmark = kept };
@@ -68,7 +77,8 @@ public static partial class Architecture
     }
 
     /// <summary>The painted or dressed frames of windows and doors at the middle distance, where the toolbox leaves them out: here half the colour of a street is in them.</summary>
-    private static void IberianSurrounds(Mason m, in Facade f, List<Opening> openings)
+    /// <param name="half">Where the wall ends. What is close to a corner is seen from behind and gets a cheek there.</param>
+    private static void IberianSurrounds(Mason m, in Facade f, List<Opening> openings, float half = 0)
     {
         if (!m.Middle) return;
         foreach (Opening o in openings)
@@ -79,6 +89,14 @@ public static partial class Architecture
             var patch = new Vector3[rim.Length];
             for (int i = 0; i < rim.Length; i++) patch[i] = f.At(rim[i], 0.014f);
             m.Poly(o.FrameMaterial, o.FrameTint, patch);
+            float reach = o.W * (o.Shutters != 0 ? 1 : 0.5f), top = o.Head == Head.Flat ? o.Top : o.Spring;
+            foreach (int s in (ReadOnlySpan<int>)[-1, 1])
+            {
+                float x = o.X + s * reach;
+                if (half - s * x > 1.2f) continue;
+                Vector3 a = f.At(x, o.Y), b = f.At(x, o.Y, 0.034f), c = f.At(x, top, 0.034f), d = f.At(x, top);
+                if (s < 0) m.Quad(o.FrameMaterial, o.FrameTint, a, b, c, d); else m.Quad(o.FrameMaterial, o.FrameTint, b, a, d, c);
+            }
         }
     }
 
@@ -98,12 +116,13 @@ public static partial class Architecture
     }
 
     /// <summary>The inside of a breastwork round a flat roof, and the tiled floor between. The outside belongs to the walls.</summary>
-    private static void IberianDeck(Mason m, float x0, float x1, float z0, float z1, float floor, float top, float thick, KitMaterial wall, uint tint, uint cap)
+    private static void IberianDeck(Mason m, float x0, float x1, float z0, float z1, float floor, float top, float thick, KitMaterial wall, uint tint, uint cap, KitMaterial paving = KitMaterial.Brick, uint paved = 0)
     {
+        if (paved == 0) paved = Rgb(1, 0.92f, 0.82f);
         if (m.Far)
         {
             // From afar the breastwork is a step in the outline and no more.
-            m.Quad(KitMaterial.Brick, Rgb(1, 0.92f, 0.82f), new(x0, top, z1), new(x1, top, z1), new(x1, top, z0), new(x0, top, z0));
+            m.Quad(paving, paved, new(x0, top, z1), new(x1, top, z1), new(x1, top, z0), new(x0, top, z0));
             return;
         }
         Vector4 o = new(x0, z0, x1, z1), i = o + new Vector4(1, 1, -1, -1) * thick;
@@ -113,7 +132,7 @@ public static partial class Architecture
             m.Quad(wall, cap, At(o, k, top), At(o, k + 1, top), At(i, k + 1, top), At(i, k, top));
             m.Quad(wall, Times(tint, 0.94f), At(i, k + 1, floor), At(i, k, floor), At(i, k, top), At(i, k + 1, top));
         }
-        m.Quad(KitMaterial.Brick, Rgb(1, 0.92f, 0.82f), At(i, 0, floor), At(i, 1, floor), At(i, 2, floor), At(i, 3, floor));
+        m.Quad(paving, paved, At(i, 0, floor), At(i, 1, floor), At(i, 2, floor), At(i, 3, floor));
     }
 
     /// <summary>
@@ -124,12 +143,15 @@ public static partial class Architecture
     private static void IberianSolana(Mason m, in Facade f, float half, float y, float h, float deep, int bays, bool arches, KitMaterial wall, uint tint, uint oak, in IberianOrder o)
     {
         const float rail = 0.85f, thick = 0.3f;
-        if (m.Far) bays = 1;
         m.Anchor("window", f.At(0, y + (rail + h) / 2, 0.02f), f.Out);
         float foot = y + rail, top = y + h, cheek = arches ? 0.36f : 0.02f;
-        if (arches || m.Far)
-            IberianArcade(m, f, -half + cheek, half - cheek, foot, foot + (h - rail) * 0.42f, top, bays, thick, o with { Wall = wall, Tint = tint, Band = 0, Shaft = 0.085f, Plain = true, Steps = (1, 2) }, cheek);
-        if (m.Far) return;
+        if (m.Far)
+        {
+            m.Quad(wall, tint, f.At(-half, foot), f.At(half, foot), f.At(half, top), f.At(-half, top));
+            m.Quad(KitMaterial.Plaster, Rgb(0.34f, 0.27f, 0.22f), f.At(-half * 0.92f, foot + 0.05f, 0.04f), f.At(half * 0.92f, foot + 0.05f, 0.04f), f.At(half * 0.92f, top - 0.25f, 0.04f), f.At(-half * 0.92f, top - 0.25f, 0.04f));
+            return;
+        }
+        if (arches) IberianArcade(m, f, -half + cheek, half - cheek, foot, foot + (h - rail) * 0.42f, top, bays, thick, o with { Wall = wall, Tint = tint, Band = 0, Shaft = 0.085f, Plain = true, Steps = (1, 2) }, cheek);
         Facade rear = new(f.At(0, 0, -deep), f.Right);
         uint dim = Times(tint, 0.88f);
         m.Quad(wall, dim, rear.At(-half, y), rear.At(half, y), rear.At(half, top), rear.At(-half, top));
@@ -145,6 +167,8 @@ public static partial class Architecture
             m.Quad(KitMaterial.Planks, Times(oak, 0.8f), rear.At(x - 0.45f, y + 0.03f, 0.03f), rear.At(x + 0.45f, y + 0.03f, 0.03f), rear.At(x + 0.45f, y + Math.Min(1.95f, h - 0.15f), 0.03f), rear.At(x - 0.45f, y + Math.Min(1.95f, h - 0.15f), 0.03f));
         }
         if (arches) return;
+        // The ends of the side walls, between their outer and their inner face.
+        foreach (int s in (ReadOnlySpan<int>)[-1, 1]) m.Quad(KitMaterial.Timber, oak, f.At(s * (half - 0.02f) - 0.02f, foot), f.At(s * (half - 0.02f) + 0.02f, foot), f.At(s * (half - 0.02f) + 0.02f, top), f.At(s * (half - 0.02f) - 0.02f, top));
         for (int i = 0; i <= bays; i++)
         {
             float x = -half + 0.12f + (2 * half - 0.24f) * i / bays;
@@ -161,6 +185,13 @@ public static partial class Architecture
     {
         const float t = 0.3f;
         KitMaterial wall = skin.Wall;
+        if (m.Far)
+        {
+            // From a hill a low block does, with a dark lid for what lies in the shade of its walls.
+            m.Box(wall, skin.Tint, new(-hw, 0, z0), new(hw, h, z1), Sides.Bottom | Sides.Front | Sides.Top);
+            m.Quad(KitMaterial.Brick, Rgb(0.7f, 0.64f, 0.56f), new(-hw, h, z1), new(hw, h, z1), new(hw, h, z0), new(-hw, h, z0));
+            return;
+        }
         uint tint = skin.Tint, dim = Times(tint, 0.92f);
         float deep = z1 - z0;
         foreach (int s in (ReadOnlySpan<int>)[1, 2, 3])
@@ -173,7 +204,6 @@ public static partial class Architecture
             m.Quad(KitMaterial.RoofTile, clay, f.At(-half, h), f.At(half, h), f.At(a, h, -t), f.At(-b, h, -t), f.Out);
         }
         m.Quad(KitMaterial.Brick, Rgb(1, 0.92f, 0.82f), new(-hw + t, 0.04f, z1), new(hw - t, 0.04f, z1), new(hw - t, 0.04f, z0 + t), new(-hw + t, 0.04f, z0 + t));
-        if (m.Far) return;
         float zc = (z0 + z1) / 2;
         if (kind == 0) IberianTree(m, hw * 0.35f, zc, 0.03f, 3.0f);
         else if (kind == 1)
@@ -216,237 +246,13 @@ public static partial class Architecture
     // ---- In town ----------------------------------------------------------------------------------
 
     /// <summary>
-    /// A town house: white, ochre or in bands of stone and brick, two or three low floors under a flat
-    /// pitched roof whose eaves run along the street. Behind barred windows below it opens in balconies
-    /// above; some have a gallery under the eaves, some a terrace instead of a roof, some a yard.
-    /// </summary>
-    /// <param name="row">Its side walls are blank, stand at exactly half the width, and nothing reaches past them.</param>
-    private static KitMesh IberianHouse(string name, int seed, int lod, float w, float d, bool row)
-    {
-        var rng = new Rng(seed);
-        var m = new Mason(name, seed, lod);
-        // Dealt out rather than drawn, so that any dozen houses in a row have some of everything.
-        int turn = (seed & 0x7fffffff) % 12, style = "001020300210"[turn] - '0', crest = "012001020010"[(turn * 5 + 3) % 12] - '0';
-        IberianSkin skin = IberianSkin.Of(style, rng);
-        uint clay = IberianClay(rng), oak = Oak(rng), paint = Choose(rng, [Rgb(0.36f, 0.52f, 0.66f), Rgb(0.42f, 0.56f, 0.40f), Rgb(0.62f, 0.34f, 0.26f), Rgb(0.80f, 0.62f, 0.44f), Rgb(0.70f, 0.52f, 0.38f)]);
-        bool terrace = crest == 2, loft = crest == 1, yard = Chance(rng, 0.42f), arches = Chance(rng, 0.5f), iron = Chance(rng, 0.6f);
-        int floors = Chance(rng, loft ? 0.2f : 0.5f) ? 3 : 2, hang = rng.NextInt(4), kind = rng.NextInt(3), gate = rng.NextInt(3);
-        float ground = Draw(rng, 3.0f, 3.5f), upper = Draw(rng, 2.65f, 2.95f), side = Chance(rng, 0.5f) ? 1 : -1, slope = Draw(rng, 0.32f, 0.40f);
-
-        float hw = row ? w / 2 : w / 2 - 0.1f, z1 = d / 2 - 0.35f, z0 = -d / 2 + 0.25f, zb = yard ? z0 + 3.2f : z0, deep = z1 - zb, zc = (z0 + z1) / 2 + (zb - z0) / 2;
-        float attic = ground + upper * (floors - 1), top = terrace ? attic + 1.2f : attic + (loft ? 2.15f : 0.35f), rise = deep / 2 * slope;
-        var arch = new IberianOrder(IberianHead.Round, skin.Wall, skin.Tint, skin.Frame, skin.Frame);
-        var bands = new List<float>();
-        for (int k = 1; k < floors; k++) { bands.Add(ground + upper * (k - 1) - 0.30f); if (k > 1 || hang == 3) bands.Add(ground + upper * (k - 1) + 0.55f); }
-        bands.Add(attic - 0.28f);
-
-        // Nothing goes round the corner where the neighbour's wall begins.
-        float reach = row ? 0.008f : 0;
-
-        // ---- Towards the street.
-        Facade front = Facade.Around(0, -hw, hw, zb, z1);
-        float dx = side * (hw - 1.2f), wx = -side * hw * 0.42f;
-        var portal = new IberianPortal(dx, 0, 1.2f, 2.35f, Fill.Door, arch with { Head = IberianHead.Horseshoe, A = White, B = Rgb(0.78f, 0.38f, 0.28f), Band = 0.24f }) { Margin = 0.14f, Alfiz = 0.12f, Frame = skin.Frame, FieldTint = Rgb(1, 0.93f, 0.80f), Leaf = paint };
-        bool moorish = gate == 0 && style != 3;
-        var cut = new List<Opening>();
-        Opening door = skin.Door(dx, 1.2f, 2.3f, gate == 1 ? Head.Flat : Head.Round, paint) with { FrameMaterial = style == 1 ? KitMaterial.Brick : KitMaterial.Ashlar, FrameTint = style == 1 ? skin.Frame : Rgb(1, 0.92f, 0.76f), Frame = 0.3f };
-        if (moorish) { if (m.Near) cut.Add(portal.Hole); } else cut.Add(door);
-        // The far model has triangles for only so many of them beside a tiled gate or a breastwork.
-        bool kept = !loft && !(moorish && terrace);
-        Opening bars = skin.Street(wx, 1.15f, 1.0f, 1.25f, kept && !moorish && !(terrace && floors > 2));
-        cut.Add(bars);
-        for (int k = 1; k < floors; k++)
-        {
-            float y = ground + upper * (k - 1);
-            foreach (int b in (ReadOnlySpan<int>)[-1, 1])
-                cut.Add(k == 1 && (hang < 2 || (hang == 2 && b == side)) ? skin.Street(b * hw * 0.48f, y + 0.04f, 0.95f, 2.05f, kept) : skin.Street(b * hw * 0.48f, y + 0.95f, 0.8f, 1.1f, kept && !(moorish && k > 1)) with { Sill = true });
-        }
-        m.Wall(front, 2 * hw, loft ? attic + 0.85f : top, cut, skin.Wall, skin.Tint, !loft && !terrace);
-        IberianSurrounds(m, front, cut);
-        if (moorish) IberianGate(m, front, portal);
-        IberianGrille(m, front, bars.X, bars.Y - 0.05f, bars.W + 0.12f, bars.H + 0.1f);
-        IberianSkirting(m, front, hw - reach, 0.85f, skin, bands.ToArray(), dx, moorish ? portal.Half : 0.92f, row);
-        uint rail = iron ? Rgb(0.62f, 0.58f, 0.56f) : oak;
-        if (hang == 0) IberianBalcony(m, front, -hw + 0.35f, hw - 0.35f, ground + 0.02f, 0.75f, iron ? skin.Frame : oak, rail, iron);
-        else if (hang < 3) foreach (int b in (ReadOnlySpan<int>)[-1, 1]) if (hang == 1 || b == side) IberianBalcony(m, front, b * hw * 0.48f - 0.78f, b * hw * 0.48f + 0.78f, ground + 0.02f, 0.62f, iron ? skin.Frame : oak, rail, iron);
-        if (loft) IberianSolana(m, front, hw, attic, top - attic, 1.7f, arches ? 5 : 3, arches, skin.Wall, skin.Tint, oak, arch);
-
-        // ---- The other sides.
-        foreach (int s in (ReadOnlySpan<int>)[1, 2, 3])
-        {
-            Facade f = Facade.Around(s, -hw, hw, zb, z1);
-            float wide = s == 2 ? 2 * hw : deep;
-            var holes = new List<Opening>();
-            for (int k = 0; k < floors; k++)
-            {
-                float y = k == 0 ? 0 : ground + upper * (k - 1);
-                if (s == 2)
-                {
-                    if (k == 0) holes.Add(skin.Door(-side * hw * 0.45f, 1.0f, 2.05f, Head.Flat, paint) with { Frame = 0.14f });
-                    else holes.Add(skin.Glass(-hw * 0.45f, y + 0.95f, 0.75f, 1.0f));
-                    holes.Add(skin.Glass(k == 0 ? side * hw * 0.45f : hw * 0.45f, y + 1.0f, 0.75f, 1.0f));
-                }
-                else if (!row) holes.Add(skin.Glass(deep * (k % 2 == 0 ? 0.2f : -0.16f), y + 1.05f, 0.65f, 0.95f));
-            }
-            if (s == 2 || terrace || m.Far) m.Wall(f, wide, top, holes, skin.Wall, skin.Tint, s == 2 && !terrace);
-            else m.Gable(f, wide, top, rise, holes, skin.Wall, skin.Tint);
-            IberianSurrounds(m, f, holes);
-            if (!row || s == 2) IberianSkirting(m, f, wide / 2 - reach, 0.85f, skin, bands.ToArray(), s == 2 ? -side * hw * 0.45f : 0, s == 2 ? 0.66f : 0, row && !yard);
-            if (style == 3 && !row) IberianQuoins(m, f, s, wide / 2, loft ? attic + 0.7f : top - 0.1f, skin.Frame, s == 1 ? 0 : 99, s == 3 ? 0 : 99);
-        }
-        if (style == 3 && !row) IberianQuoins(m, front, 0, hw, loft ? attic + 0.7f : top - 0.1f, skin.Frame, 0, 0);
-
-        // ---- What keeps the rain off, or lets the evening in.
-        uint lime = skin.Wall == KitMaterial.Plaster ? skin.Tint : Rgb(1, 0.96f, 0.88f);
-        if (terrace)
-        {
-            float floor = attic + 0.25f;
-            IberianDeck(m, -hw, hw, zb, z1, floor, top, 0.26f, skin.Wall, skin.Tint, skin.Skirt != 0 && style == 0 ? skin.Tint : skin.Frame);
-            // The head of the stair, with a door to the terrace.
-            float a = -side * hw + side * 0.26f, b = a + side * 2.0f, zs = zb + 0.26f + 2.5f;
-            float x0 = Math.Min(a, b), x1 = Math.Max(a, b);
-            if (m.Far) m.Box(skin.Wall, skin.Tint, new(x0, top, zb + 0.27f), new(x1, floor + 2.4f, zs));
-            else
-            {
-                float mid = (x0 + x1) / 2;
-                m.Box(skin.Wall, skin.Tint, new(x0, floor, zb + 0.27f), new(x1, floor + 2.0f, zs), Sides.Bottom | Sides.Top);
-                IberianLean(m, new Facade(new(mid, floor + 2.0f, zb + 0.27f), Vector3.UnitX), x0 - mid, x1 - mid, 0.7f, -0.05f, zs - zb + 0.05f, clay, 0.42f);
-                // No wall closes the upper ends of these tiles.
-                if (m.Near) m.Beam(KitMaterial.RoofTile, Times(clay, 0.85f), new(x0 - 0.01f, floor + 2.85f, zb + 0.3f), new(x1 + 0.01f, floor + 2.85f, zb + 0.3f), 0.2f, 0.2f);
-                m.Quad(skin.Wall, skin.Tint, new(x1, floor + 2.0f, zb + 0.27f), new(x0, floor + 2.0f, zb + 0.27f), new(x0, floor + 2.7f, zb + 0.27f), new(x1, floor + 2.7f, zb + 0.27f));
-                foreach (int e in (ReadOnlySpan<int>)[-1, 1])
-                {
-                    float x = e < 0 ? x0 : x1;
-                    Vector3[] wedge = [new(x, floor + 2.0f, zs), new(x, floor + 2.0f, zb + 0.27f), new(x, floor + 2.705f, zb + 0.27f)];
-                    if (e < 0) Array.Reverse(wedge);
-                    m.Poly(skin.Wall, skin.Tint, wedge);
-                }
-            }
-            if (!m.Far)
-            {
-                float mx = (x0 + x1) / 2;
-                m.Quad(KitMaterial.Planks, paint, new(mx - 0.42f, floor + 0.02f, zs + 0.02f), new(mx + 0.42f, floor + 0.02f, zs + 0.02f), new(mx + 0.42f, floor + 1.8f, zs + 0.02f), new(mx - 0.42f, floor + 1.8f, zs + 0.02f));
-            }
-            if (m.Near)
-            {
-                // Washing, and an awning against the noon sun.
-                float lx = side * (hw - 0.6f), l0 = zb + 0.8f, l1 = z1 - 0.8f;
-                uint dye = Dye(rng);
-                for (int i = 0; i < 3; i++)
-                {
-                    float z = l0 + (l1 - l0) * (i + 0.5f) / 3;
-                    m.Both(KitMaterial.Cloth, i == 1 ? dye : Rgb(1, 0.98f, 0.94f), new(lx, floor + 0.75f, z + 0.5f), new(lx, floor + 0.75f, z - 0.5f), new(lx, floor + 1.7f, z - 0.55f), new(lx, floor + 1.7f, z + 0.55f));
-                }
-                m.Beam(KitMaterial.Rope, White, new(lx, floor + 1.72f, l0), new(lx, floor + 1.72f, l1), 0.03f, 0.03f);
-                foreach (float z in (ReadOnlySpan<float>)[l0, l1]) m.Block(KitMaterial.Timber, oak, lx, floor, z, 0.08f, 1.8f, 0.08f);
-            }
-            IberianFlue(m, side * (hw - 0.6f), zb + 0.55f, m.Far ? top : floor, top + 1.0f, lime, clay);
-        }
-        else
-        {
-            using (m.At(0, 0, zc, QuarterTurn))
-                IberianSaddle(m, new RoofPlan(deep, -hw, hw, top, rise) { Tint = clay, Eave = 0.34f, VergeFront = row ? 0.006f : 0.10f, VergeBack = row ? 0.006f : 0.10f, Along = 1, Up = 1, GableMaterial = skin.Wall, GableTint = skin.Tint, EdgeTint = clay }, 0.44f);
-            IberianRafters(m, front, -hw, hw, top + 0.0f, 0.34f, oak, 0.62f);
-            IberianFlue(m, -side * (hw - 0.75f), zc - deep * 0.14f, top + rise * 0.4f, top + rise + 0.95f, lime, clay);
-        }
-        if (yard) IberianYard(m, hw, z0, zb, 2.5f, skin, clay, kind);
-        m.Mesh.Footprint = new(row ? hw : hw + 0.1f, d / 2);
-        return m.Mesh;
-    }
-
-    /// <summary>
-    /// A house of the hot dry country: white cubes of different height stepped against each other, flat
-    /// roofs to sleep on reached by a stair outside, small windows, a vine before the door.
-    /// </summary>
-    private static KitMesh IberianPlasterHouse(int seed, int lod)
-    {
-        var rng = new Rng(seed);
-        var m = new Mason("iberian plaster house", seed, lod);
-        IberianSkin skin = IberianSkin.Of(Chance(rng, 0.7f) ? 0 : 2, rng);
-        uint clay = IberianClay(rng), oak = Oak(rng), paint = Choose(rng, [Rgb(0.32f, 0.50f, 0.70f), Rgb(0.42f, 0.56f, 0.40f), Rgb(0.62f, 0.34f, 0.26f), Rgb(0.72f, 0.54f, 0.40f)]);
-        float side = Chance(rng, 0.5f) ? 1 : -1, tall = Draw(rng, 5.6f, 6.4f), low = Draw(rng, 3.0f, 3.4f), split = Draw(rng, 0.4f, 1.3f), step = Draw(rng, 1.4f, 2.2f);
-        bool tiled = Chance(rng, 0.45f), vine = Chance(rng, 0.65f), third = Chance(rng, 0.5f);
-        const float hw = 3.85f, z0 = -4.3f, z1 = 3.0f;
-        // The tall part stands on the side away from `side`.
-        float ax0 = side > 0 ? -hw : -split, ax1 = side > 0 ? split : hw, bx0 = side > 0 ? split : -hw, bx1 = side > 0 ? hw : -split, zb = z1 - step;
-
-        // ---- The tall part.
-        float aw = ax1 - ax0, ax = (ax0 + ax1) / 2, wallTop = tiled ? tall : tall + 0.7f, deep = z1 - z0, rise = aw / 2 * 0.36f;
-        for (int s = 0; s < 4; s++)
-        {
-            Facade f = Facade.Around(s, ax0, ax1, z0, z1);
-            float wide = s % 2 == 0 ? aw : deep;
-            bool party = s == (side > 0 ? 1 : 3);
-            var holes = new List<Opening>();
-            if (s == 0)
-            {
-                holes.Add(skin.Door(-side * aw * 0.18f, 1.15f, 2.2f, Head.Round, paint));
-                holes.Add(skin.Street(side * aw * 0.30f, 1.3f, 0.6f, 0.8f));
-                holes.Add(skin.Street(-side * aw * 0.18f, 3.9f, 0.7f, 1.05f));
-                holes.Add(skin.Street(side * aw * 0.28f, 3.9f, 0.7f, 1.05f));
-            }
-            else if (!party) { holes.Add(skin.Glass(wide * 0.2f, 1.35f, 0.6f, 0.8f)); holes.Add(skin.Glass(-wide * 0.18f, 4.0f, 0.65f, 0.9f)); }
-            else holes.Add(skin.Door(side * ((z0 + z1) / 2 - (z0 + zb) / 2), 0.95f, 1.9f, Head.Flat, paint) with { Y = low + 0.06f, Frame = 0.12f });
-            if (tiled && s % 2 == 0 && !m.Far) m.Gable(f, wide, wallTop, rise, holes, skin.Wall, skin.Tint);
-            else m.Wall(f, wide, wallTop, holes, skin.Wall, skin.Tint, tiled && s % 2 == 1);
-            IberianSurrounds(m, f, holes);
-            if (!party) IberianSkirting(m, f, wide / 2, 0.8f, skin, default, s == 0 ? -side * aw * 0.18f : 0, s == 0 ? 0.82f : 0);
-        }
-        uint cap = skin.Tint;
-        if (tiled)
-            using (m.At(ax, 0, 0))
-                IberianSaddle(m, new RoofPlan(aw, z0, z1, wallTop, rise) { Tint = clay, Eave = 0.22f, VergeFront = 0.12f, VergeBack = 0.12f, Along = 1, Up = 1, GableMaterial = skin.Wall, GableTint = skin.Tint, EdgeTint = clay }, 0.44f);
-        else
-        {
-            IberianDeck(m, ax0, ax1, z0, z1, tall, wallTop, 0.26f, skin.Wall, skin.Tint, cap);
-            if (m.Near)
-                // Spouts throw the rare rain clear of the wall.
-                foreach (int k in (ReadOnlySpan<int>)[-1, 1]) m.Beam(KitMaterial.RoofTile, clay, new(ax + k * aw * 0.3f, tall + 0.08f, z1 - 0.05f), new(ax + k * aw * 0.3f, tall + 0.02f, z1 + 0.4f), 0.13f, 0.10f);
-        }
-        IberianFlue(m, side > 0 ? ax0 + 0.7f : ax1 - 0.7f, z0 + 1.0f, tiled ? tall + 0.1f : tall, wallTop + (tiled ? rise + 0.3f : 0.75f), skin.Tint, clay);
-
-        // ---- The low part, whose roof is a terrace.
-        float bw = bx1 - bx0, bd = zb - z0, bTop = low + 0.75f;
-        foreach (int s in (ReadOnlySpan<int>)[0, 1, 2, 3])
-        {
-            if (s == (side > 0 ? 3 : 1)) continue;
-            Facade f = Facade.Around(s, bx0, bx1, z0, zb);
-            float wide = s % 2 == 0 ? bw : bd;
-            Opening o = s == 0 ? skin.Glass(side * bw * 0.24f, 0.9f, 0.6f, 0.9f) : skin.Glass(wide * 0.15f, 1.35f, 0.6f, 0.8f);
-            m.Wall(f, wide, bTop, [o], skin.Wall, skin.Tint, false);
-            // Flush with the corners, or it would reach into the band of the tall part. The stair hides the front.
-            if (s != 0) IberianSkirting(m, f, wide / 2 - 0.008f, 0.8f, skin, default);
-        }
-        IberianDeck(m, bx0, bx1, z0, zb, low, bTop, 0.24f, skin.Wall, skin.Tint, cap);
-
-        // ---- The stair climbs along the front of the low part towards the tall one.
-        int steps = m.Pick(13, 5, 1);
-        float from = side * (hw - 0.15f), to = side > 0 ? split : -split, run = MathF.Abs(from - to), zs = zb + 0.95f;
-        for (int i = 0; i < steps; i++)
-        {
-            float a = from + (to - from) * i / steps, b = from + (to - from) * (i + 1) / steps, y = m.Far ? low * 0.5f : low * (i + 1f) / steps;
-            m.Box(skin.Wall, skin.Tint, new(Math.Min(a, b), 0, zb), new(Math.Max(a, b), y, zs), Sides.Bottom | Sides.Back | (side > 0 ? Sides.Left : Sides.Right));
-        }
-        if (third && !m.Far)
-        {
-            // Jars and a mat on the terrace.
-            for (int i = 0; i < 3; i++) m.Lathe(KitMaterial.RoofTile, Rgb(1, 0.86f, 0.66f), bx0 + 0.6f + i * 0.62f, z0 + 0.65f, m.Pick(7, 4, 4), [new(0.12f, low), new(0.25f, low + 0.3f), new(0.12f, low + 0.62f), new(0.03f, low + 0.62f)]);
-            if (m.Near) m.Quad(KitMaterial.Straw, Rgb(0.95f, 0.85f, 0.65f), new(bx0 + 0.5f, low + 0.02f, zb - 0.6f), new(bx1 - 0.6f, low + 0.02f, zb - 0.6f), new(bx1 - 0.6f, low + 0.02f, zb - 1.8f), new(bx0 + 0.5f, low + 0.02f, zb - 1.8f));
-        }
-        if (vine) IberianArbour(m, ax0 + 0.1f, ax1 - 0.1f, z1, 4.4f, 2.7f, oak, true);
-        m.Mesh.Footprint = new(4, 4.5f);
-        return m.Mesh;
-    }
-
-    /// <summary>
     /// The house of a rich family turned inwards: a closed front with one grand doorway, barred windows
     /// and an open gallery on top, and behind it a court with columns.
     /// </summary>
-    private static KitMesh IberianMerchantHouse(int seed, int lod)
+    private static KitMesh IberianPatioHouse(int seed, int lod, int style)
     {
         var rng = new Rng(seed);
         var m = new Mason("iberian merchant house", seed, lod);
-        int style = "30312"[(seed & 0x7fffffff) % 5] - '0';
         IberianSkin skin = IberianSkin.Of(style, rng);
         uint gold = style == 3 ? skin.Tint : IberianGold(rng), dressed = Mix(gold, White, 0.5f), clay = IberianClay(rng), oak = Oak(rng), dye = Dye(rng);
         bool arches = Chance(rng, 0.65f), points = style == 3 && Chance(rng, 0.5f), wide3 = Chance(rng, 0.5f);
@@ -538,7 +344,7 @@ public static partial class Architecture
         if (plant == 0) IberianTree(m, 0, zc, 0.03f, 3.6f);
         else if (plant == 1) IberianPool(m, -0.6f, 0.6f, zc - 0.9f, zc + 0.9f, 0.04f);
         else if (!m.Far) m.Lathe(KitMaterial.Ashlar, dressed, 0, zc, m.Pick(8, 6, 4), [new(0.75f, 0.04f), new(0.75f, 0.9f), new(0.5f, 0.9f), new(0.5f, 0.5f), new(0.04f, 0.5f)]);
-        IberianRing(m, new(-hw, z0, hw, z1), court, top, 1.15f, 0.38f, clay, 0.5f);
+        IberianRing(m, new(-hw, z0, hw, z1), court, top, 1.15f, 0.38f, clay, 0.5f, -1, 0.03f);
         IberianRafters(m, front, -hw, hw, top, 0.36f, oak, 0.6f);
         IberianFlue(m, -hw + 1.1f, z0 + 1.6f, top + 0.3f, top + 2.0f, Rgb(1, 0.97f, 0.9f), clay);
         IberianFlue(m, hw - 1.1f, 2.6f, top + 0.3f, top + 2.1f, Rgb(1, 0.97f, 0.9f), clay);
@@ -549,125 +355,17 @@ public static partial class Architecture
     // ---- In the country ---------------------------------------------------------------------------
 
     /// <summary>
-    /// A labourer's cottage: one low white room or two under tiles, with a great hearth at the end and a
-    /// bench by the door. In stone up in the hills, and in the marshes by the sea a steep thatched hut
-    /// with a whitewashed gable.
-    /// </summary>
-    private static KitMesh IberianCottage(int seed, int lod)
-    {
-        var rng = new Rng(seed);
-        var m = new Mason("iberian cottage", seed, lod);
-        // White, white in bands, bare stone, or the hut of the marshes.
-        int sort = "001020030120"[(seed & 0x7fffffff) % 12] - '0';
-        bool hut = sort == 3;
-        IberianSkin skin = IberianSkin.Of(sort == 1 ? 1 : 0, rng);
-        if (sort == 2) skin = new(KitMaterial.Rubble, Mix(IberianGold(rng), White, 0.3f), 0, KitMaterial.Ashlar, Rgb(1, 0.94f, 0.82f), false);
-        uint clay = IberianClay(rng), oak = Oak(rng), paint = Choose(rng, [Rgb(0.32f, 0.50f, 0.70f), Rgb(0.42f, 0.56f, 0.40f), Rgb(0.62f, 0.34f, 0.26f), Rgb(0.72f, 0.54f, 0.40f)]);
-        float side = Chance(rng, 0.5f) ? 1 : -1, h = Draw(rng, 2.5f, 2.9f), slope = Draw(rng, 0.36f, 0.46f);
-        bool vine = Chance(rng, 0.5f), oven = Chance(rng, 0.5f), lean = Chance(rng, 0.45f);
-        const float hw = 3.3f, z1 = 2.15f, z0 = -2.55f;
-        float deep = z1 - z0, zc = (z0 + z1) / 2;
-        float[] bands = [h - 0.32f];
-
-        if (hut)
-        {
-            // Its ridge runs back from the door, and the roof comes down to a man's shoulder.
-            const float w = 2.45f, b = -2.6f, f1 = 2.35f;
-            float rise = Draw(rng, 3.3f, 3.9f), eave = 2.0f;
-            for (int s = 0; s < 4; s++)
-            {
-                Facade f = Facade.Around(s, -w, w, b, f1);
-                float wide = s % 2 == 0 ? 2 * w : f1 - b;
-                List<Opening> holes = s switch
-                {
-                    0 => [skin.Door(-side * 0.75f, 1.0f, 1.95f, Head.Flat, paint), skin.Glass(side * 0.95f, 1.0f, 0.6f, 0.75f), skin.Glass(0, 3.0f, 0.5f, 0.6f)],
-                    2 => [skin.Door(side * 0.6f, 0.95f, 1.9f, Head.Flat, paint)],
-                    _ => [skin.Glass(0, 0.95f, 0.55f, 0.6f)]
-                };
-                if (s % 2 == 0 && !m.Far) m.Gable(f, wide, eave, rise, holes, skin.Wall, skin.Tint);
-                else m.Wall(f, wide, eave, holes, skin.Wall, skin.Tint, s % 2 == 1);
-                IberianSurrounds(m, f, holes);
-                IberianSkirting(m, f, wide / 2, 0.6f, skin, default, s == 0 ? -side * 0.75f : side * 0.6f, s % 2 == 0 ? 0.72f : 0);
-            }
-            var thatch = new RoofPlan(2 * w, b, f1, eave, rise) { Material = KitMaterial.Thatch, Tint = Rgb(0.95f, 0.88f, 0.72f), EdgeTint = Rgb(0.7f, 0.6f, 0.45f), Eave = 0.4f, VergeFront = 0.35f, VergeBack = 0.3f, Thick = 0.32f, Along = 2, Up = 2, Undercut = 0.1f, GableMaterial = skin.Wall, GableTint = skin.Tint };
-            m.Roof(thatch);
-            // A cross on the point of the gable keeps lightning off.
-            if (m.Near)
-            {
-                float peak = eave + rise + 0.75f;
-                m.Beam(KitMaterial.Timber, oak, new(0, peak - 0.6f, f1 + 0.25f), new(0, peak + 0.55f, f1 + 0.25f), 0.07f, 0.07f);
-                m.Beam(KitMaterial.Timber, oak, new(-0.26f, peak + 0.2f, f1 + 0.25f), new(0.26f, peak + 0.2f, f1 + 0.25f), 0.07f, 0.07f);
-            }
-            if (lean)
-            {
-                var wall = Facade.Around(side > 0 ? 1 : 3, -w, w, b, f1);
-                float a = side > 0 ? -0.9f : -2.2f, e = side > 0 ? 2.2f : 0.9f;
-                foreach (float x in (ReadOnlySpan<float>)[a + 0.1f, e - 0.1f]) if (!m.Far) m.Beam(KitMaterial.Timber, oak, wall.At(x, 0, 0.85f), wall.At(x, 1.45f, 0.85f), 0.1f, 0.1f, false);
-            }
-            m.Anchor("chimney", new(0, eave + rise + 0.6f, b + 1.2f), Vector3.UnitY);
-            m.Mesh.Footprint = new(3.0f, 2.75f);
-            return m.Mesh;
-        }
-
-        float riseHouse = deep / 2 * slope, doorX = side * 0.55f;
-        for (int s = 0; s < 4; s++)
-        {
-            Facade f = Facade.Around(s, -hw, hw, z0, z1);
-            float wide = s % 2 == 0 ? 2 * hw : deep;
-            List<Opening> holes = s switch
-            {
-                0 => [skin.Door(doorX, 1.1f, 2.05f, skin.Bands ? Head.Round : Head.Flat, paint) with { Frame = 0.2f }, skin.Street(doorX - side * 2.1f, 1.05f, 0.7f, 0.85f), skin.Street(doorX + side * 1.75f, 1.05f, 0.6f, 0.75f)],
-                2 => [skin.Glass(-side * 1.2f, 1.2f, 0.55f, 0.65f), skin.Glass(side * 1.4f, 1.2f, 0.55f, 0.65f)],
-                _ => s == (side > 0 ? 1 : 3) ? [skin.Glass(0, h - 0.1f, 0.55f, 0.6f)] : []
-            };
-            if (s % 2 == 1 && !m.Far) m.Gable(f, wide, h, riseHouse, holes, skin.Wall, skin.Tint);
-            else m.Wall(f, wide, h, holes, skin.Wall, skin.Tint, s % 2 == 0);
-            IberianSurrounds(m, f, holes);
-            IberianSkirting(m, f, wide / 2, 0.7f, skin, bands, s == 0 ? doorX : 0, s == 0 ? 0.77f : 0);
-        }
-        using (m.At(0, 0, zc, QuarterTurn))
-            IberianSaddle(m, new RoofPlan(deep, -hw, hw, h, riseHouse) { Tint = clay, Eave = 0.3f, VergeFront = 0.12f, VergeBack = 0.12f, Along = 1, Up = 1, GableMaterial = skin.Wall, GableTint = skin.Tint, EdgeTint = clay }, 0.44f);
-        // The hearth is a room of its own under a chimney as broad as a cart.
-        uint lime = skin.Wall == KitMaterial.Plaster ? skin.Tint : Rgb(1, 0.96f, 0.88f);
-        float hx = -side * (hw - 0.75f), hz = zc - 0.45f, ridge = h + riseHouse;
-        if (m.Far) m.Block(KitMaterial.Plaster, lime, hx, h, hz, 1.0f, riseHouse + 1.1f, 0.9f);
-        else
-        {
-            m.Taper(KitMaterial.Plaster, lime, hx, h + 0.1f, hz, 1.35f, 1.25f, 0.75f, 0.65f, riseHouse + 0.75f, true);
-            m.Taper(KitMaterial.RoofTile, clay, hx, ridge + 1.0f, hz, 0.95f, 0.85f, 0.95f, 0.04f, 0.34f, true, true);
-            if (m.Near) foreach (int k in (ReadOnlySpan<int>)[-1, 1]) m.Block(KitMaterial.Plaster, lime, hx + k * 0.32f, ridge + 0.84f, hz, 0.1f, 0.18f, 0.6f, Sides.Top);
-        }
-        m.Anchor("chimney", new(hx, ridge + 1.5f, hz), Vector3.UnitY);
-        if (!m.Far)
-        {
-            // A bench of masonry, warm in the evening.
-            float bx = doorX + side * 1.75f;
-            m.Block(skin.Wall, skin.Tint, bx, 0, z1 + 0.2f, 1.5f, 0.45f, 0.4f, Sides.Bottom | Sides.Back);
-        }
-        if (oven && !m.Far)
-        {
-            // The oven bulges out of the end wall beside the hearth.
-            float ox = -side * (hw + 0.05f);
-            m.Lathe(KitMaterial.Plaster, Times(lime, 0.95f), ox, zc - 0.4f, m.Pick(10, 8, 6), [new(0.95f, 0), new(0.95f, 0.9f), new(0.8f, 1.35f), new(0.45f, 1.7f), new(0.04f, 1.8f)]);
-        }
-        if (vine) IberianArbour(m, doorX - 1.35f, doorX + 1.35f, z1, z1 + 1.2f, 2.35f, oak, true);
-        m.Mesh.Footprint = new(3.5f, 2.75f);
-        return m.Mesh;
-    }
-
-    /// <summary>
     /// A cortijo: the long white house of an estate, with a porch or a gate in it, a lower wing for the
     /// beasts, and often a squat tower from which the owner looks over his olives.
     /// </summary>
-    private static KitMesh IberianFarmhouse(int seed, int lod)
+    private static KitMesh IberianFarmhouse(int seed, int lod, int plan)
     {
         var rng = new Rng(seed);
         var m = new Mason("iberian farmhouse", seed, lod);
-        int turn = (seed & 0x7fffffff) % 6;
-        IberianSkin skin = IberianSkin.Of("001002"[turn] - '0', rng);
+        IberianSkin skin = IberianCoated(plan switch { 0 => IberianCoat.White, 1 => IberianCoat.Ochre, _ => IberianCoat.Toledo }, rng);
+        if (plan == 1) skin = skin with { Skirt = 0 };
         uint clay = IberianClay(rng), oak = Oak(rng), paint = Choose(rng, [Rgb(0.32f, 0.50f, 0.70f), Rgb(0.42f, 0.56f, 0.40f), Rgb(0.62f, 0.34f, 0.26f), Rgb(0.72f, 0.54f, 0.40f)]);
         float side = Chance(rng, 0.5f) ? 1 : -1, slope = Draw(rng, 0.34f, 0.42f);
-        int plan = turn % 3;
         bool tower = plan != 1, porch = plan != 2;
         const float hw = 5.35f, z0 = -3.05f;
         float z1 = porch ? 1.45f : 2.6f, deep = z1 - z0, zc = (z0 + z1) / 2, high = Draw(rng, 5.3f, 5.9f), low = Draw(rng, 3.0f, 3.3f), wing = Draw(rng, 3.4f, 4.2f);

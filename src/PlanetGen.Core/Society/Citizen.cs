@@ -30,7 +30,7 @@ public sealed class Spot
 }
 
 /// <summary>How somebody comes by their bread, which decides what their days look like.</summary>
-internal enum Living : byte { House, Bench, Forge, Stall, Desk, Field, Haul, Quay, Inn, Altar, Cloister, School, Play, Rest, Leisure, Gate, Patrol, Beg, Steal, Play4Pay }
+internal enum Living : byte { House, Bench, Forge, Stall, Desk, Field, Haul, Quay, Inn, Altar, Cloister, School, Play, Rest, Leisure, Gate, Patrol, Beg, Steal, Play4Pay, Apprentice, Urchin }
 
 /// <summary>One of the people of a place, who lives there, works there and is the same person tomorrow.</summary>
 public sealed class Citizen
@@ -51,9 +51,21 @@ public sealed class Citizen
     public int Patrol = -1, Shift, Side;
     /// <summary>Those they stand and talk with, and where in the round they stand.</summary>
     internal int Circle = -1, Seat;
+    /// <summary>Which children they run with, whom they learn a trade from, and the school they go to or keep; -1 for none.</summary>
+    internal int Gang = -1, Master = -1, School = -1;
     /// <summary>What they do for a living, in words.</summary>
     public string Trade = "";
     internal Living Living;
+    /// <summary>What of all that <see cref="If"/> names is so of them, whatever the day.</summary>
+    internal If Facts;
+    /// <summary>The stages of their work, for those who have a trade.</summary>
+    internal Trade? Craft;
+    /// <summary>The how manieth of their household, or -1.</summary>
+    internal sbyte Rank = -1;
+    /// <summary>Sleeps where they serve or learn, with a family that is not their own.</summary>
+    internal bool Kept;
+    /// <summary>Their number among those who shoot on Sundays, or -1.</summary>
+    internal short Butt = -1;
 
     /// <summary>Lives by stealing, whatever they say they do.</summary>
     public bool Thief => Living == Living.Steal;
@@ -68,7 +80,8 @@ public sealed class Citizen
 /// </summary>
 /// <param name="Lane">Metres right of the middle of the way.</param>
 /// <param name="Why">What they are about, for telling.</param>
-internal readonly record struct Leg(double Depart, double Arrive, Spot From, Spot To, Doing Going, Doing Then, float Lane, string Why);
+/// <param name="Game">What they take part in there, and in which place. It says where they are and what they do, from the moment they have joined in.</param>
+internal readonly record struct Leg(double Depart, double Arrive, Spot From, Spot To, Doing Going, Doing Then, float Lane, string Why, Game? Game = null, int Seat = 0);
 
 /// <summary>A way through the streets, as a line to be walked along.</summary>
 internal sealed class WalkRoute

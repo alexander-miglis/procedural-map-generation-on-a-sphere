@@ -21,8 +21,8 @@ internal sealed partial class TownDraft
         }).ThenBy(s => s.Id).ToList();
 
         // How much of the frontage is wanted.
-        double perHouse = _climate switch { Climate.Cold => 8.5, Climate.Hot => 5.6, _ => 5.0 };
-        double pitch = _climate switch { Climate.Cold => 23, Climate.Hot => 8.6, _ => 6.7 } + (Rural ? 4.5 : 0.7);
+        double perHouse = _climate switch { Climate.Cold => Rural ? 8.5 : 6.4, Climate.Hot => 5.6, _ => 5.0 };
+        double pitch = _climate switch { Climate.Cold => Rural ? 23 : 13, Climate.Hot => 8.6, _ => 6.7 } + (Rural ? 4.5 : 0.7);
         double room = 0;
         foreach (Street s in order)
             for (int i = 1; i < s.Runs.Count; i++)
@@ -83,6 +83,7 @@ internal sealed partial class TownDraft
             if (Geo.Hash(_place.Seed, s.Id, 21) < 0.10) One(s, true, Structure.Inn, 0.4 * Shape.Length(s.Line), 60);
             if (Geo.Hash(_place.Seed, s.Id, 22) < 0.12) One(s, false, Structure.Smithy, 0.6 * Shape.Length(s.Line), 60);
         }
+        BuildTrades();
     }
 
     private const Civilization.RoadGrade RoadGradeTrack = Civilization.RoadGrade.Track;
@@ -117,8 +118,10 @@ internal sealed partial class TownDraft
     private void Row(Street street, bool left)
     {
         var runs = street.Runs;
-        double done = 0, carry = 0, setback = 0;
+        double done = 0, carry = 0, setback = 0, all = Shape.Length(runs);
         int more = 0;
+        // At its first house, at its last, and after every gap that another street makes.
+        bool corner = street.StartsOn >= 0;
         Structure what = Structure.Cottage;
         for (int run = 0; run + 1 < runs.Count; run++)
         {
@@ -139,7 +142,7 @@ internal sealed partial class TownDraft
                     if (harbour) chance = Math.Max(chance, 0.9);
                     if (street.Way == Way.Square && !Rural) chance = 1;
                     if (!Chance(chance)) { t += Rural || street.Outside ? _rng.Range(7, 18) : _rng.Range(5, 14); continue; }
-                    (what, more) = harbour && Chance(0.8) ? (Structure.Warehouse, 1) : Choose(street, far);
+                    (what, more) = harbour && Chance(0.8) ? (Structure.Warehouse, 1) : Choose(street, far, corner || street.EndsOn >= 0 && all - done - t is > 8 and < 14);
                     setback = SetbackOf(street, what);
                     if (Rural || street.Outside) setback += _rng.Range(0.6, street.Outside ? 3 : 4.5);
                 }
@@ -149,20 +152,26 @@ internal sealed partial class TownDraft
                 if (climb * width > 0.58 && !alone)
                 {
                     // Steps, not doors. Something narrow may still find a place.
-                    Structure small = Rural || _climate == Climate.Cold ? Structure.Cottage : _climate == Climate.Hot ? Structure.PlasterHouse : Structure.TerracedHouse;
+                    Structure small = Rural ? Structure.Cottage : Chance(0.5) ? Structure.NarrowHouse : Structure.TerracedHouse;
                     double least = Footprint.Of(small).Width;
                     if (width <= least + 0.1 || climb * least > 0.58) { t += 4; more = 0; continue; }
                     (what, more) = (small, 2);
                     continue;
                 }
                 if (t + width > length + 0.45 * width) break;
-                if (!Face(street, run, left, t + width / 2, what, setback, done + t, out double skip)) { t += skip; continue; }
+                if (!Face(street, run, left, t + width / 2, what, setback, done + t, out double skip)) 
+                {
+                    t += skip;
+                    if (!corner && !_ways.Clear(new Box2(p + (left ? way.Left : -way.Left) * (setback + 4), way, 8, 8), 0, street.Id)) (corner, more) = (true, 0);
+                    continue;
+                }
                 if (alone) _buildings[^1].Flat = LevelOf(street, done + t + width / 2);
+                corner = false;
                 more--;
                 t += width;
                 if (more > 0) { t += 0.01; continue; }
                 if (Rural || street.Outside) t += _rng.Range(2.5, 9);
-                else if (_climate == Climate.Cold) t += _rng.Range(2, 6);
+                else if (what == Structure.Longhouse) t += _rng.Range(2, 6);
                 else if (Chance(0.25 + 0.4 * far)) t += _rng.Range(1.1, 2.6);
                 else t += 0.01;
             }
@@ -177,7 +186,7 @@ internal sealed partial class TownDraft
         return false;
     }
 
-    private (Structure, int) Choose(Street street, double far)
+    private (Structure, int) Choose(Street street, double far, bool corner)
     {
         double pick = _rng.NextDouble();
         if (street.Outside)
@@ -186,21 +195,10 @@ internal sealed partial class TownDraft
         {
             if (_climate != Climate.Timber) return (pick < 0.86 ? Dwelling() : Structure.Barn, 1);
             bool town = _place.Population > 700 && far < 0.35;
-            if (town && pick < 0.5) return (Structure.TownHouse, _rng.NextInt(2) + 1);
+            if (town && pick < 0.62) return (pick < 0.26 ? Structure.TownHouse : pick < 0.36 ? Structure.WideHouse : pick < 0.44 ? Structure.Workshop : pick < 0.52 ? Structure.MerchantHouse : Structure.NarrowHouse, _rng.NextInt(2) + 1);
             return (pick < 0.66 ? Structure.Cottage : pick < 0.86 ? Structure.Farmhouse : Structure.Barn, 1);
         }
-        if (_climate == Climate.Cold)
-            return street.Way == Way.Square && pick < 0.25 ? (Structure.MerchantHouse, 1) : (Structure.Longhouse, 1);
-        if (_climate == Climate.Hot) return (Structure.PlasterHouse, 2 + _rng.NextInt(5));
-
-        bool front = street.Way is Way.Square or Way.Road or Way.Bank;
-        double rich = street.Way == Way.Square ? 0.6 : front ? 0.30 * (1 - far) : 0.07 * (1 - far);
-        if (_place.Population < 2500) rich *= 0.4;
-        if (pick < rich) return (Structure.MerchantHouse, 1 + _rng.NextInt(2));
-        pick = _rng.NextDouble();
-        double humble = Math.Clamp((far - 0.55) * 1.7, 0, 0.75) * (front ? 0.5 : 1);
-        if (pick < humble) return (Structure.Cottage, 1 + _rng.NextInt(2));
-        return Chance(front ? 0.35 : 0.62) ? (Structure.TerracedHouse, 3 + _rng.NextInt(6)) : (Structure.TownHouse, 1 + _rng.NextInt(4));
+        return InTown(street, far, corner);
 
         Structure Dwelling() => _climate switch { Climate.Cold => Structure.Longhouse, Climate.Hot => Structure.PlasterHouse, _ => Structure.Cottage };
     }
@@ -235,7 +233,7 @@ internal sealed partial class TownDraft
         made.Run = run;
         made.OnLeft = left;
         made.Setback = setback;
-        if (IsHome(what) && (Rural || !street.Outside)) _homes++;
+        if (Rural || !street.Outside) _homes += Homes(what);
         skip = 0;
         return true;
     }

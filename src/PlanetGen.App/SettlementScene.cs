@@ -18,50 +18,109 @@ public sealed class SettlementScene
     /// <summary>How far these are drawn, metres. Beyond it they are thinner than a pixel.</summary>
     private const double HedgeRange = 1500, StoneRange = 700, FenceRange = 320;
 
-    private sealed class Item
+    // These are rows in a few arrays and not objects of their own. A city has a hundred thousand of them, and every
+    // object that is still in use has to be moved, with everything halted, when memory is cleared.
+    private struct Item
     {
-        public required KitModel Model;
-        public required KitPlace Place;
-        public required double Range;
+        public KitModel Model;
+        public KitPlace Place;
+        public double Range;
         public double Spin;          // turns about its own front, radians a second
-        public Core.Society.TownLife? Home;     // whose house it is, and which of theirs
-        public int Hearth;
-        public double Fire, Lit = double.NaN;
+    }
+
+    /// <summary>What may have a fire in it.</summary>
+    private struct House
+    {
+        public KitModel Model;
+        public KitPlace Place;
+        public Core.Society.TownLife? Home;     // whose it is, and which of theirs
+        public int Building;
+        public float[]? Fires;       // under each of its chimneys
+        public double Lit;
     }
 
     private sealed class Patch
     {
         public Vec3 Middle;
         public double Level, Radius, Range;
-        public readonly List<Item> Items = new();
+        /// <summary>What was put there, until it is packed.</summary>
+        public List<Item> Items = new();
+
+        /// <summary>The same, those that are drawn farthest first: a fence is soon too small to see.</summary>
+        public Standing[] Standing = [];
+        public float[] Described = [];
+        /// <summary>The first of them again, without the fences.</summary>
+        public House[] Houses = [];
+        public Item[] Turning = [];
+
+        public void Pack()
+        {
+            Item[] still = Items.Where(i => i.Spin == 0).OrderByDescending(i => i.Range).ToArray();
+            Turning = Items.Where(i => i.Spin != 0).ToArray();
+            Described = GC.AllocateUninitializedArray<float>(still.Length * KitRenderer.InstanceFloats, pinned: true);
+            Standing = new Standing[still.Length];
+            Houses = new House[still.Count(i => i.Range > HedgeRange)];
+            for (int i = 0; i < still.Length; i++)
+            {
+                KitRenderer.Describe(still[i].Place, Described.AsSpan(i * KitRenderer.InstanceFloats, KitRenderer.InstanceFloats));
+                Standing[i] = PlanetGen.App.Standing.Of(still[i].Model, still[i].Place, still[i].Range);
+                if (i < Houses.Length) Houses[i] = new House { Model = still[i].Model, Place = still[i].Place, Lit = double.NaN };
+            }
+            Items = [];
+        }
     }
 
     private readonly List<Patch> _patches = new();
 
-    public int Count => _patches.Sum(p => p.Items.Count);
+    public int Count => _patches.Sum(p => p.Items.Count + p.Standing.Length + p.Turning.Length);
 
-    /// <summary>Tells the houses who lives in them, so that there is smoke when somebody cooks.</summary>
+    /// <summary>Tells the houses who lives in them, so that there is smoke when somebody feeds a fire.</summary>
     public void Kindle(IReadOnlyList<Core.Society.Inhabited> places)
     {
         var homes = new Dictionary<Vec3, (Core.Society.TownLife, int)>();
         foreach (var place in places)
             for (int i = 0; i < place.Buildings.Count; i++) homes.TryAdd(place.Buildings[i].At, (place.Life, i));
-        foreach (Item item in _patches.SelectMany(p => p.Items))
-            if (homes.TryGetValue(item.Place.At, out var home)) (item.Home, item.Hearth) = home;
+        foreach (Patch patch in _patches)
+            foreach (ref House house in patch.Houses.AsSpan())
+                if (homes.TryGetValue(house.Place.At, out var home)) (house.Home, house.Building) = home;
     }
 
+    /// <summary>How many houses may look after their fires in one picture. All of a city at once can be felt.</summary>
+    private const int Stoking = 250;
+
     /// <param name="chill">0 on a mild day .. 1 in hard frost.</param>
-    public void Queue(KitRenderer kit, double seconds, Core.Society.WorldTime now, double chill)
+    /// <param name="all">Whether every fire has to be right in this very picture.</param>
+    public void Queue(KitRenderer kit, double seconds, Core.Society.WorldTime now, double chill, bool all)
     {
+        int stoking = all ? int.MaxValue : Stoking;
         foreach (Patch patch in _patches)
         {
             double distance = kit.Sees(patch.Middle, patch.Level, patch.Radius, 40);
             if (distance < 0 || distance - patch.Radius > patch.Range) continue;
-            foreach (Item item in patch.Items)
+            bool near = distance < 1400 + patch.Radius, inside = kit.SeesAllOf(patch.Middle, patch.Level, patch.Radius);
+            Standing[] standing = patch.Standing;
+            for (int k = 0; k < standing.Length; k++)
             {
-                if (item.Home != null && distance < 1400 + patch.Radius && !(Math.Abs(now.Hours - item.Lit) < 0.02))
-                    (item.Fire, item.Lit) = (item.Home.Hearth(item.Hearth, now, chill), now.Hours);
-                if (item.Spin == 0) { kit.Add(item.Model, item.Place, item.Range, item.Fire); continue; }
+                ref readonly Standing it = ref standing[k];
+                if (distance - patch.Radius > it.Range) break;
+                if (k < patch.Houses.Length && (it.Model.Shines || near && it.Model.Chimneys.Length > 0))
+                {
+                    ref House house = ref patch.Houses[k];
+                    float[] fires = house.Fires ?? [];
+                    if (near && house.Home != null && stoking > 0
+                        && (fires.Length != house.Model.Chimneys.Length || !(Math.Abs(now.Hours - house.Lit) < 0.02)))
+                    {
+                        stoking--;
+                        if (fires.Length != house.Model.Chimneys.Length) house.Fires = fires = new float[house.Model.Chimneys.Length];
+                        for (int i = 0; i < fires.Length; i++) fires[i] = (float)house.Home.Smoke(house.Building, i, now, chill);
+                        house.Lit = now.Hours;
+                    }
+                    kit.Burn(house.Model, house.Place, fires);
+                }
+                kit.Add(it, patch.Described.AsSpan(k * KitRenderer.InstanceFloats, KitRenderer.InstanceFloats), inside);
+            }
+            foreach (Item item in patch.Turning)
+            {
                 KitPlace turned = item.Place;
                 turned.Up = item.Place.Up.RotatedAround(item.Place.Forward, item.Spin * seconds + item.Place.Seed);
                 kit.Add(item.Model, turned, item.Range);
@@ -89,7 +148,7 @@ public sealed class SettlementScene
             patch.Radius = Math.Max(patch.Radius, Geo.Meters(patch.Middle, place.At) + Math.Abs(patch.Level - place.Level) + model.Radius);
         }
 
-        foreach (Placement p in holdings.SelectMany(h => h.Buildings).Concat(plans.SelectMany(t => t.Buildings)))
+        foreach (Placement p in holdings.SelectMany(h => h.Buildings).Concat(plans.SelectMany(Mixed)))
             Build(kit, p, Add);
 
         foreach (var (holding, hedges) in holdings.Select(h => (h, h.Boundaries)))
@@ -138,10 +197,24 @@ public sealed class SettlementScene
         if (what is Structure.Quay or Structure.Jetty or Structure.CanalLock) at.Ground = -1;
         // A piece a few centimetres too short would leave a gap in the wall.
         if (measured && what != Structure.Jetty && p.Length > 0) at.StretchX = (float)(p.Length / length);
+        if (what.IsHouse() || what.Serves() || what is Structure.Inn or Structure.Smithy or Structure.Warehouse or Structure.Barn) at.Tint = Wash(p.Seed);
 
         Culture culture = p.Culture;
         KitModel model = kit.Model((what, culture, variant, measured ? length : 0), lod => Make(what, culture, variant, length, lod), RadiusOf(what, length));
         return (model, at);
+    }
+
+    /// <summary>
+    /// The shade of one house, 0xBBGGRR: ochre or rose in the limewash, soot, or a few winters more than next door. So
+    /// two of the same model in a street are not taken for the same house.
+    /// </summary>
+    private static uint Wash(int seed)
+    {
+        ReadOnlySpan<(int R, int G, int B)> washes = [(255, 255, 255), (255, 240, 205), (255, 228, 214), (228, 238, 255), (238, 250, 222), (224, 219, 209), (255, 248, 232), (216, 209, 200)];
+        var (r, g, b) = washes[(int)(Geo.Hash(seed, 41) * washes.Length)];
+        double much = 0.45 + 0.55 * Geo.Hash(seed, 42), light = 0.94 + 0.06 * Geo.Hash(seed, 43);
+        uint Part(int of) => (uint)Math.Round((255 + (of - 255) * much) * light);
+        return Part(b) << 16 | Part(g) << 8 | Part(r);
     }
 
     private static void Build(KitRenderer kit, in Placement p, Placer add)
@@ -156,8 +229,35 @@ public sealed class SettlementScene
         else if (what == Structure.Watermill) Hang(kit, at, variant, "wheel", lod => Architecture.WatermillWheel(variant, lod), 0.7, Architecture.Watermill(variant, 2), add);
     }
 
-    /// <summary>Houses come in a dozen sorts each; what a town has one or two of, in a few.</summary>
-    private static int VariantOf(in Placement p) => (p.Seed & 0xFFFF) % (p.What <= Structure.Warehouse ? 12 : 5);
+    /// <summary>
+    /// The buildings of a town, so that no house has the same model as another of its kind close by, as long as there
+    /// are enough of them. Goes by nothing but the plan: the houses must not change when the camera has come nearer.
+    /// </summary>
+    private static IEnumerable<Placement> Mixed(TownPlan plan)
+    {
+        const double Near = 75;
+        var frame = new LocalFrame(plan.Place.Position);
+        var stand = new Dictionary<(Structure, int, int), List<(double X, double Y, int Variant)>>();
+        foreach (Placement p in plan.Buildings)
+        {
+            if (!p.What.IsHouse()) { yield return p; continue; }
+            var (x, y) = frame.ToLocal(p.At);
+            int cx = (int)Math.Floor(x / Near), cy = (int)Math.Floor(y / Near), n = p.What.Variants(), low = p.Seed & 0xFFFF, variant = low % n, taken = 0;
+            for (int i = 0; i < 9; i++)
+                if (stand.TryGetValue((p.What, cx + i % 3 - 1, cy + i / 3 - 1), out var others))
+                    foreach (var o in others)
+                        if ((o.X - x) * (o.X - x) + (o.Y - y) * (o.Y - y) < Near * Near) taken |= 1 << o.Variant;
+            int free = variant;
+            for (int i = 0; i < n && (taken >> free & 1) != 0; i++) free = (free + 5) % n;
+            if ((taken >> free & 1) != 0) free = variant;
+            if (!stand.TryGetValue((p.What, cx, cy), out var here)) stand[(p.What, cx, cy)] = here = new();
+            here.Add((x, y, free));
+            low += free - variant;
+            yield return free == variant ? p : p with { Seed = p.Seed & ~0xFFFF | (low > 0xFFFF ? low - n : low < 0 ? low + n : low) };
+        }
+    }
+
+    private static int VariantOf(in Placement p) => (p.Seed & 0xFFFF) % p.What.Variants();
 
     /// <summary>Sails and water wheels: a turning part, hung where the building says.</summary>
     private static void Hang(KitRenderer kit, KitPlace at, int variant, string kind, Func<int, KitMesh> make, double spin, KitMesh body, Placer add)
@@ -179,7 +279,7 @@ public sealed class SettlementScene
     {
         var (w, d) = Footprint.Of(what, length);
         // A colossus or a broken tower is taller than it is wide.
-        return (float)Math.Max(6, Math.Sqrt(w * w + d * d) * 0.6 + (what >= Structure.Pyramid ? 14 : 4));
+        return (float)Math.Max(6, Math.Sqrt(w * w + d * d) * 0.6 + (what.IsRuin() ? 14 : what is Structure.NarrowHouse or Structure.TowerHouse or Structure.Tenement ? 8 : 4));
     }
 
     private static KitMesh Make(Structure what, Culture culture, int variant, int length, int lod)
@@ -232,20 +332,21 @@ public sealed class SettlementScene
             KitPlace.On(middle, Bearing(b.A, b.B), b.Water) with { Ground = -1 });
     }
 
-    /// <summary>Gives hedges a height to be found at: that of the nearest building or holding.</summary>
+    /// <summary>Gives hedges a height to be found at: that of the nearest building or holding. Nothing is drawn before this.</summary>
     public void Settle(IGround ground)
     {
         Parallel.ForEach(_patches, patch =>
         {
             double level = double.NaN;
-            for (int i = 0; i < patch.Items.Count; i++)
+            foreach (ref Item item in System.Runtime.InteropServices.CollectionsMarshal.AsSpan(patch.Items))
             {
-                if (!double.IsNaN(patch.Items[i].Place.Level)) continue;
+                if (!double.IsNaN(item.Place.Level)) continue;
                 if (double.IsNaN(level)) level = ground.At(patch.Middle, 30).HeightMeters;
-                patch.Items[i].Place = patch.Items[i].Place with { Level = level };
+                item.Place.Level = level;
             }
             if (double.IsNaN(patch.Level)) patch.Level = double.IsNaN(level) ? 0 : level;
             patch.Radius = patch.Items.Max(i => Geo.Meters(patch.Middle, i.Place.At) + Math.Abs(patch.Level - i.Place.Level) + i.Model.Radius) + 15;
+            patch.Pack();
         });
     }
 }

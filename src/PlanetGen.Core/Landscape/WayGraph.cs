@@ -96,6 +96,20 @@ public sealed class WayGraph
 
     public double HalfWidth(int node) => _half[node];
 
+    /// <summary>The direction the way runs in there, radians clockwise from north; either of the two.</summary>
+    public double Heading(int node)
+    {
+        double ax = _x[node], ay = _y[node], bx = ax, by = ay;
+        bool first = true;
+        foreach (var (to, _) in _links[node])
+        {
+            if (_way[to] != _way[node]) continue;
+            if (first) (ax, ay, first) = (_x[to], _y[to], false);
+            else (bx, by) = (_x[to], _y[to]);
+        }
+        return Math.Atan2(bx - ax, by - ay);
+    }
+
     /// <summary>The nearest point of any way, and how far it is from the edge of that way; -1 if there is none in reach.</summary>
     public (int Node, double Gap) Nearest(Vec3 p, double within)
     {

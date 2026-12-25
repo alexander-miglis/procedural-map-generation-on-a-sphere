@@ -233,6 +233,7 @@ internal sealed class CivilizationBuilder
             site.Placed = (_coastal[site.Region] && PlacePort(site, rng))
                        || (_river[site.Region] > 0.05 && PlaceByRiver(site, homes))
                        || PlaceInland(site, rng);
+            if (site.Placed) FindMarket(site);
         });
 
         // Each looked for its own best spot, so two may have found the same one. The better site
@@ -392,11 +393,18 @@ internal sealed class CivilizationBuilder
         return false;
     }
 
-    /// <summary>Where two rivers run side by side, the bank of one may be the bed of the other.</summary>
+    /// <summary>
+    /// Where two rivers run side by side, the bank of one may be the bed of the other. And where one has
+    /// cut itself a gorge, its walls reach far out to both sides: nobody builds on those.
+    /// </summary>
     private bool OnAnotherRiver(Vec3 square)
     {
-        foreach (var (at, _, half) in _waters.WatersideNear(square, 9000))
-            if (Geo.Meters(at, square) < half + 200) return true;
+        double here = _ground.At(square, 60).HeightMeters;
+        foreach (var (at, level, half) in _waters.WatersideNear(square, 9000))
+        {
+            double meters = Geo.Meters(at, square);
+            if (meters < half + 200 || here - level > 0.2 * meters) return true;
+        }
         return _waters.RunsWithin(square, 200);
     }
 
@@ -430,6 +438,65 @@ internal sealed class CivilizationBuilder
             return true;
         }
         return false;
+    }
+
+    /// <summary>How much the ground of a market may rise and fall before people look for a better one, metres.</summary>
+    private const double EvenMarket = 11;
+
+    /// <summary>
+    /// The sites were judged from half a kilometre away, and that misses a cliff right in the middle. Where
+    /// there is one the market moves to an evener spot close by, and the town and its roads with it.
+    /// </summary>
+    private void FindMarket(Site site)
+    {
+        Vec3 first = site.Position, water = site.Seaward + site.Riverward;
+        double least = Unevenness(first, out double here), bearing = 0;
+        if (least <= EvenMarket) return;
+        bool ashore = water.LengthSquared > 0;
+        if (ashore)
+        {
+            Vec3.TangentFrame(first, out Vec3 east, out Vec3 north);
+            bearing = Math.Atan2(water.Dot(east), water.Dot(north));
+        }
+        var spots = new List<(double Cost, Vec3 At)>();
+        for (int ring = 1; ring <= 6; ring++)
+            for (int i = 0; i < 12; i++)
+            {
+                double way = bearing + i * Math.PI / 6, meters = 75 * ring;
+                // Along the water and not away from it, or the harbour would lie outside the town.
+                if (ashore && Math.Abs(Math.Cos(way - bearing)) * meters > 80) continue;
+                Vec3 at = Offset(first, way, meters);
+                double uneven = Unevenness(at, out double height);
+                if (height < Math.Max(1.5, ashore ? here - 6 : 0) || (ashore && height > here + 25) || uneven > 0.7 * least) continue;
+                spots.Add((uneven + 0.015 * meters, at));
+            }
+        foreach (var (_, at) in spots.OrderBy(s => s.Cost).Take(8))
+        {
+            if (site.Seaward.LengthSquared > 0)
+            {
+                Vec3 outward = site.Seaward.TangentTo(at).Normalized();
+                if (OpenWater.Roads(_ground, at, outward) is not { } roads || OpenWater.Offing(_ground, roads, outward) == null) continue;
+                site.Seaward = outward;
+            }
+            else if (OnAnotherRiver(at)) continue;
+            if (site.Riverward.LengthSquared > 0) site.Riverward = site.Riverward.TangentTo(at).Normalized();
+            site.Position = at;
+            return;
+        }
+    }
+
+    /// <summary>Spread of ground height over a market and the houses around it, metres.</summary>
+    private double Unevenness(Vec3 center, out double height)
+    {
+        height = _ground.At(center, 12).HeightMeters;
+        double lo = height, hi = height;
+        for (int i = 0; i < 16; i++)
+        {
+            double h = _ground.At(Offset(center, i * Math.PI / 4 + (i >> 3) * 0.4, i < 8 ? 35 : 75), 12).HeightMeters;
+            lo = Math.Min(lo, h);
+            hi = Math.Max(hi, h);
+        }
+        return hi - lo;
     }
 
     /// <summary>Spread of ground height over a site, metres.</summary>

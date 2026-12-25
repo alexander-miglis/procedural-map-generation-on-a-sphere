@@ -1,4 +1,7 @@
 ﻿using PlanetGen.Core.Generation;
+using PlanetGen.Core.Internal;
+using PlanetGen.Core.Landscape;
+using PlanetGen.Core.Society;
 using PlanetGen.Rendering;
 using SkiaSharp;
 
@@ -19,38 +22,11 @@ public sealed partial class MainForm : Form
     private bool _generating;
 
     private readonly CameraController _camera = new();
-    // Motion must not change what the world looks like. What the terrain *is* -- its octave count
-    // and LOD -- is now fixed regardless of movement, so the only lever left is render resolution,
-    // and that costs sharpness alone.
-    //
-    // Even that is held back until it is actually needed: at ordinary window sizes a full-detail
-    // frame runs comfortably (~23 ms at 1600x900), so nothing changes at all when you move. It only
-    // engages where full resolution genuinely cannot be interactive -- 4K fullscreen costs 138 ms
-    // (7 fps) a frame, and no amount of care makes that feel like standing still. Turning this off
-    // buys pixel-identical motion at whatever framerate the resolution implies.
+
+    // How sharp the picture is drawn is the only thing that gives way when the graphics card cannot keep up: whatever
+    // is under the camera -- shape, plants, detail -- is the same standing still and moving.
     private bool _adaptiveScaling = true;
-    private double _lastFullFrameMs;
-
-    /// <summary>Frame budget that counts as interactive; above it, motion trades sharpness for it.</summary>
-    private const double MotionBudgetMs = 28;
-
-    /// <summary>
-    /// Resolution scale to render at while the camera is moving. Returns 1 (no change whatsoever)
-    /// unless a full-detail frame has actually been measured too slow. Cost scales with pixel
-    /// count, hence the square root.
-    /// </summary>
-    private float MovementScale()
-    {
-        if (!_adaptiveScaling || _lastFullFrameMs <= MotionBudgetMs) return 1f;
-        return (float)Math.Clamp(Math.Sqrt(MotionBudgetMs / _lastFullFrameMs), 0.5, 1.0);
-    }
-
-    // The world's time transport: one timer that, while playing, advances the day/night clock at
-    // its multiplier, advances the wave field at nature's pace, and keeps frames coming. Pause
-    // freezes the whole world -- sun, sea, everything time-based that gets added later. Wall-clock
-    // deltas rather than tick counts, so a busy UI thread slows the frame rate but never time.
-    private readonly System.Windows.Forms.Timer _timeTimer = new() { Interval = 16 };
-    private DateTime _timeLastTick = DateTime.UtcNow;
+    private readonly Sharpness _sharpness = new();
 
     /// <summary>
     /// The wave field's time axis, seconds. Deliberately NOT multiplied by the clock speed: the
@@ -60,12 +36,11 @@ public sealed partial class MainForm : Form
     /// </summary>
     private double _waveSeconds;
 
-    /// <summary>Seconds the sea advanced on the last tick: the foam field integrates over this.</summary>
+    /// <summary>Seconds the sea advanced for this picture: the foam field integrates over this.</summary>
     private double _waveDelta = 1.0 / 60.0;
 
-    // WASD flythrough: keys held are applied every movement tick, speed scaled by eye height.
+    // WASD flythrough: keys held are applied for every picture, speed scaled by eye height.
     private readonly HashSet<Keys> _moveKeys = new();
-    private readonly System.Windows.Forms.Timer _moveTimer = new() { Interval = 16 };
     private bool MovementActive => _moveKeys.Count > 0;
 
     private GlSurfaceRenderer? _glTerrain;
@@ -98,10 +73,9 @@ public sealed partial class MainForm : Form
     private void TogglePlay()
     {
         _renderOptions.ClockRunning = !_renderOptions.ClockRunning;
-        _timeLastTick = DateTime.UtcNow;
         _panel.RefreshAll();
         UpdateStatus();
-        _canvas.Invalidate();
+        AskForPicture();
     }
 
     /// <summary>Scrubs the time of day by whole hours (the transport's step buttons).</summary>
@@ -195,6 +169,7 @@ public sealed partial class MainForm : Form
 
     public MainForm()
     {
+        Work.PutThisThreadFirst();
         Text = "PlanetGen -- procedural map generation on a sphere";
         MinimumSize = new Size(900, 620);
         Size = new Size(1500, 980);
@@ -214,8 +189,10 @@ public sealed partial class MainForm : Form
             {
                 if (_renderOptions.Projection != ProjectionKind.Surface || _planet is null || _glTerrainFailed || Preparing is not null)
                     return false;
+                WantLand();
                 try
                 {
+                    gpuCanvas.TakeOver();
                     _glTerrain ??= new GlSurfaceRenderer(gl);
                     if (_sheets is { IsCompletedSuccessfully: true }) _glTerrain.Prepared = _sheets.Result;
                     // The quality tier is NOT lowered while moving. Tiers used to set the octave
@@ -223,19 +200,15 @@ public sealed partial class MainForm : Form
                     // mid-stride swapped the landscape for a smoother one and swapped it back on
                     // release. The cached pyramid has since made the terrain tier-independent, but
                     // the rule stands: whatever is under the camera stays put while moving, and
-                    // resolution scale is the only motion concession.
-                    bool moving = _camera.Dragging || MovementActive;
-                    float scale = moving ? MovementScale() : 1f;
+                    // resolution scale is the only concession.
+                    float scale = _adaptiveScaling ? (float)_sharpness.Scale : 1f;
 
                     var clock = System.Diagnostics.Stopwatch.StartNew();
                     bool drawn = _glTerrain.Render(_planet, _renderOptions, w, h, scale, _waveSeconds, _waveDelta);
-                    // GL is asynchronous, so without this the stopwatch would time command
-                    // submission rather than the frame, and MovementScale would be deciding on a
-                    // number several times too small.
-                    gl.Finish();
-                    double ms = clock.Elapsed.TotalMilliseconds;
+                    // The card is still at it. What the frame costs there is known a few frames later, and to wait
+                    // for that here would cost far more than knowing it is worth.
+                    double ms = Math.Max(clock.Elapsed.TotalMilliseconds, _glTerrain.CardMs);
                     RecordFrameTime(ms);
-                    if (scale >= 0.999f) _lastFullFrameMs = ms;
                     if (_glTerrain.Prepared is { } used && drawn && used.Suits(_planet, _renderOptions.RiverThreshold))
                     {
                         // On the card by now.
@@ -264,6 +237,7 @@ public sealed partial class MainForm : Form
         var canvasHost = new Panel { Dock = DockStyle.Fill, BackColor = Color.FromArgb(18, 20, 26) };
         canvasHost.Controls.Add(_canvas);
         BuildCard(canvasHost);
+        BuildHint(canvasHost);
 
         _status = new Label
         {
@@ -277,7 +251,7 @@ public sealed partial class MainForm : Form
             Text = "Starting..."
         };
 
-        var sidebar = new Panel
+        _sidebar = new Panel
         {
             Dock = DockStyle.Right,
             Width = 330,
@@ -286,9 +260,9 @@ public sealed partial class MainForm : Form
 
         Controls.Add(canvasHost);
         Controls.Add(_status);
-        Controls.Add(sidebar);
+        Controls.Add(_sidebar);
 
-        BuildControls(sidebar);
+        BuildControls(_sidebar);
 
         _debounce = new System.Windows.Forms.Timer { Interval = 180 };
         _debounce.Tick += (_, _) => { _debounce.Stop(); StartGeneration(); };
@@ -296,63 +270,11 @@ public sealed partial class MainForm : Form
         _refine = new System.Windows.Forms.Timer { Interval = 140 };
         _refine.Tick += (_, _) => { _refine.Stop(); StartFullRender(); };
 
-        _timeTimer.Tick += (_, _) =>
-        {
-            var now = DateTime.UtcNow;
-            double dt = (now - _timeLastTick).TotalSeconds;
-            _timeLastTick = now;
-            if (!_renderOptions.ClockRunning)
-            {
-                // Paused means paused. Leaving the last delta in place let the foam field keep
-                // integrating against a frozen wave field, so it crept to equilibrium and settled
-                // instead of holding the instant it was stopped at.
-                _waveDelta = 0;
-                return;
-            }
-            if (_renderOptions.Projection == ProjectionKind.Surface && Preparing is not null)
-            {
-                // Time waits for the picture: the maps are made for this very moment.
-                _canvas.Invalidate();
-                return;
-            }
-
-            _waveSeconds += dt;
-            _waveDelta = dt;
-            // Also with the sun held still by hand: people go by the clock, not by the light.
-            _renderOptions.WindClock(dt * _renderOptions.ClockSpeed / 3600.0);
-            Follow();
-            RefreshCard();
-            RefreshCrier();
-            _panel.RefreshAll();
-            UpdateStatus();
-
-            // The surface view animates (waves and sun); other projections only care when the
-            // clock moves their lighting. GL redraws whole frames; the Skia paths cache and need
-            // the caches marked stale.
-            bool redraw = _renderOptions.Projection == ProjectionKind.Surface || _renderOptions.SunFromClock;
-            if (!redraw) return;
-            if (_canvas.IsGpuAccelerated) _canvas.Invalidate();
-            else InvalidateRender();
-        };
-        _timeTimer.Start();
-
-        _moveTimer.Tick += (_, _) =>
-        {
-            double right = (_moveKeys.Contains(Keys.D) ? 1 : 0) - (_moveKeys.Contains(Keys.A) ? 1 : 0);
-            double forward = (_moveKeys.Contains(Keys.W) ? 1 : 0) - (_moveKeys.Contains(Keys.S) ? 1 : 0);
-            bool sprint = (ModifierKeys & Keys.Shift) != 0;
-            if (!_camera.Nudge(right, forward, _moveTimer.Interval / 1000.0, sprint, _renderOptions)) return;
-
-            _refine.Stop();
-            _previewDirty = true;
-            _fullDirty = true;
-            UpdateStatus();
-            _canvas.Invalidate();
-        };
+        StartFrames();
         KeyUp += OnKeyUp;
 
         KeyDown += OnKeyDown;
-        Shown += (_, _) => StartGeneration();
+        Shown += (_, _) => { _arrivedAt = Standing; StartGeneration(); };
     }
 
     private static Planet? _probed;
@@ -459,6 +381,11 @@ public sealed partial class MainForm : Form
             // Optional 19th value: hard octave cap for pyramid generation, for the parity bisect.
             int genOctaves = camera?.Length > 18 ? (int)camera[18] : 0;
 
+            // Optional 20th value: metres under the sea.
+            if (camera?.Length > 19) options.DiveMeters = camera[19];
+            // Turns to the nearest of a kind of animal, as somebody taken there by the panel is.
+            var aim = camera?.Length > 20 && camera[20] > 0 ? Rendering.Wildlife.Ecology.All.FirstOrDefault(h => (int)h.Kind == (int)camera[20] - 1 && (camera.Length < 22 || (int)h.Way == (int)camera[21])) : null;
+
             GlSurfaceRenderer? glTerrain = null;
             if (surface && canvas is GpuSkiaCanvas gpuCanvas)
             {
@@ -466,8 +393,9 @@ public sealed partial class MainForm : Form
                 {
                     try
                     {
+                        gpuCanvas.TakeOver();
                         glTerrain ??= new GlSurfaceRenderer(gl) { WaitForGround = true, CheckHeights = Environment.GetEnvironmentVariable("PLANETGEN_PARITY") == "1" };
-                        if (camera?.Length > 18) glTerrain.GenerationOctaveCap = genOctaves;
+                        if (genOctaves > 0) glTerrain.GenerationOctaveCap = genOctaves;
                         return glTerrain.Render(planet, options, w, h, probeScale,
                                                 waveTime + probeFrame++ * probeDt, probeDt);
                     }
@@ -484,6 +412,12 @@ public sealed partial class MainForm : Form
 
             // Warm up: shader compilation and pipeline setup land on the first few frames.
             for (int i = 0; i < 5; i++) { canvas.Invalidate(); canvas.Update(); }
+            void Aim()
+            {
+                if (aim is null || glTerrain?.Wildlife?.Towards(aim, Core.Maths.Vec3.FromLatLon(options.CameraLatitude * Math.PI / 180, options.CameraLongitude * Math.PI / 180)) is not { } way) return;
+                (options.HeadingDegrees, options.PitchDegrees) = (way.Heading > 180 ? way.Heading - 360 : way.Heading, way.Pitch);
+            }
+            Aim();
             glTerrain?.ResetTiming();
 
             const int frames = 30;
@@ -497,11 +431,13 @@ public sealed partial class MainForm : Form
                 canvas.Invalidate(); canvas.Update();
             }
             double ms = clock.Elapsed.TotalMilliseconds / frames;
+            Aim();
 
             report.AppendLine($"{regions:N0} regions at {canvas.Width}x{canvas.Height}: {ms:0.0} ms/frame ({1000 / ms:0} fps)");
             if (glTerrain is { } gt && !double.IsNaN(gt.GroundElevationField))
                 report.AppendLine($"gpuElevation {gt.GroundElevationField:R} octaveCap {gt.GroundOctaveCap:R}");
             if (glTerrain != null) report.AppendLine("ground: " + glTerrain.GroundTiming);
+            if (glTerrain != null) report.AppendLine("wildlife: " + glTerrain.WildlifeCensus);
             if (glTerrain?.Parity is { } parity) report.Append(parity);
             if (glTerrain?.GroundError is { } groundError) report.AppendLine("ground layer failed: " + groundError);
             // The moon's albedo map has failed to arrive in ways that only show up in a real
@@ -569,7 +505,7 @@ public sealed partial class MainForm : Form
 
         p.Section("World");
         p.Buttons(
-            ("Randomise", () => { _planetOptions.Seed = Random.Shared.Next(1, int.MaxValue); _panel.RefreshAll(); RequestRegeneration(); }),
+            ("Randomise", () => { _planetOptions.Seed = Random.Shared.Next(1, int.MaxValue); _panel.RefreshAll(); _arrivedAt = Standing; RequestRegeneration(); }),
             ("Regenerate", StartGeneration),
             ("Reset", () => { _planetOptions = new PlanetOptions(); _renderOptions = new RenderOptions(); _panel.RefreshAll(); RequestRegeneration(); }));
         p.IntSlider("Seed", 1, 1_000_000, () => _planetOptions.Seed, v => _planetOptions.Seed = v, Regenerate);
@@ -577,6 +513,7 @@ public sealed partial class MainForm : Form
         p.Slider("Point jitter", 0, 1, () => _planetOptions.Jitter, v => _planetOptions.Jitter = v, Regenerate, "0.00");
 
         BuildPlaces(p);
+        BuildWildlife(p);
         BuildTownLife(p);
         BuildWeather(p);
 
@@ -617,6 +554,7 @@ public sealed partial class MainForm : Form
         p.Slider("River width", 0.2, 8, () => _renderOptions.RiverWidth, v => _renderOptions.RiverWidth = v, Redraw, "0.0");
 
         p.Section("View");
+        p.Buttons(("Full screen (F11)", ToggleFullScreen));
         p.Choice("Projection", () => _renderOptions.Projection, v => _renderOptions.Projection = v, Redraw);
         p.Choice("Colour by", () => _renderOptions.ColorMode, v => _renderOptions.ColorMode = v, Redraw);
         p.Slider("Latitude", -90, 90, () => _renderOptions.CameraLatitude, v => _renderOptions.CameraLatitude = v, Redraw, "0.0");
@@ -655,7 +593,7 @@ public sealed partial class MainForm : Form
             ("-1 h", () => NudgeClock(-1)),
             ("+1 h", () => NudgeClock(1)),
             ("+1 day", () => NudgeClock(24)));
-        p.Check("Playing", () => _renderOptions.ClockRunning, v => { _renderOptions.ClockRunning = v; _timeLastTick = DateTime.UtcNow; }, Redraw);
+        p.Check("Playing", () => _renderOptions.ClockRunning, v => _renderOptions.ClockRunning = v, Redraw);
         p.Slider("Time of day (h)", 0, 24, () => _renderOptions.ClockHours, v => _renderOptions.ClockHours = v, Redraw, "0.00");
         p.Slider("Time of year (0 = northern spring)", 0, 1, () => _renderOptions.Season, v => _renderOptions.Season = v, Redraw, "0.00");
         p.Slider("Day speed (x real time)", 1, 21600, () => _renderOptions.ClockSpeed, v => _renderOptions.ClockSpeed = v, () => { }, "0", logarithmic: true);
@@ -735,7 +673,7 @@ public sealed partial class MainForm : Form
         p.IntSlider("Graticule spacing", 5, 45, () => _renderOptions.GraticuleStep, v => _renderOptions.GraticuleStep = v, Redraw);
         p.Check("Starfield", () => _renderOptions.ShowStarfield, v => _renderOptions.ShowStarfield = v, Redraw);
         p.Check("Legend", () => _renderOptions.ShowLegend, v => _renderOptions.ShowLegend = v, Redraw);
-        p.Check("Keep motion smooth at 4K (softens only when needed)", () => _adaptiveScaling, v => _adaptiveScaling = v, Redraw);
+        p.Check("Keep it smooth (softer only when needed)", () => _adaptiveScaling, v => { _adaptiveScaling = v; _sharpness.Reset(); }, Redraw);
         p.Check("Trees and rocks", () => _renderOptions.ShowProps, v => _renderOptions.ShowProps = v, Redraw);
         p.Check("Caves", () => _renderOptions.ShowCaves, v => _renderOptions.ShowCaves = v, Redraw);
         p.Check("Debug: colour by LOD level", () => _renderOptions.ShowLodLevels, v => _renderOptions.ShowLodLevels = v, Redraw);
@@ -744,7 +682,7 @@ public sealed partial class MainForm : Form
         p.Section("Export");
         p.IntSlider("PNG size", 400, 8000, () => _exportSize, v => _exportSize = v, () => { }, logarithmic: true);
         p.Buttons(("Save PNG", SavePng), ("Save preset", SavePreset), ("Load preset", LoadPreset));
-        p.Note("Drag rotates; right-drag tilts; wheel zooms. Click\nsomebody to meet them. WASD moves (Shift sprints). F5 randomises,\nCtrl+S saves a PNG.");
+        p.Note("Drag rotates; right-drag tilts; wheel zooms. Click\nsomebody to meet them. WASD moves (Shift sprints), E goes up\nand Q down, also into the sea. F11 fills the screen, Esc\nleaves it. F5 randomises, Ctrl+S saves a PNG.");
     }
 
     // ------------------------------------------------------------------ generation
@@ -758,7 +696,7 @@ public sealed partial class MainForm : Form
     private void Rehearsed()
     {
         _rehearsed = true;
-        if (_rehearsal!.Needed && _canvas is GpuSkiaCanvas canvas) canvas.Renew();
+        if (_canvas is GpuSkiaCanvas canvas) canvas.Renew();
         InvalidateRender();
     }
 
@@ -776,7 +714,11 @@ public sealed partial class MainForm : Form
         {
             void Here(Action then) { if (!IsDisposed && IsHandleCreated) BeginInvoke(then); }
             var (rivers, weather, season) = (_renderOptions.RiverThreshold, _waveSeconds * _renderOptions.Weather.Pace, _renderOptions.Season);
-            _sheets = planet.ContinueWith(made => new PlanetSheets(made.Result, rivers, weather, season), TaskScheduler.Default);
+            // Nobody will see the maps of a planet that has been replaced. Only the rehearsal takes any.
+            bool first = _rehearsal is null;
+            _sheets = planet.ContinueWith(made => first || token == Volatile.Read(ref _generationToken)
+                ? new PlanetSheets(made.Result, rivers, weather, season)
+                : throw new OperationCanceledException("There is a newer planet."), TaskScheduler.Default);
             _sheets.ContinueWith(_ => Here(InvalidateRender), TaskScheduler.Default);
             _rehearsal ??= new Rehearsal(_sheets, () => Here(Rehearsed));
         }
@@ -797,7 +739,6 @@ public sealed partial class MainForm : Form
                 _planet = task.Result;
                 UpdateStatus();
                 InvalidateRender();
-                SurveySights();
             });
         });
     }
@@ -808,14 +749,16 @@ public sealed partial class MainForm : Form
     private void RecordFrameTime(double milliseconds)
     {
         _lastFrameMs = _lastFrameMs <= 0 ? milliseconds : _lastFrameMs * 0.8 + milliseconds * 0.2;
-        if (!_camera.Dragging) UpdateStatus();
+        _wordsStale = true;
     }
 
     private void UpdateStatus()
     {
         if (_planet is null || _seekingCave) return;
 
-        string frame = _lastFrameMs > 0
+        string frame = _perSecond > 0
+            ? $"   {_canvas.Backend}: {_perSecond:0} fps" + (_adaptiveScaling && _renderOptions.Projection == ProjectionKind.Surface && _sharpness.Scale < 0.995 ? $" at {_sharpness.Scale * 100:0}% sharpness" : "")
+            : _lastFrameMs > 0
             ? $"   {_canvas.Backend}: {_lastFrameMs:0.0} ms/frame"
             : $"   {_canvas.Backend}";
 
@@ -829,7 +772,9 @@ public sealed partial class MainForm : Form
         if (_renderOptions.Projection == ProjectionKind.Surface && _glTerrain is not null)
         {
             double asl = _glTerrain.GroundMetersAboveSea + _renderOptions.EyeHeightMeters;
-            pos += _glTerrain.Caves is { Inside: { } cave } caves
+            pos += _glTerrain.Dived > 0
+                ? $"   {_glTerrain.Dived:0.0} m under the sea (bottom at {_glTerrain.SeaDepth:N0} m)"
+                : _glTerrain.Caves is { Inside: { } cave } caves
                 ? $"   alt {caves.EyeLevel:N0} m ASL, in a cave ({cave.Length:0} m deep)"
                 : $"   alt {asl:N0} m ASL (ground {_glTerrain.GroundMetersAboveSea:N0} m)";
         }
@@ -877,7 +822,8 @@ public sealed partial class MainForm : Form
         // Orphan any in-flight full render. Without this its result would be adopted as current
         // even though it was drawn from the settings that just changed.
         _fullToken++;
-        _canvas.Invalidate();
+        WantLand();
+        AskForPicture();
     }
 
     private void OnPaintSurface(object? sender, SkiaPaintEventArgs e)
@@ -904,13 +850,31 @@ public sealed partial class MainForm : Form
             return;
         }
 
+        if (!PlanetRenderer.Ready(_planet, _renderOptions.RiverThreshold))
+        {
+            DrawMaps();
+            // Until they are there the last picture stays, which is better to look at than none.
+            if (_canvas.IsGpuAccelerated && _mapped is { } last && PlanetRenderer.Ready(last.Planet, last.Rivers))
+            {
+                RenderOptions options = InteractiveOptions().Clone();
+                options.RiverThreshold = last.Rivers;
+                options.ShowRealms = options.ShowSeaLanes = options.ShowRoads = options.ShowSettlements = options.ShowTradeRoutes = false;
+                PlanetRenderer.Render(canvas, last.Planet, options, width, height);
+            }
+            else if (!_canvas.IsGpuAccelerated && (_full ?? _preview) is { } picture)
+                canvas.DrawImage(picture, new SKRect(0, 0, width, height), new SKSamplingOptions(SKFilterMode.Linear, SKMipmapMode.None));
+            else canvas.Clear(new SKColor(18, 20, 26));
+            return;
+        }
+        _mapped = (_planet, _renderOptions.RiverThreshold);
+
         // On the GPU a full-resolution frame is cheap enough to redraw every paint, and its GL
         // context is bound to this thread so it could not be rendered in the background anyway.
         // That makes the preview/cache machinery below unnecessary.
         if (_canvas.IsGpuAccelerated)
         {
             var clock = System.Diagnostics.Stopwatch.StartNew();
-            PlanetRenderer.Render(canvas, _planet, InteractiveOptions(), width, height);
+            PlanetRenderer.Render(canvas, _planet, MapOptions(), width, height);
             RecordFrameTime(clock.Elapsed.TotalMilliseconds);
             return;
         }
@@ -935,6 +899,28 @@ public sealed partial class MainForm : Form
         if (!_fullPending) _refine.Start();
     }
 
+    /// <summary>The planet, and its least river, that the globe and the maps last showed.</summary>
+    private (Planet Planet, double Rivers)? _mapped;
+    private Task? _drawing;
+
+    /// <summary>Works out the maps of this planet on another thread, and shows them.</summary>
+    private void DrawMaps()
+    {
+        if (_drawing is { IsCompleted: false } || _planet is not { } planet) return;
+        double rivers = _renderOptions.RiverThreshold;
+        _drawing = Task.Run(() => new PlanetRenderer.Maps(planet, rivers)).ContinueWith(made =>
+        {
+            if (IsDisposed || !IsHandleCreated) return;
+            BeginInvoke(() =>
+            {
+                if (made.IsFaulted) { _status.Text = "Drawing the map failed: " + made.Exception?.GetBaseException().Message; return; }
+                PlanetRenderer.Use(made.Result);
+                _mapped = (planet, rivers);
+                InvalidateRender();
+            });
+        });
+    }
+
     private (int width, int height) PreviewSize(int width, int height)
     {
         int limit = PreviewMaxDimension;
@@ -957,7 +943,7 @@ public sealed partial class MainForm : Form
 
         var (w, h) = PreviewSize(width, height);
         _preview?.Dispose();
-        _preview = RenderToImage(_planet, InteractiveOptions(), w, h, fastPreview: true);
+        _preview = RenderToImage(_planet, MapOptions(), w, h, fastPreview: true);
         _previewDirty = false;
     }
 
@@ -1014,10 +1000,31 @@ public sealed partial class MainForm : Form
             });
     }
 
+    /// <summary>
+    /// Settings for the maps that this thread draws. As long as it is being worked out who lives where they
+    /// go without the towns: waiting for that would freeze the window for all of it.
+    /// </summary>
+    private RenderOptions MapOptions()
+    {
+        RenderOptions options = InteractiveOptions();
+        if (!(options.ShowRealms || options.ShowSeaLanes || options.ShowRoads || options.ShowSettlements || options.ShowTradeRoutes)) return options;
+        SettledLand? land = Inhabitants.Known(_planet!, options);
+        if (land != null && (!options.ShowTradeRoutes || TradeNetwork.Known(land) != null)) return options;
+
+        options = options.Clone();
+        options.ShowTradeRoutes = false;
+        if (land == null) options.ShowRealms = options.ShowSeaLanes = options.ShowRoads = options.ShowSettlements = false;
+        else if (_asking is not { IsCompleted: false })
+            _asking = Task.Run(() => TradeNetwork.Of(land)).ContinueWith(_ => { if (!IsDisposed && IsHandleCreated) BeginInvoke(InvalidateRender); });
+        return options;
+    }
+
+    private Task? _asking;
+
     /// <summary>Render settings for the interactive pass: overlays that cost per-edge work go.</summary>
     private RenderOptions InteractiveOptions()
     {
-        if (!(_camera.Dragging || MovementActive)) return _renderOptions;
+        if (!(_camera.Dragging || MovementActive || _camera.Moving)) return _renderOptions;
 
         var options = _renderOptions.Clone();
         options.ShowRivers = false;
@@ -1033,7 +1040,7 @@ public sealed partial class MainForm : Form
     // ------------------------------------------------------------------ interaction
 
     // FPS-style look: while the left button is held in the surface view, the pointer is hidden
-    // and recentred every move, so turning is unbounded and driven by raw deltas.
+    // and recentred for every picture, so turning is unbounded and driven by raw deltas.
     private bool _fpsLook;
     private Point _lookRestore;
 
@@ -1057,42 +1064,22 @@ public sealed partial class MainForm : Form
 
     private void OnCanvasMouseMove(object? sender, MouseEventArgs e)
     {
-        if (_fpsLook)
-        {
-            Point center = LookCenterScreen();
-            Point now = Cursor.Position;
-            int dx = now.X - center.X, dy = now.Y - center.Y;
-            if (dx == 0 && dy == 0) return; // the recentring itself
-            Cursor.Position = center;
-            _dragged += Math.Abs(dx) + Math.Abs(dy);
-
-            if (!_camera.Look(dx, dy, _canvas.Size, _renderOptions)) return;
-
-            _panel.RefreshAll();
-            UpdateStatus();
-            _refine.Stop();
-            _previewDirty = true;
-            _fullDirty = true;
-            _canvas.Invalidate();
-            return;
-        }
-
-        if (!_camera.Move(e.Location, _canvas.Size, _renderOptions)) return;
-
-        _panel.RefreshAll();
-        UpdateStatus();
+        // Looking around is done picture by picture, not by every word from the mouse, which can come a thousand times a second.
+        if (_fpsLook || !_camera.Move(e.Location, _canvas.Size, _renderOptions)) return;
+        _wordsStale = true;
 
         // Only the preview is worth producing mid-drag; the sharp frame waits for the drag to end.
         _refine.Stop();
         _previewDirty = true;
         _fullDirty = true;
-        _canvas.Invalidate();
+        AskForPicture();
     }
 
     private void OnCanvasMouseUp(object? sender, MouseEventArgs e)
     {
         if (_fpsLook && e.Button == MouseButtons.Left)
         {
+            Turned();
             _fpsLook = false;
             _canvas.Capture = false;
             Cursor.Position = _lookRestore;
@@ -1107,18 +1094,16 @@ public sealed partial class MainForm : Form
 
     private void OnCanvasMouseWheel(object? sender, MouseEventArgs e)
     {
-        if (!_camera.Wheel(e.Delta, _renderOptions)) return;
-        _panel.RefreshAll();
-        InvalidateRender();
+        _camera.Wheel(e.Delta, _renderOptions);
     }
 
     private void OnKeyDown(object? sender, KeyEventArgs e)
     {
-        // WASD moves the camera (see CameraController.Nudge); the old R/S hotkeys moved to
+        // WASD moves the camera (see CameraController.Step); the old R/S hotkeys moved to
         // F5/Ctrl+S so movement keys stay clean.
-        if (e.KeyCode is Keys.W or Keys.A or Keys.S or Keys.D && !e.Control)
+        if (e.KeyCode is Keys.W or Keys.A or Keys.S or Keys.D or Keys.Q or Keys.E && !e.Control)
         {
-            if (_moveKeys.Add(e.KeyCode) && _moveKeys.Count == 1) _moveTimer.Start();
+            _moveKeys.Add(e.KeyCode);
             e.Handled = true;
             return;
         }
@@ -1132,31 +1117,41 @@ public sealed partial class MainForm : Form
             case Keys.F5:
                 _planetOptions.Seed = Random.Shared.Next(1, int.MaxValue);
                 _panel.RefreshAll();
+                _arrivedAt = Standing;
                 StartGeneration();
                 break;
             case Keys.S when e.Control:
                 SavePng();
+                break;
+            case Keys.F11:
+            case Keys.Enter when e.Alt:
+            case Keys.Escape when _fullScreen:
+                ToggleFullScreen();
+                e.Handled = e.SuppressKeyPress = true;
                 break;
         }
     }
 
     private void OnKeyUp(object? sender, KeyEventArgs e)
     {
-        if (e.KeyCode is Keys.W or Keys.A or Keys.S or Keys.D)
+        if (e.KeyCode is Keys.W or Keys.A or Keys.S or Keys.D or Keys.Q or Keys.E)
         {
             _moveKeys.Remove(e.KeyCode);
-            if (_moveKeys.Count == 0)
-            {
-                _moveTimer.Stop();
-                InvalidateRender(); // sharp frame after movement stops
-            }
         }
+    }
+
+    /// <summary>Somebody who goes to another window lets go of the keys there, and this one never hears of it.</summary>
+    protected override void OnDeactivate(EventArgs e)
+    {
+        _moveKeys.Clear();
+        base.OnDeactivate(e);
     }
 
     protected override void Dispose(bool disposing)
     {
         if (disposing)
         {
+            StopFrames();
             _fullToken++; // orphan any in-flight render so its result is discarded
             _preview?.Dispose();
             _full?.Dispose();

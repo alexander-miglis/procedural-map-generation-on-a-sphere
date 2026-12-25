@@ -19,6 +19,22 @@
       "problemMatcher": "$msCompile"
     },
     {
+      "label": "build for stepping",
+      "detail": "Build the app without optimisation, for stepping through code line by line.",
+      "command": "dotnet",
+      "type": "process",
+      "args": [
+        "build",
+        "${workspaceFolder}/src/PlanetGen.App",
+        "-c",
+        "Stepping",
+        "-property:GenerateFullPaths=true",
+        "-consoleloggerparameters:NoSummary"
+      ],
+      "group": "build",
+      "problemMatcher": "$msCompile"
+    },
+    {
       "label": "build release",
       "detail": "Build the whole solution (Release).",
       "command": "dotnet",

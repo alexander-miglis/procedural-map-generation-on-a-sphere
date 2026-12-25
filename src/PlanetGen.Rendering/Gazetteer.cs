@@ -1,5 +1,6 @@
 using PlanetGen.Core.Civilization;
 using PlanetGen.Core.Generation;
+using PlanetGen.Core.Internal;
 using PlanetGen.Core.Landscape;
 using PlanetGen.Core.Maths;
 
@@ -100,7 +101,7 @@ public static class Gazetteer
         double middle = Math.Max(ground.At(sight.At, 30).HeightMeters, 0) + sight.Rise;
         const int Steps = 14, Around = 12;
         var tries = new (double Clear, Vec3 At, double Eye, double Stands)[Around];
-        Parallel.For(0, Around, k =>
+        Work.For(Around, k =>
         {
             double turn = (k + 1) / 2 * (k % 2 == 0 ? 1 : -1) * 2 * Math.PI / Around;
             Vec3 at = Geo.Offset(sight.At, sight.From + turn, sight.Distance);

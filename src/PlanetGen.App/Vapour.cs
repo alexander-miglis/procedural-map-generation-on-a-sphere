@@ -65,6 +65,8 @@ public sealed class Vapour : IDisposable
     /// <param name="pixelAngle">Radians to a pixel.</param>
     public void Begin(Vec3 camera, double altitude, double pixelAngle)
     {
+        Smoking = false;
+        _smokers.Clear();
         _camera = camera;
         _eye = camera * (Geo.Radius + altitude);
         _pixelAngle = pixelAngle;
@@ -100,8 +102,49 @@ public sealed class Vapour : IDisposable
         Vec3 up = mouth.Normalized();
         // A breeze lays the smoke over; in a gale there is hardly any to see.
         double rise = 15 / (1 + WindSpeed * 0.12), drift = 4 + WindSpeed * 1.5;
-        float thick = (float)(0.34 * (1 - Geo.Smooth(900, 1400, away)) * (0.6 + 0.7 * Geo.Hash((long)(seed * 1e6), 3)) * (0.25 + 0.75 * fire));
+        float thick = (float)(0.52 * (1 - Geo.Smooth(900, 1400, away)) * (0.6 + 0.7 * Geo.Hash((long)(seed * 1e6), 3)) * (0.25 + 0.75 * fire));
         Add(_chimneys, rel, 0, up, seed, Downwind(up) * drift, (float)rise, new(0.22f, 2.6f, thick, 11), new(0.80f, 0.80f, 0.83f, 0));
+    }
+
+    /// <summary>Whether anything smokes down on the sea floor.</summary>
+    public bool Smoking { get; private set; }
+
+    /// <summary>What boils out of a hot spring in the deep, black with ore. <paramref name="mouth"/> is in metres from the planet's middle.</summary>
+    public void Smoker(Vec3 mouth, float seed)
+    {
+        Vec3 rel = mouth - _eye;
+        if (rel.Length > 90) return;
+        Smoking = true;
+        _smokers.Add((rel, mouth.Normalized(), seed));
+    }
+
+    private readonly List<(Vec3 Rel, Vec3 Up, float Seed)> _smokers = new();
+
+    /// <summary>The far ones first, for they are dark and the near ones are in front of them.</summary>
+    private void Smoulder()
+    {
+        _chimneys.Queued.Clear();
+        foreach (var (rel, up, seed) in _smokers.OrderByDescending(s => s.Rel.LengthSquared))
+        {
+            float thick = (float)(0.85 * (1 - Geo.Smooth(60, 90, rel.Length)));
+            Vector4 ore = new(0.20f, 0.185f, 0.17f, 0);
+            // There is no wind down there, but the whole sea creeps along. It leaves the mouth in a jet, and billows out over that.
+            Add(_chimneys, rel, 0, up, seed, Downwind(up) * 2.2, 7 + 3 * seed, new(0.16f, 1.5f, thick, 9), ore);
+            Add(_chimneys, rel - up * 0.1, 0, up, seed + 0.31f, Downwind(up) * 0.12, 1.9f + seed, new(0.13f, 0.42f, Math.Min(1, thick * 1.15f), 4.5f), ore);
+        }
+        _smokers.Clear();
+    }
+
+    /// <summary>The breath of a whale. <paramref name="hole"/> is in metres from the planet's middle.</summary>
+    /// <param name="high">Metres it goes up.</param>
+    /// <param name="much">How far into it, 0..1 and back.</param>
+    public void Spout(Vec3 hole, float seed, double high, double much)
+    {
+        Vec3 rel = hole - _eye;
+        double away = rel.Length;
+        if (away > 3000) return;
+        float thick = (float)(0.62 * much * (1 - Geo.Smooth(2000, 3000, away)));
+        Add(_chimneys, rel, 0, hole.Normalized(), seed, Downwind(hole.Normalized()) * (0.5 + 0.12 * WindSpeed), (float)high, new((float)(0.05 * high), (float)(0.42 * high), thick, 1.6f), new(0.95f, 0.97f, 1.0f, 0));
     }
 
     /// <summary>The fires the sea mirrors: from the eye, metres, nearest first.</summary>
@@ -230,10 +273,12 @@ public sealed class Vapour : IDisposable
     }
 
     /// <summary>Draws it all over the finished picture. Blending on, depth writes off.</summary>
-    public unsafe void Draw()
+    /// <param name="underWater">Only what there is of it on the sea floor.</param>
+    public unsafe void Draw(bool underWater = false)
     {
         Sources = 0;
-        foreach (Batch b in new[] { _wakes, _craters, _chimneys, _fires })
+        if (underWater) Smoulder();
+        foreach (Batch b in underWater ? new[] { _chimneys } : new[] { _wakes, _craters, _chimneys, _fires })
         {
             int count = b.Queued.Count / SourceFloats;
             if (count == 0) continue;
@@ -443,6 +488,8 @@ public sealed class Vapour : IDisposable
                 float sunlit = clamp(dot(n, sunWorld) * 0.6 + 0.4, 0.0, 1.0) * daylightAt(up) * cloudSun(vRel * 6371000.0);
                 light = daylit(ambientAt(up) * 1.30, sunlit) * 1.08 + moonLight(n, up);
                 light += vec3(1.0, 0.34, 0.08) * (2.2 * vTint.w * vLook.y * (1.0 - 0.75 * daylightAt(up)));
+                // Down on the sea floor nothing but the lamp shows it.
+                if (uDiver.x > 0.0) light = (light * daylightDown(-uDiver.x) + 2.2 * lampLight(vRel * 6371000.0, n) * (0.55 + 0.9 * cloud)) * exp(-seaMurk() * dist * 6371000.0);
             } else {
                 if (underLid(dist)) discard;
                 float s = vAt.y, x = abs(vAt.x), along = clamp(s / vHull, 0.0, 1.0), astern = s - vHull, tail = vLook.y - vHull;
@@ -466,7 +513,7 @@ public sealed class Vapour : IDisposable
                 light = daylit(ambientAt(up), daylightAt(up) * max(dot(up, sunWorld), 0.0) * mix(0.24, 1.0, cloudSun(vRel * 6371000.0))) + moonLight(up, up);
             }
             if (alpha < 0.003) discard;
-            vec3 color = mix(vTint.rgb * light, hazeColor(view), fogOf(dist, cameraAltitude(), cameraAltitude() + dot(vRel, camPos)));
+            vec3 color = uDiver.x > 0.0 ? vTint.rgb * light : mix(vTint.rgb * light, hazeColor(view), fogOf(dist, cameraAltitude(), cameraAltitude() + dot(vRel, camPos)));
             fragColor = vec4(color, alpha);
         }
         """;

@@ -5,6 +5,7 @@ using System.Text.Json;
 using PlanetGen.Core.Landscape;
 using PlanetGen.Core.Maths;
 using PlanetGen.Rendering.Medieval;
+using PlanetGen.Rendering.Wildlife;
 using Silk.NET.OpenGL;
 using SkiaSharp;
 
@@ -25,6 +26,12 @@ public sealed class KitModel
     /// <summary>Metres from the foot to the farthest corner. A guess until the model has been made.</summary>
     public float Radius { get; internal set; }
 
+    /// <summary>
+    /// How large the smallest thing about it is, next to a house. A house may be drawn with its middle level of
+    /// detail when a pixel covers a hand's breadth of it; a hare is gone by then.
+    /// </summary>
+    internal float Grain { get; init; } = 1;
+
     internal readonly record struct Slot(int BaseVertex, int FirstIndex, int IndexCount, int PoseVertices, int LidCount);
     internal readonly Slot?[] Slots = new Slot?[3];
     internal readonly bool[] Asked = new bool[3];
@@ -37,6 +44,27 @@ public sealed class KitModel
     internal Vector3? Beacon;
     /// <summary>Fires to cook on, and torches that are lit after dark.</summary>
     internal Vector3[] Hearths = [], Torches = [];
+    /// <summary>Whether it has any fire that can be seen from farther off than smoke can.</summary>
+    internal bool Shines;
+}
+
+/// <summary>
+/// Something that never moves, worked out once: a town has tens of thousands of these, and every picture goes
+/// through all that are in view.
+/// </summary>
+internal struct Standing
+{
+    /// <summary>Where it stands, and the point of the sea below it, in metres from the planet's middle.</summary>
+    public Vec3 Middle, Foot;
+    public KitModel Model;
+    /// <summary>How far it is drawn, metres, and how much larger it is than its model.</summary>
+    public double Range, Size;
+
+    public static Standing Of(KitModel model, in KitPlace place, double range) => new()
+    {
+        Middle = place.At * (Geo.Radius + place.Level), Foot = place.At * Geo.Radius,
+        Model = model, Range = range, Size = place.Scale * Math.Max(1, place.StretchX)
+    };
 }
 
 /// <summary>Where a model stands, and how.</summary>
@@ -52,10 +80,10 @@ public struct KitPlace
     /// <summary>
     /// 1 to lie on the drawn ground whatever its shape, 0 to stand at its level, -1 never to follow the
     /// ground. <see cref="Afoot"/> stands on the drawn ground without bending to it, <see cref="Afloat"/>
-    /// rides the drawn sea.
+    /// rides the drawn sea, and <see cref="Stepping"/> is for four feet: upright, each foot on the ground under it.
     /// </summary>
     public float Ground;
-    public const float Afoot = 2, Afloat = 3;
+    public const float Afoot = 2, Afloat = 3, Stepping = 4;
     /// <summary>Metres above whatever it stands on, for something afoot.</summary>
     public float Lift;
     /// <summary>For a model with poses: which, 0..8, and how far on to the next.</summary>
@@ -87,7 +115,8 @@ public struct KitPlace
 /// </summary>
 public sealed class KitRenderer : IDisposable
 {
-    private const int VertexBytes = 28, InstanceFloats = 20, MaxInstances = 60_000;
+    internal const int InstanceFloats = 20;
+    private const int VertexBytes = 28, MaxInstances = 60_000;
 
     private readonly GL _gl;
     private readonly uint _vao, _instances;
@@ -105,7 +134,7 @@ public sealed class KitRenderer : IDisposable
     private readonly List<(KitModel.Slot Slot, int First, int Count)> _draws = new();
     private readonly float[] _data = new float[MaxInstances * InstanceFloats];
 
-    private Vec3 _camera, _forward, _right, _up;
+    private Vec3 _camera, _eye, _forward, _right, _up;
     private double _altitude, _pixelAngle, _sideNormal, _topNormal, _sideCos, _topCos;
 
     /// <summary>Where the smoke of the houses goes. Null for none.</summary>
@@ -177,6 +206,11 @@ public sealed class KitRenderer : IDisposable
     public KitModel Cycle(object key, Func<int, KitMesh[]> make, float radius = 2)
         => _models.GetOrAdd(key, _ => new KitModel(make, radius));
 
+    /// <summary>The same for an animal or a plant, any number of poses: its levels of detail go by its size.</summary>
+    /// <param name="radius">Metres, as it really is.</param>
+    public KitModel Living(object key, Func<int, KitMesh[]> make, float radius)
+        => _models.GetOrAdd(key, _ => new KitModel(make, radius) { Grain = Math.Clamp(radius / 6, 0.004f, 1) });
+
     private void MakeWanted(bool now)
     {
         void Run()
@@ -190,7 +224,7 @@ public sealed class KitRenderer : IDisposable
                 if (job.Lod == 2) Reglaze(poses[0]);
                 _made.Enqueue((job.Model, job.Lod, poses.Length, Pack(poses), [.. poses[0].Indices, .. poses[0].Lid], poses[0].Lid.Count,
                                poses[0].Vertices.Count == 0 ? 0 : MathF.Sqrt(poses.Max(p => p.Vertices.Max(v => v.Position.LengthSquared()))),
-                               poses[0].Anchors.Where(a => a.Kind == "chimney").Select(a => a.Position).ToArray(),
+                               poses[0].Anchors.Where(a => a.Kind is "chimney" or "smoke").Select(a => a.Position).ToArray(),
                                poses[0].Anchors.Where(a => a.Kind == "beacon").Select(a => (Vector3?)a.Position).FirstOrDefault(),
                                poses[0].Anchors.Where(a => a.Kind == "fire").Select(a => a.Position).ToArray(),
                                poses[0].Anchors.Where(a => a.Kind == "torch").Select(a => a.Position).ToArray()));
@@ -200,7 +234,7 @@ public sealed class KitRenderer : IDisposable
         else if (!_wanted.IsEmpty && _maker is null or { IsCompleted: true })
         {
             if (_maker is { IsFaulted: true }) Note ??= "kit: " + _maker.Exception!.GetBaseException().Message;
-            _maker = Task.Run(Run);
+            _maker = Core.Internal.Work.Aside(Run);
         }
 
         // A frame's worth at a time: uploading a whole city at once would be felt.
@@ -213,6 +247,7 @@ public sealed class KitRenderer : IDisposable
             m.Model.Beacon ??= m.Beacon;
             if (m.Hearths.Length > m.Model.Hearths.Length) m.Model.Hearths = m.Hearths;
             if (m.Torches.Length > m.Model.Torches.Length) m.Model.Torches = m.Torches;
+            m.Model.Shines = m.Model.Beacon != null || m.Model.Hearths.Length + m.Model.Torches.Length > 0;
         }
     }
 
@@ -333,6 +368,7 @@ public sealed class KitRenderer : IDisposable
     {
         _camera = camera;
         _altitude = altitude;
+        _eye = camera * (Geo.Radius + altitude);
         (_forward, _right, _up) = (forward, right, up);
         _pixelAngle = pixelAngle;
         double side = Math.Atan(tanHalf * aspect), top = Math.Atan(tanHalf);
@@ -352,27 +388,45 @@ public sealed class KitRenderer : IDisposable
     /// </summary>
     public double Sees(Vec3 at, double level, double radius, double margin = 0)
     {
-        Vec3 v = at * (Geo.Radius + level) - _camera * (Geo.Radius + _altitude);
-        double r = radius + margin, depth = v.Dot(_forward);
+        return Sees(at * (Geo.Radius + level) - _eye, radius + margin);
+    }
+
+    private double Sees(Vec3 v, double r)
+    {
+        double depth = v.Dot(_forward);
         if (depth < -r) return -1;
         if (Math.Abs(v.Dot(_right)) * _sideCos - depth * _sideNormal > r) return -1;
         if (Math.Abs(v.Dot(_up)) * _topCos - depth * _topNormal > r) return -1;
         return v.Length;
     }
 
-    /// <summary>What comes out of the chimneys of a house with a fire of some size in it.</summary>
-    private void Smoke(KitModel model, in KitPlace place, double size, double fire)
+    /// <summary>Whether the camera can see all of a sphere, so that nothing in it has to be asked about.</summary>
+    public bool SeesAllOf(Vec3 at, double level, double radius)
     {
-        if (fire <= 0.04 || Sees(place.At, place.Level, size + 30) is < 0 or > 1400) return;
+        Vec3 v = at * (Geo.Radius + level) - _eye;
+        double depth = v.Dot(_forward);
+        return depth > radius && Math.Abs(v.Dot(_right)) * _sideCos - depth * _sideNormal < -radius
+                              && Math.Abs(v.Dot(_up)) * _topCos - depth * _topNormal < -radius;
+    }
+
+    /// <summary>What comes out of the mouths of a hot spring on the sea floor.</summary>
+    public void Smoulder(KitModel model, in KitPlace place)
+    {
         for (int i = 0; i < model.Chimneys.Length; i++)
+            Vapour!.Smoker(Point(place, model.Chimneys[i]), (float)Geo.Hash(BitConverter.SingleToInt32Bits(place.Seed), (long)(place.At.X * 1e9), i) * 0.5f);
+    }
+
+    /// <summary>What comes out of the chimneys of a house, given how much of a fire there is under each.</summary>
+    private void Smoke(KitModel model, in KitPlace place, double size, ReadOnlySpan<float> fires)
+    {
+        if (fires.IndexOfAnyExceptInRange(float.MinValue, 0.04f) < 0 || Sees(place.At, place.Level, size + 30) is < 0 or > 1400) return;
+        for (int i = 0; i < Math.Min(model.Chimneys.Length, fires.Length); i++)
         {
-            // The kitchen first; the other rooms only have a fire when it is worth it.
-            double here = i == 0 ? fire : Math.Clamp((fire - 0.45) * 1.8, 0, 1);
-            if (here <= 0.04) continue;
+            if (fires[i] <= 0.04f) continue;
             double seed = Geo.Hash(BitConverter.SingleToInt32Bits(place.Seed), (long)(place.At.X * 1e9), i) * 0.5;
             Vector3 c = model.Chimneys[i] * place.Scale;
             Vec3 side = place.Up.Cross(place.Forward);
-            Vapour!.Chimney(place.At * (Geo.Radius + place.Level) + side * (c.X * place.StretchX) + place.Up * c.Y + place.Forward * c.Z, (float)seed, (float)here);
+            Vapour!.Chimney(place.At * (Geo.Radius + place.Level) + side * (c.X * place.StretchX) + place.Up * c.Y + place.Forward * c.Z, (float)seed, fires[i]);
         }
     }
 
@@ -389,24 +443,53 @@ public sealed class KitRenderer : IDisposable
                                      + 640 * (Math.Clamp((int)MathF.Round((f.X + 5) * 10), 0, 99) + 100 * Math.Clamp((int)MathF.Round((f.Z + 5) * 10), 0, 99));
 
     /// <summary>Queues a model for this frame if it is in view and large enough to matter.</summary>
-    /// <param name="fire">How much of a fire there is under its chimneys, 0..1.</param>
-    public void Add(KitModel model, in KitPlace place, double range = double.MaxValue, double fire = 0)
+    /// <param name="fires">How much of a fire there is under each of its chimneys, 0..1.</param>
+    public void Add(KitModel model, in KitPlace place, double range = double.MaxValue, ReadOnlySpan<float> fires = default)
     {
-        double size = model.Radius * place.Scale * Math.Max(1, place.StretchX);
-        if (Vapour != null && model.Chimneys.Length > 0) Smoke(model, place, size, fire);
-        if (Vapour != null)
-        {
-            if (model.Beacon is { } brazier) Vapour.Beacon(Point(place, brazier), place.Seed);
-            foreach (Vector3 hearth in model.Hearths) Vapour.Campfire(Point(place, hearth), place.Seed);
-            if (Vapour.Dark > 0.02)
-                for (int i = 0; i < model.Torches.Length; i++) Vapour.Torch(Point(place, model.Torches[i]), place.Seed + i * 0.37f);
-        }
-        double distance = Sees(place.At, place.Level, size, 25);
+        Burn(model, place, fires);
+        double size = model.Radius * place.Scale * Math.Max(1, place.StretchX), distance = Sees(place.At, place.Level, size, 25);
         if (distance < 0 || distance - size > range || size < distance * _pixelAngle * 0.8) return;
+        int lod = LodOf(model, distance, size);
+        if (lod < 0) return;
+        Span<float> instance = Next(model, lod);
+        Describe(place, instance);
+        Finish(model, lod, place.At * Geo.Radius, instance);
+    }
 
+    /// <summary>The same for something that never moves. Its fires are for <see cref="Burn"/>.</summary>
+    /// <param name="described">What <see cref="Describe"/> made of its place.</param>
+    /// <param name="inside">Whether it is known to be in view.</param>
+    internal void Add(in Standing it, ReadOnlySpan<float> described, bool inside)
+    {
+        KitModel model = it.Model;
+        double size = model.Radius * it.Size;
+        Vec3 v = it.Middle - _eye;
+        double distance = inside ? v.Length : Sees(v, size + 25);
+        if (distance < 0 || distance - size > it.Range || size < distance * _pixelAngle * 0.8) return;
+        int lod = LodOf(model, distance, size);
+        if (lod < 0) return;
+        Span<float> instance = Next(model, lod);
+        described.CopyTo(instance);
+        Finish(model, lod, it.Foot, instance);
+    }
+
+    /// <summary>The smoke and the flames of a model.</summary>
+    public void Burn(KitModel model, in KitPlace place, ReadOnlySpan<float> fires)
+    {
+        if (Vapour == null) return;
+        if (model.Chimneys.Length > 0) Smoke(model, place, model.Radius * place.Scale * Math.Max(1, place.StretchX), fires);
+        if (model.Beacon is { } brazier) Vapour.Beacon(Point(place, brazier), place.Seed);
+        foreach (Vector3 hearth in model.Hearths) Vapour.Campfire(Point(place, hearth), place.Seed);
+        if (Vapour.Dark > 0.02)
+            for (int i = 0; i < model.Torches.Length; i++) Vapour.Torch(Point(place, model.Torches[i]), place.Seed + i * 0.37f);
+    }
+
+    /// <summary>The level of detail to draw it at, of those there are; the ones there are not are asked for. -1 if there are none.</summary>
+    private int LodOf(KitModel model, double distance, double size)
+    {
         // Metres a pixel covers there: what is finer than that need not be drawn.
         double pixel = Math.Max(distance - size * 0.6, 1) * _pixelAngle;
-        int lod = pixel < 0.085 ? 0 : pixel < 0.42 ? 1 : 2;
+        int lod = pixel < 0.085 * model.Grain ? 0 : pixel < 0.42 * model.Grain ? 1 : 2;
         for (int i = lod; i < 3; i++)
         {
             if (model.Slots[i] != null) { lod = i; break; }
@@ -417,26 +500,44 @@ public sealed class KitRenderer : IDisposable
             }
             if (i == 2)
             {
-                if (model.Slots[0] == null && model.Slots[1] == null) return;
+                if (model.Slots[0] == null && model.Slots[1] == null) return -1;
                 lod = model.Slots[1] != null ? 1 : 0;
             }
         }
+        return lod;
+    }
 
+    /// <summary>Room for one more of a model in this picture.</summary>
+    private Span<float> Next(KitModel model, int lod)
+    {
         if (!model.Listed)
         {
             model.Listed = true;
             _queue.Add(model);
         }
-        Vec3 rel = place.At * Geo.Radius - _camera * (Geo.Radius + _altitude);
-        ReadOnlySpan<float> instance = stackalloc float[InstanceFloats]
-        {
-            (float)rel.X, (float)rel.Y, (float)rel.Z, (float)place.Level,
-            (float)place.Forward.X, (float)place.Forward.Y, (float)place.Forward.Z, place.Ground,
-            (float)place.Up.X, (float)place.Up.Y, (float)place.Up.Z, place.StretchX,
-            place.Scale, place.Tint & 0xFFFFFF, place.Seed, model.Radius,
-            model.Slots[lod]?.PoseVertices ?? 0, place.Pose, place.Lift, PackFire(model.Beacon)
-        };
-        model.Queued[lod].AddRange(instance);
+        List<float> list = model.Queued[lod];
+        int n = list.Count;
+        CollectionsMarshal.SetCount(list, n + InstanceFloats);
+        return CollectionsMarshal.AsSpan(list).Slice(n, InstanceFloats);
+    }
+
+    /// <summary>All of an instance that does not change with the camera or the model.</summary>
+    internal static void Describe(in KitPlace place, Span<float> to)
+    {
+        (to[0], to[1], to[2], to[3]) = (0, 0, 0, (float)place.Level);
+        (to[4], to[5], to[6], to[7]) = ((float)place.Forward.X, (float)place.Forward.Y, (float)place.Forward.Z, place.Ground);
+        (to[8], to[9], to[10], to[11]) = ((float)place.Up.X, (float)place.Up.Y, (float)place.Up.Z, place.StretchX);
+        (to[12], to[13], to[14], to[15]) = (place.Scale, place.Tint & 0xFFFFFF, place.Seed, 0);
+        (to[16], to[17], to[18], to[19]) = (0, place.Pose, place.Lift, 0);
+    }
+
+    private void Finish(KitModel model, int lod, Vec3 foot, Span<float> instance)
+    {
+        Vec3 rel = foot - _eye;
+        (instance[0], instance[1], instance[2]) = ((float)rel.X, (float)rel.Y, (float)rel.Z);
+        instance[15] = model.Radius;
+        instance[16] = model.Slots[lod]?.PoseVertices ?? 0;
+        instance[19] = PackFire(model.Beacon);
     }
 
     /// <summary>
@@ -445,6 +546,7 @@ public sealed class KitRenderer : IDisposable
     /// </summary>
     public bool End(bool wait)
     {
+        TakeSkins(wait);
         bool missing = wait && !_wanted.IsEmpty;
         MakeWanted(missing);
         if (missing) return true;
@@ -535,16 +637,60 @@ public sealed class KitRenderer : IDisposable
                 Fill(_albedo, layer, Path.Combine(folder, entry.Value.GetProperty("albedo").GetString()!));
                 Fill(_normal, layer, Path.Combine(folder, entry.Value.GetProperty("normal").GetString()!));
             }
-            foreach (uint t in new[] { _albedo, _normal })
+            GenerateMipmaps();
+            for (KitMaterial skin = WildlifeSkins.First; skin <= WildlifeSkins.Last; skin++) _tile[(int)skin] = WildlifeSkins.Metres(skin);
+            _skins = Core.Internal.Work.Aside(() =>
             {
-                _gl.BindTexture(TextureTarget.Texture2DArray, t);
-                _gl.GenerateMipmap(TextureTarget.Texture2DArray);
-            }
+                var drawn = new (KitMaterial, byte[], byte[])[WildlifeSkins.Last - WildlifeSkins.First + 1];
+                for (int i = 0; i < drawn.Length; i++)
+                {
+                    var skin = (KitMaterial)((int)WildlifeSkins.First + i);
+                    (byte[] albedo, byte[] normal) = WildlifeSkins.Draw(skin);
+                    drawn[i] = (skin, albedo, normal);
+                }
+                return drawn;
+            });
         }
         catch (Exception ex) when (ex is IOException or JsonException or KeyNotFoundException or InvalidOperationException)
         {
             Note = "medieval textures: " + ex.Message;
         }
+    }
+
+    /// <summary>Fur and scales are drawn while the first pictures are already up.</summary>
+    private Task<(KitMaterial Skin, byte[] Albedo, byte[] Normal)[]>? _skins;
+    private int _skinsTaken;
+
+    private void TakeSkins(bool wait)
+    {
+        if (_skins == null || !(wait || _skins.IsCompleted)) return;
+        if (_skins.IsFaulted) { Note ??= "skins: " + _skins.Exception!.GetBaseException().Message; _skins = null; return; }
+        var drawn = _skins.Result;
+        do
+        {
+            var (skin, albedo, normal) = drawn[_skinsTaken++];
+            Fill(_albedo, (int)skin, albedo);
+            Fill(_normal, (int)skin, normal);
+        } while (wait && _skinsTaken < drawn.Length);
+        if (_skinsTaken < drawn.Length) return;
+        _skins = null;
+        GenerateMipmaps();
+    }
+
+    private void GenerateMipmaps()
+    {
+        foreach (uint t in new[] { _albedo, _normal })
+        {
+            _gl.BindTexture(TextureTarget.Texture2DArray, t);
+            _gl.GenerateMipmap(TextureTarget.Texture2DArray);
+        }
+    }
+
+    private unsafe void Fill(uint texture, int layer, byte[] rgba)
+    {
+        _gl.BindTexture(TextureTarget.Texture2DArray, texture);
+        fixed (byte* p = rgba)
+            _gl.TexSubImage3D(TextureTarget.Texture2DArray, 0, 0, 0, layer, MaterialSize, MaterialSize, 1, PixelFormat.Rgba, PixelType.UnsignedByte, p);
     }
 
     private const int MaterialSize = 512;
@@ -565,7 +711,7 @@ public sealed class KitRenderer : IDisposable
 
     private unsafe void Fill(uint texture, int layer, string path)
     {
-        using var decoded = SKBitmap.Decode(path) ?? throw new IOException("cannot read " + Path.GetFileName(path));
+        using var decoded = PictureFile.Decode(path) ?? throw new IOException("cannot read " + Path.GetFileName(path));
         using var bitmap = new SKBitmap(new SKImageInfo(MaterialSize, MaterialSize, SKColorType.Rgba8888, SKAlphaType.Unpremul));
         using (var canvas = new SKCanvas(bitmap)) canvas.DrawBitmap(decoded, new SKRect(0, 0, MaterialSize, MaterialSize));
         _gl.BindTexture(TextureTarget.Texture2DArray, texture);
@@ -640,7 +786,7 @@ public sealed class KitRenderer : IDisposable
             vec3 sd = (iAt.xyz + camPos * uEyeLevel) / 6371000.0;
             vec2 t = vec2(dot(sd, east), dot(sd, north));
             vec2 en = pyrAnchorOff + t * (1.0 + dot(t, t) / 6.0);
-            if (iForward.w > 2.5) {
+            if (iForward.w > 2.5 && iForward.w < 3.5) {
                 // Afloat. A hull spans the short waves and climbs the long ones.
                 float want = 4.0 / R_METERS, reach = iLook.w * iLook.x;
                 Ocean o = oceanAt((en - pyrAnchorOff) * R_METERS, waterDepthAt(en, want), shoreAt(en), reach * 0.16);
@@ -654,6 +800,15 @@ public sealed class KitRenderer : IDisposable
             if (iForward.w > 1.5 && iForward.w < 2.5) {
                 float spacing;
                 level = drawnGround(en, spacing) + iPose.z;
+            }
+            else if (iForward.w > 3.5) {
+                // Leaning with the slope along the body and across it, legs and all.
+                float spacing, unused, reach = max(0.12, 0.45 * iLook.w * iLook.x);
+                level = drawnGround(en, spacing) + iPose.z;
+                vec2 ahead = vec2(dot(forward, east), dot(forward, north)) * reach / 6371000.0, aside = vec2(dot(side, east), dot(side, north)) * reach * 0.5 / 6371000.0;
+                float climb = (drawnGround(en + ahead, unused) - drawnGround(en - ahead, unused)) / (2.0 * reach);
+                float bank = (drawnGround(en + aside, unused) - drawnGround(en - aside, unused)) / reach;
+                p.y += p.z * clamp(climb, -1.2, 1.2) + p.x * clamp(bank, -1.0, 1.0);
             }
             else if (iForward.w > -0.5 && iForward.w < 1.5) {
                 float spacing, drawn = drawnGround(en, spacing);
@@ -673,7 +828,7 @@ public sealed class KitRenderer : IDisposable
         }
         """;
 
-    public const string VertexMain = """
+    public const string VertexMain = Skins + """
 
         uniform mat4 uViewProj;
         out vec3 vRel, vNormal, vUp;
@@ -682,6 +837,7 @@ public sealed class KitRenderer : IDisposable
         out float vFoot;
         flat out int vMaterial;
         flat out float vPane;
+        out float vShine;
         out vec4 vFire;                         // from the signal fire, metres; 1 if there is one
 
         void main() {
@@ -696,11 +852,19 @@ public sealed class KitRenderer : IDisposable
             float t = iLook.y;
             vTint = aTint.rgb * vec3(mod(t, 256.0), mod(floor(t / 256.0), 256.0), floor(t / 65536.0)) / 255.0;
             // A ship's sides are not damp for being near the water, nor a horse's belly dirty.
-            vFoot = iForward.w > 1.5 ? 1.3 : aPos.y * iLook.x;
+            vFoot = iForward.w > 1.5 || aMaterial > 17.5 ? 1.3 : aPos.y * iLook.x;
             vMaterial = int(aMaterial + 0.5);
+            vShine = vMaterial >= FIRST_SKIN ? 1.0 - aTint.a : 0.0;
             vPane = fract(aTint.a * 5.31 + iLook.z * 7.77);
             gl_Position = uViewProj * vec4(vRel, 1.0);
         }
+        """;
+
+    /// <summary>For a pass that only wants to know what is in front.</summary>
+    public const string DepthFragmentMain = """
+
+        in vec3 vRel;
+        void main() { gl_FragDepth = depthOf(length(vRel)); }
         """;
 
     /// <summary>The texture unit of the distance to the nearest lid.</summary>
@@ -722,7 +886,12 @@ public sealed class KitRenderer : IDisposable
         bool underLid(float dist) { return uLids == 1 && texelFetch(lidTex, ivec2(gl_FragCoord.xy), 0).r < dist; }
         """;
 
-    public const string FragmentMain = """
+    private const string Skins = """
+
+        const int FIRST_SKIN = 18, SCALE = 25, SKIN = 26, REPTILE = 27, CORAL = 28, WEED = 29;
+        """;
+
+    public const string FragmentMain = Skins + """
 
         out vec4 fragColor;
         in vec3 vRel, vNormal, vUp;
@@ -731,11 +900,16 @@ public sealed class KitRenderer : IDisposable
         in float vFoot;
         flat in int vMaterial;
         flat in float vPane;
+        in float vShine;                        // light of its own, 0 for nearly everything
         in vec4 vFire;
+        uniform float uSeaTime;
+        uniform float uStorm;
+        uniform sampler2D foamPattern;
+        uniform vec2 uFoamPatOff;
         uniform float uFlicker;
         uniform sampler2DArray kitAlbedo;
         uniform sampler2DArray kitNormal;
-        uniform float kitTile[18];
+        uniform float kitTile[30];
 
         void main() {
             float dist = length(vRel);
@@ -759,7 +933,9 @@ public sealed class KitRenderer : IDisposable
             vec2 laid = laidAt(up);
             float skyward = dot(n, up);
             laid.x *= smoothstep(-0.2, 0.5, skyward);
-            laid.y *= smoothstep(0.28, 0.62, skyward + 0.10 * (bump.z - 0.8)) * (vMaterial == 17 ? 0.0 : 0.94);
+            laid.y *= smoothstep(0.28, 0.62, skyward + 0.10 * (bump.z - 0.8)) * (vMaterial == 17 ? 0.0 : vMaterial >= FIRST_SKIN ? 0.22 : 0.94);
+            float zM = (cameraAltitude() + dot(vRel, camPos)) * 6371000.0;
+            if (zM < 0.0) laid = vec2(0.0);
             albedo = mix(albedo * mix(1.0, 0.66, laid.x), vec3(0.91, 0.935, 0.97), laid.y);
 
             // Walls are damp and sheltered near the ground, and eaves and floors see little sky.
@@ -768,8 +944,30 @@ public sealed class KitRenderer : IDisposable
             float amb = ambientAt(up) * open;
             // From under the horizon the sun reaches no eaves.
             float sunlit = lambert * objectShadow(vRel * 6371000.0, normalize(vNormal)) * smoothstep(-0.04, 0.02, dot(sunWorld, up));
-            vec3 color = albedo * (daylit(amb, sunlit) + moonLight(n, up) + fireLight(vRel * 6371000.0, n, up));
-            color += skyGlow(reflect(view, n)) * (0.12 * max(dot(n, up), 0.0)) * albedo;
+            vec3 lit = daylit(amb, sunlit) + moonLight(n, up);
+            vec3 color;
+            if (zM < 0.0) {
+                // Down there light comes from every side but below, and the ripples overhead play on whatever faces them.
+                const mat2 FINER = mat2(3.0, -1.0, 1.0, 3.0);
+                vec2 en = vec2(dot(vRel, east), dot(vRel, north)) * (6371000.0 / 22.0);
+                float net = lightNet(foamPattern, FINER * (en + uFoamPatOff), FINER * dFdx(en), FINER * dFdy(en), uSeaTime);
+                lit *= daylightDown(zM) * (1.0 + netAt(zM) * (1.0 - 0.7 * uStorm) * smoothstep(-0.3, 0.5, dot(n, up)) * smoothstep(0.0, 0.3, dot(up, sunWorld)) * (1.5 * net - 0.05));
+                color = albedo * (lit + lampLight(vRel * 6371000.0, n));
+                if (vMaterial == SCALE || vMaterial == SKIN) {
+                    // Scales throw light back like small mirrors when a side is turned to it.
+                    float glint = pow(max(dot(reflect(view, n), up), 0.0), 10.0) * (vMaterial == SCALE ? 0.55 : 0.16);
+                    color += glint * lit * (0.35 + 0.65 * albedo);
+                }
+            }
+            else {
+                color = albedo * (lit + fireLight(vRel * 6371000.0, n, up));
+                color += skyGlow(reflect(view, n)) * (0.12 * max(dot(n, up), 0.0)) * albedo;
+                if (vMaterial == SCALE || vMaterial == SKIN) {
+                    float fres = 0.04 + 0.45 * pow(1.0 - max(dot(-view, n), 0.0), 4.0);
+                    color += skyGlow(reflect(view, n)) * fres * 0.7 + vec3(1.0, 0.96, 0.88) * (pow(max(dot(reflect(view, n), sunWorld), 0.0), 60.0) * 0.5 * sunlit);
+                }
+            }
+            if (vShine > 0.0) color += vTint * vShine * (1.0 - 0.75 * dot(lit, vec3(0.333)));
 
             if (laid.x > 0.0) color += skyGlow(reflect(view, n)) * (laid.x * (0.05 + 0.55 * pow(1.0 - max(dot(-view, n), 0.0), 4.0)) * 0.6);
 

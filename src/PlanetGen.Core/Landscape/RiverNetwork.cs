@@ -240,11 +240,16 @@ public sealed class RiverNetwork
     {
         var best = (At: around, Height: there);
         double least = double.MaxValue;
-        for (int i = 0; i < 72; i++)
+        var tries = new (Vec3 At, double Away, double Height)[72];
+        Parallel.For(0, tries.Length, i =>
         {
             double away = 9000 * Math.Sqrt((i + 0.5) / 72);
             Vec3 p = Geo.Offset(around, i * 2.399963, away);
-            double h = _ground.At(p, 150).HeightMeters, cost = h - need + 0.006 * away;
+            tries[i] = (p, away, _ground.At(p, 150).HeightMeters);
+        });
+        foreach (var (p, away, h) in tries)
+        {
+            double cost = h - need + 0.006 * away;
             if (h < need || cost >= least) continue;
             least = cost;
             best = (p, h);
@@ -254,12 +259,17 @@ public sealed class RiverNetwork
 
     private Vec3? NearestSea(Vec3 from)
     {
+        var ring = new (Vec3 At, bool Sea)[20];
         for (double r = 2000; r <= 90_000; r *= 1.35)
-            for (int i = 0; i < 20; i++)
+        {
+            double far = r;
+            Parallel.For(0, ring.Length, i =>
             {
-                Vec3 p = Geo.Offset(from, i * Math.PI / 10 + r, r);
-                if (_ground.At(p, 400).HeightMeters < -3) return p;
-            }
+                Vec3 p = Geo.Offset(from, i * Math.PI / 10 + far, far);
+                ring[i] = (p, _ground.At(p, 400).HeightMeters < -3);
+            });
+            foreach (var (at, sea) in ring) if (sea) return at;
+        }
         return null;
     }
 
@@ -277,7 +287,36 @@ public sealed class RiverNetwork
                         Math.Min(lake.RadiusKm * 1000, 9000) * (0.12 + 0.88 * Math.Pow(Geo.Hash(planet.Options.Seed, lake.Triangle, 17), 1.3)),
                         lake.Triangle, false));
         }
-        foreach (var wish in wishes)
+        // The lowest and the usual height of the ground round about a place.
+        (double Lowest, double Second, double Usual) Around(Vec3 at, double r)
+        {
+            var h = new double[20];
+            for (int i = 0; i < h.Length; i++)
+                h[i] = Math.Min(_ground.At(Geo.Offset(at, i * Math.PI / 10, r + 60), 60).HeightMeters,
+                                _ground.At(Geo.Offset(at, i * Math.PI / 10, r * 1.12 + 110), 60).HeightMeters);
+            Array.Sort(h);
+            return (h[0], h[1], h[14]);
+        }
+        // Nor does a lake lie at the bottom of a quarry: where most of its shore would be higher than
+        // this, the river runs in a gorge.
+        const double Sunk = 40;
+        static bool Holds((double Lowest, double Second, double Usual) rim, double level, double radius)
+            => rim.Lowest - level > -(6 + 0.02 * radius) && rim.Second - level > -(4 + 0.012 * radius) && rim.Usual - level < Sunk;
+
+        // Whether there is room for a lake depends on those placed before it, so they are placed one after
+        // another. The ground round each does not, and looking at that is nearly all of the work, so it is
+        // done first and for all of them at once.
+        var seen = new Dictionary<double, (double, double, double)>[wishes.Count];
+        Parallel.For(0, wishes.Count, w =>
+        {
+            var (at, level) = (_rivers[wishes[w].River].Points[wishes[w].Point], _rivers[wishes[w].River].Level[wishes[w].Point]);
+            seen[w] = new();
+            if (level is < 2 or > 7500) return;
+            for (double r = wishes[w].Radius; r >= 150; r *= 0.72)
+                if (Holds(seen[w][r] = Around(at, r), level, r)) break;
+        });
+
+        foreach (var (wish, looked) in wishes.Zip(seen))
         {
             River river = _rivers[wish.River];
             int k = wish.Point;
@@ -285,29 +324,13 @@ public sealed class RiverNetwork
             if (level < 2) continue;                        // the sea is already there
             // Above the snow line it would be a glacier.
             if (level > 7500) continue;
-            // The lowest and the usual height of the ground round about, above the water.
-            (double Lowest, double Second, double Usual) Rim(double r)
-            {
-                var h = new double[20];
-                for (int i = 0; i < h.Length; i++)
-                    h[i] = Math.Min(_ground.At(Geo.Offset(river.Points[k], i * Math.PI / 10, r + 60), 60).HeightMeters,
-                                    _ground.At(Geo.Offset(river.Points[k], i * Math.PI / 10, r * 1.12 + 110), 60).HeightMeters) - level;
-                Array.Sort(h);
-                return (h[0], h[1], h[14]);
-            }
             // Water lies where the ground holds it. On a mountainside a lake the size the plan asks for
             // would need a dam as high as a cathedral, so it is made as small as the hollow is, or not at
             // all. Most lakes are small ones in any case.
             double radius = wish.Radius;
             if (lakes.Count > 0) foreach (var other in placed.Near(river.Points[k], 30_000)) radius = Math.Min(radius, other.Meters / 1.35 - other.Item);
-            // Nor does a lake lie at the bottom of a quarry: where most of its shore would be higher than
-            // this, the river runs in a gorge.
-            const double Sunk = 40;
             for (; radius >= 150; radius *= 0.72)
-            {
-                var rim = Rim(radius);
-                if (rim.Lowest > -(6 + 0.02 * radius) && rim.Second > -(4 + 0.012 * radius) && rim.Usual < Sunk) break;
-            }
+                if (Holds(looked.TryGetValue(radius, out var rim) ? rim : Around(river.Points[k], radius), level, radius)) break;
             if (radius < 150 && !wish.Must) continue;
             radius = Math.Max(radius, Math.Min(150, wish.Radius));
             // The river comes in and leaves at the lake's level.

@@ -370,21 +370,45 @@ internal sealed partial class TownDraft
         return best;
     }
 
-    /// <summary>Evens out the square in strips, following the roads over it.</summary>
+    /// <summary>
+    /// Evens out the square in strips, following the roads over it. A strip is flat from side to side, so
+    /// they lie down the slope: beside each other on a hillside they would make a flight of steps.
+    /// </summary>
     private void PaveSquare(P2 way)
     {
+        const double wide = 6, stride = 4;
         double hw = _square.Box.HalfWidth + 1, hd = _square.Box.HalfDepth + 1;
-        int rows = Math.Max(1, (int)Math.Round(2 * hd / 13)), pieces = Math.Max(1, (int)Math.Round(2 * hw / 24));
-        double wide = 2 * hd / rows;
-        for (int r = 0; r < rows; r++)
-            for (int i = 0; i < pieces; i++)
+        P2 fall = default;
+        for (int x = -2; x <= 2; x++)
+            for (int y = -2; y <= 2; y++)
             {
-                P2 row = _square.Box.Middle + way.Left * (-hd + (r + 0.5) * wide);
-                P2 a = row + way * (-hw + 2 * hw * i / pieces), b = row + way * (-hw + 2 * hw * (i + 1) / pieces);
-                if (!Taken2(a) && !Taken2(b)) AddTerrace(a, b, _site.Design(a), _site.Design(b), wide / 2 + 0.5, 8);
+                P2 at = _square.Box.Middle + way * (x * hw / 2.5) + way.Left * (y * hd / 2.5);
+                fall += new P2(_site.Design(at + new P2(6, 0)) - _site.Design(at - new P2(6, 0)), _site.Design(at + new P2(0, 6)) - _site.Design(at - new P2(0, 6)));
             }
+        if (fall.Length / (25 * 12) > 0.015) way = fall.Unit;
 
-        bool Taken2(P2 p) => _church != null && _church.Box.Contains(p, wide / 2);
+        double far = Math.Sqrt(hw * hw + hd * hd);
+        int rows = (int)Math.Ceiling(far / wide), stations = (int)Math.Ceiling(far / stride);
+        for (int r = -rows; r <= rows; r++)
+        {
+            P2 row = _square.Box.Middle + way.Left * (r * wide);
+            var level = new List<P2>();
+            for (int i = -stations; i <= stations + 1; i++)
+            {
+                P2 at = row + way * (i * stride);
+                if (i <= stations && _square.Box.Contains(at, 1) && !(_church?.Box.Contains(at, wide / 2) ?? false)) { level.Add(new P2(i * stride, _site.Design(at))); continue; }
+                if (level.Count > 1) Lay(row, level);
+                level.Clear();
+            }
+        }
+
+        // As few pieces as follow the lie of it: each of them ends level, which on a slope is a step.
+        void Lay(P2 row, List<P2> level)
+        {
+            var steps = Shape.Simplify(level.Select(p => new P2(p.X, p.Y * 20)).ToList(), 3);
+            for (int i = 1; i < steps.Count; i++)
+                AddTerrace(row + way * steps[i - 1].X, row + way * steps[i].X, steps[i - 1].Y / 20, steps[i].Y / 20, wide / 2 + 0.5, 6);
+        }
     }
 
     /// <summary>A round hollow that holds water, for the geese and the carter's horses.</summary>

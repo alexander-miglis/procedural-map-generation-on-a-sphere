@@ -42,11 +42,12 @@ public static partial class Architecture
     /// <param name="f">The plane that touches the logs from outside.</param>
     /// <param name="ends">1 if the logs run past the left corner, 2 the right.</param>
     /// <param name="down">How far the far model goes on below, in the place of a stone foot.</param>
+    /// <param name="stacked">Whether it is a storey of several, which must neither lap over the next nor be open below.</param>
     /// <param name="odd">Whether its courses lie half a log higher, as those of every second wall do.</param>
-    private static void SlavicLogs(Mason m, in Facade f, float w, float h, IReadOnlyList<Opening> openings, in SlavicLook look, int ends = 3, bool odd = false, float down = 0)
+    private static void SlavicLogs(Mason m, in Facade f, float w, float h, IReadOnlyList<Opening> openings, in SlavicLook look, int ends = 3, bool odd = false, float down = 0, bool stacked = false)
     {
         const float deep = 0.11f, past = 0.27f, back = -0.25f;
-        float flat = m.Far ? 0 : ends == 0 ? -0.012f : -0.05f;
+        float flat = m.Far ? 0 : ends == 0 ? -0.012f : -0.05f, over = ends == 0 || stacked ? 0 : -flat;
         // The topmost log ends at the corner: past it the eaves come down.
         const float under = 0.36f;
         Facade g = f;
@@ -64,7 +65,7 @@ public static partial class Architecture
         {
             float l = (ends & 1) == 0 ? -hw : -hw - flat, r = (ends & 2) == 0 ? hw : hw + flat;
             uint tint = Times(log, 0.86f);
-            m.Quad(KitMaterial.Timber, tint, f.At(l, m.Far ? -down : 0, flat), f.At(r, m.Far ? -down : 0, flat), f.At(r, h - flat, flat), f.At(l, h - flat, flat), f.Right);
+            m.Quad(KitMaterial.Timber, tint, f.At(l, m.Far ? -down : 0, flat), f.At(r, m.Far ? -down : 0, flat), f.At(r, h + over, flat), f.At(l, h + over, flat), f.Right);
             foreach (int s in (ReadOnlySpan<int>)[-1, 1])
             {
                 if (m.Far || (ends & (s < 0 ? 1 : 2)) == 0) continue;
@@ -73,6 +74,7 @@ public static partial class Architecture
                 m.Quad(KitMaterial.Timber, tint, f.At(b, 0, flat), f.At(a, 0, flat), f.At(a, up, flat), f.At(b, up, flat), f.Right);
                 m.Quad(KitMaterial.Timber, tint, f.At(a, 0, back), f.At(b, 0, back), f.At(b, up, back), f.At(a, up, back), f.Right);
                 m.Quad(KitMaterial.Timber, tint, f.At(b, up, flat), f.At(a, up, flat), f.At(a, up, back), f.At(b, up, back), f.Right);
+                if (stacked && f.Origin.Y > 0.5f) m.Quad(KitMaterial.Timber, tint, f.At(b, 0.004f, back), f.At(a, 0.004f, back), f.At(a, 0.004f, flat), f.At(b, 0.004f, flat), f.Right);
                 m.Quad(KitMaterial.Timber, log, f.At(tip, 0, s < 0 ? back : flat), f.At(tip, 0, s < 0 ? flat : back), f.At(tip, up, s < 0 ? flat : back), f.At(tip, up, s < 0 ? back : flat), Vector3.UnitZ);
             }
         }
@@ -120,6 +122,7 @@ public static partial class Architecture
                     float tip = s * (runs ? hw + past : hw), near = s * (hw - deep), a = Math.Max(tip, near), b = Math.Min(tip, near);
                     if (lower) m.Quad(KitMaterial.Timber, Times(tint, 0.8f), g.At(a, low, -deep), g.At(b, low, -deep), g.At(b, y, back), g.At(a, y, back), f.Right);
                     if (upper && runs) m.Quad(KitMaterial.Timber, Times(tint, 0.9f), g.At(a, y, back), g.At(b, y, back), g.At(b, high, -deep), g.At(a, high, -deep), f.Right);
+                    if (!lower && stacked && g.Origin.Y > 0.5f) m.Quad(KitMaterial.Timber, Times(tint, 0.8f), g.At(b, y + 0.004f, back), g.At(a, y + 0.004f, back), g.At(a, y + 0.004f, 0), g.At(b, y + 0.004f, 0), f.Right);
                     var cap = new List<Vector3>();
                     if (lower) cap.Add(g.At(tip, low, -deep));
                     cap.Add(g.At(tip, y, 0));
@@ -132,16 +135,26 @@ public static partial class Architecture
         }
         if (m.Near && odd) m.Quad(KitMaterial.Timber, Times(log, 0.9f), f.At(-hw, h, 0), f.At(hw, h, 0), f.At(hw, h, -deep), f.At(-hw, h, -deep), f.Right);
         // The joint under the roof or the next floor is stopped with a board.
-        if (m.Near) m.Quad(KitMaterial.Planks, Times(log, 0.7f), f.At(-hw + deep, h - 0.02f, -deep), f.At(hw - deep, h - 0.02f, -deep), f.At(hw - deep, h + 0.12f, -deep), f.At(-hw + deep, h + 0.12f, -deep), f.Right);
-        foreach (Opening o in holes) SlavicFit(m, f, o, look);
+        float joint = ends == 0 ? hw : hw - deep;
+        if (m.Near) m.Quad(KitMaterial.Planks, Times(log, 0.7f), f.At(-joint, h - 0.02f, -deep - 0.003f), f.At(joint, h - 0.02f, -deep - 0.003f), f.At(joint, h + 0.12f, -deep - 0.003f), f.At(-joint, h + 0.12f, -deep - 0.003f), f.Right);
+        foreach (Opening o in holes) SlavicFit(m, f, o, look, flat);
     }
 
     /// <summary>A window or door alone, in a hole that is already there, with its carved frame.</summary>
-    private static void SlavicFit(Mason m, in Facade f, Opening o, in SlavicLook look)
+    private static void SlavicFit(Mason m, in Facade f, Opening o, in SlavicLook look, float wall = 0)
     {
         if (m.Far)
         {
             if (o.Fill is Fill.Glass or Fill.Door) m.Anchor(o.Fill == Fill.Door ? "door" : "window", f.At(o.X, o.Fill == Fill.Door ? o.Y : o.Y + o.H / 2, 0.02f), f.Out);
+            return;
+        }
+        if (m.Middle && o.Head == Head.Flat && o.Fill is Fill.Glass or Fill.Boards)
+        {
+            // Two boards on the logs, for there may be fifty of them on one house.
+            float e = 0.15f, z = wall + 0.016f, low = o.Y < 0.1f ? o.Y : o.Y - e;
+            if (o.Fill == Fill.Glass) m.Anchor("window", f.At(o.X, o.Y + o.H / 2, 0.02f), f.Out);
+            m.Quad(SlavicPaintwork, look.Paint, f.At(o.Left - e, low, z), f.At(o.Right + e, low, z), f.At(o.Right + e, o.Top + e, z), f.At(o.Left - e, o.Top + e, z));
+            m.Quad(o.Fill == Fill.Glass ? KitMaterial.Glass : KitMaterial.Planks, o.Fill == Fill.Glass ? White : o.Tint, f.At(o.Left, o.Y, z + 0.012f), f.At(o.Right, o.Y, z + 0.012f), f.At(o.Right, o.Top, z + 0.012f), f.At(o.Left, o.Top, z + 0.012f));
             return;
         }
         float b = m.Near ? 0 : 0.15f, foot = o.Fill == Fill.Glass ? o.Y - b : o.Y;
@@ -166,7 +179,7 @@ public static partial class Architecture
     {
         if (!m.Near) return;
         const float b = 0.13f, proud = 0.09f;
-        bool window = o.Fill == Fill.Glass;
+        bool window = o.Fill == Fill.Glass || o.Fill == Fill.Boards && o.Y > 0.1f;
         foreach (int s in (ReadOnlySpan<int>)[-1, 1])
         {
             float x = o.X + s * (o.W / 2 + b / 2);
@@ -300,7 +313,7 @@ public static partial class Architecture
     // ---- Village houses ---------------------------------------------------------------------------
 
     /// <summary>An izba: one room of logs under a steep roof of straw or boards, three windows and a porch. The street is to +z.</summary>
-    private static KitMesh SlavicCottage(int seed, int lod)
+    private static KitMesh SlavicIzba(int seed, int lod)
     {
         var rng = new Rng(seed * 379 + 11);
         var m = new Mason("slavic cottage", seed, lod);
@@ -348,7 +361,7 @@ public static partial class Architecture
             else for (int i = 0; i < 2 && m.Near; i++) m.Block(KitMaterial.Rubble, look.BaseTint, door.X, 0, hd + 0.2f + 0.2f * (1 - i), 1.25f - i * 0.17f, foot * (i + 1) / 2.05f, 0.5f);
             SlavicSmoke(m, gable ? -side * hw * 0.3f : -side * hw * 0.35f, gable ? -hd * 0.35f : -hd * 0.1f, top, top + rise + 0.55f, seed % 3 == 0);
         }
-        m.Mesh.Footprint = new(hw + 0.3f, hd + 0.5f);
+        m.Mesh.Footprint = new(3.5f, 2.75f);
         return m.Mesh;
     }
 
@@ -363,12 +376,12 @@ public static partial class Architecture
     }
 
     /// <summary>A farmer's house, broad side to the lane: the heated room, the cold room and the store in a line under one roof.</summary>
-    private static KitMesh SlavicFarmhouse(int seed, int lod)
+    private static KitMesh SlavicLongIzba(int seed, int lod)
     {
         var rng = new Rng(seed * 733 + 19);
         var m = new Mason("slavic farmhouse", seed, lod);
         SlavicLook look = SlavicPainted(rng);
-        float hw = Draw(rng, 4.6f, 5.0f), hd = Draw(rng, 2.4f, 2.65f), foot = Draw(rng, 0.5f, 0.9f), h = Draw(rng, 2.7f, 3.0f), rise = hd * Draw(rng, 1.0f, 1.25f), zc = -0.45f;
+        float hw = Draw(rng, 4.6f, 5.0f), hd = Draw(rng, 2.4f, 2.65f), foot = Draw(rng, 0.5f, 0.9f), h = Draw(rng, 2.7f, 3.0f), rise = hd * Draw(rng, 1.0f, 1.25f), zc = -0.55f;
         float side = seed % 2 == 0 ? 1 : -1, split = side * hw * 0.24f;
         bool attic = seed % 3 != 0, barrel = seed % 4 == 1, thatch = seed % 5 == 2;
         var glass = new Opening(0, 0.95f, 0.72f, 0.95f) { Uprights = 1, Levels = 1 };

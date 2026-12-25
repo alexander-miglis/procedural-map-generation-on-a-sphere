@@ -112,20 +112,29 @@ public sealed partial class TownLife
 
     // ---------------------------------------------------------------- those who are always somewhere else
 
-    private void Drift(Citizen c, int day, Itinerary p, double t0, Trouble? trouble, Func<int, int, double> R)
+    private void Drift(Citizen c, int day, Itinerary p, double t0, Trouble? trouble)
     {
-        p.Go(c.House, t0 + 6.4 + R(130, 0), t0 + 7 + R(130, 0), Doing.SitGround, "waking up stiff");
+        p.Free = t0 + 6.2 + p.R(130);
+        p.Fill(Livings.Bedless, c.House, p.Free + 0.8, 0.27);
         void Beg(double until)
         {
             for (int k = 0; k < 9 && p.Free < until - 0.4; k++)
             {
                 double before = p.Free, block = Math.Floor((p.Free + 0.3) / 2) * 2 + 2, stay = Math.Min(block, until);
-                if (R(132, (int)block) > 0.25 && PitchOf(c, block - 1) is { } at && p.Free + p.Walk(at, 0.85) < stay - 0.3)
-                    p.Go(at, 0, stay, Doing.Beg, "begging", speed: 0.85);
-                else if (Around(p.Here.X, p.Here.Y, 90, c.Index, day, 60 + (int)(block % 24)) is >= 0 and var node)
-                    p.Go(On(node, 3 + c.Index % (3 * Rounds)), 0, stay - R(133, (int)block), Doing.SitGround, "sitting against a wall", must: true, speed: 0.8);
+                if (p.R(132, (int)block) > 0.25 && PitchOf(c, block - 1) is { } at && p.Free + p.Walk(at, 0.85) < stay - 0.3 && stay + p.Walk(at, c.House) < t0 + 25)
+                    Stay(at, stay, Livings.Begging, 0.85);
+                else if (Around(p.Here.X, p.Here.Y, 90, c.Index, day, 60 + (int)(block % 24)) is >= 0 and var node && p.Free + 2 * p.Walk(On(node, 3 + c.Index % (3 * Rounds)), 0.8) < stay && stay + p.Walk(c.House) < t0 + 25)
+                    Stay(On(node, 3 + c.Index % (3 * Rounds)), stay - 0.6 * p.R(133, (int)block), Livings.Drifting, 0.8);
+                // Too far to anywhere and back: a wall close by will do.
+                if (p.Free <= before) p.Fill(Livings.Drifting, ReferenceEquals(p.Here, c.House) || p.Here.Node < 0 ? c.House : On(p.Here.Node, 3 + c.Index % (3 * Rounds)), stay, 0.55);
                 if (p.Free <= before) break;
             }
+        }
+        void Stay(Spot at, double until, Pack about, double speed)
+        {
+            double there = p.Free + p.Walk(at, speed);
+            if (p.Take(about, out Bit bit)) p.Go(at, 0, Math.Min(until, there + 0.5), bit.How, bit.What, speed: speed, must: true);
+            p.Fill(about, at, until, 0.55);
         }
         if (trouble != null)
         {
@@ -134,8 +143,9 @@ public sealed partial class TownLife
             p.Go(p.Here, p.Free, p.Free + p.Seconds(9), Doing.Cower, "being told to move on", must: true);
             p.Go(On(trouble.Away, 3), 0, p.Free + 1.2, Doing.SitGround, "keeping out of the way of the watch", speed: 1.3, must: true);
         }
-        Beg(t0 + 19 + R(135, 0));
-        p.Go(c.House, p.Free, t0 + 26.9, Doing.Lie, "asleep, wrapped in rags", must: true, speed: 0.9);
+        Beg(t0 + 19 + p.R(135));
+        p.Fill(Livings.Nightfall, c.House, p.Free + p.Walk(c.House) + 0.9, 0.3);
+        p.Go(c.House, 0, t0 + 26.9, Doing.Lie, "asleep, wrapped in rags", must: true, speed: 0.9);
     }
 
     /// <summary>
@@ -149,31 +159,49 @@ public sealed partial class TownLife
         return _begging[(c.Patrol * _begging.Count / n + ((int)Math.Floor(local / 2) & 1)) % _begging.Count];
     }
 
-    private void Prowl(Citizen c, int day, Itinerary p, double t0, Trouble? trouble, Func<int, int, double> R)
+    private void Prowl(Citizen c, int day, Itinerary p, double t0, Trouble? trouble)
     {
-        bool sore = TroubleOf(c, day - 1) is { Caught: true };
-        if (sore)
+        if (TroubleOf(c, day - 1) is { Caught: true })
         {
-            if (_pillory != null) p.Go(_pillory, t0 + 10, t0 + 13, Doing.Stand, "in the pillory for thieving", must: true);
-            p.Go(c.House, 0, t0 + 24, Doing.Sit, "nursing their pride", must: true);
+            p.Go(p.Here, 0, t0 + 6.5, Doing.Lie, "sleeping badly on the gaol floor", must: true);
+            p.Go(p.Here, 0, t0 + 8, Doing.Sit, "counting the stones of the wall", must: true);
+            if (_pillory == null || p.Walk(_pillory) > 3) p.Fill(Livings.InGaol, p.Here, t0 + 13, 0.8);
+            else
+            {
+                p.Go(_pillory, t0 + 10, t0 + 10.7, Doing.Stand, "in the pillory for thieving", must: true);
+                p.Go(_pillory, 0, t0 + 11.4, Doing.Stand, "being pelted with cabbage stalks", must: true);
+                p.Go(_pillory, 0, t0 + 12.2, Doing.Stand, "being laughed at by people they know", must: true);
+                p.Go(_pillory, 0, t0 + 13, Doing.Stand, "waiting for the bell to be let out", must: true);
+            }
+            p.One(Livings.Sore, c.House, p.Free + p.Walk(c.House) + 0.5);
+            p.Fill(Livings.Sore, c.House, t0 + 21, 1);
+            p.Go(c.House, 0, t0 + 26.9, Doing.Lie, "asleep, on one side", must: true);
             return;
         }
         double free = trouble != null ? trouble.At - 0.6 : t0 + 17;
-        for (int k = 0; k < 6 && p.Free < free - 0.5; k++)
+        // Late to rise, for good reasons.
+        p.Free = t0 + 7.4 + 0.8 * p.R(63);
+        bool near = Between(Middle, c.House) <= 700;
+        for (int k = 0; k < 6 && p.Free < free - 0.5 && near; k++)
         {
-            int node = Around(Middle.X, Middle.Y, 60, c.Index, day, 70 + k);
-            if (node < 0 || Between(Middle, c.House) > 700) break;
-            double from = t0 + 10.5 + k * 1.1 + 0.4 * R(140, k);
-            if (from < free - 0.4) p.Go(On(node, 3 + c.Index % (3 * Rounds)), from, Math.Min(from + 0.6, free), Doing.Stand, "looking at nothing in particular");
+            double from = t0 + 10.5 + k * 1.1 + 0.4 * p.R(140, k);
+            if (from > free - 0.4 || Around(Middle.X, Middle.Y, 60, c.Index, day, 70 + k) is not (>= 0 and var node)) break;
+            Spot post = On(node, 3 + c.Index % (3 * Rounds));
+            if (k == 0) p.Fill(Livings.LyingLow, c.House, from - p.Walk(post), 0.7);
+            if (p.Take(Livings.Prowling, out Bit bit)) p.Go(post, from, Math.Min(from + 0.35, free), bit.How, bit.What);
+            p.One(Livings.Prowling, post, Math.Min(p.Free + 0.35, free));
         }
         if (trouble == null)
         {
             // Off home, and out again when the lamps are.
-            p.Go(c.House, t0 + 18, t0 + 21.5, Doing.Sit, "at home");
-            for (int k = 0; k < 4; k++)
-                if (R(141, 0) < 0.6 && Around(c.House.X, c.House.Y, 160, c.Index, day, 80 + k) is >= 0 and var lane)
-                    p.Go(On(lane, 3), t0 + 22 + k * 0.8, t0 + 22.4 + k * 0.8, Doing.Stand, "trying doors");
-            p.Go(c.House, p.Free, t0 + 26.9, Doing.Lie, "asleep", must: true);
+            if (!near) p.Fill(Livings.LyingLow, c.House, t0 + 17.4, 0.7);
+            p.One(Hours.Supper, c.House, Math.Max(t0 + 18.3, p.Free + p.Walk(c.House) + 0.3));
+            bool out_ = p.R(141) < 0.6;
+            p.Fill(Livings.LyingLow, c.House, t0 + 21.6, 0.5, Hours.Evenings, 0.6);
+            for (int k = 0; k < 4 && out_; k++)
+                if (Around(c.House.X, c.House.Y, 160, c.Index, day, 80 + k) is >= 0 and var lane && p.Take(Livings.AtDoors, out Bit bit))
+                    p.Go(On(lane, 3), t0 + 22 + k * 0.8, t0 + 22.4 + k * 0.8, bit.How, bit.What);
+            p.Go(c.House, 0, t0 + 26.9, Doing.Lie, "asleep", must: true);
             return;
         }
 
@@ -188,7 +216,13 @@ public sealed partial class TownLife
             p.Go(last, end, end + p.Seconds(11), Doing.Cower, "caught", must: true);
             p.Go(_gaol!, 0, t0 + 26.9, Doing.Sit, "being taken to the gaol", must: true, speed: 1.15, lane: 0);
         }
-        else p.Go(c.House, 0, t0 + 26.9, Doing.Sit, "lying low", Doing.Run, must: true, speed: 3.4);
+        else
+        {
+            p.Go(c.House, 0, p.Free + 0.3, Doing.Sit, "getting their breath back behind the door", Doing.Run, must: true, speed: 3.4);
+            p.Go(c.House, 0, p.Free + 0.6, Doing.Sit, "counting what was in the purse", must: true);
+            p.Fill(Livings.LyingLow, c.House, Math.Max(t0 + 22, p.Free + 1), 0.9);
+            p.Go(c.House, 0, t0 + 26.9, Doing.Lie, "asleep, with one ear open", must: true);
+        }
     }
 
     // ---------------------------------------------------------------- the watch
@@ -198,15 +232,55 @@ public sealed partial class TownLife
         var (from, to) = Shifts[c.Shift];
         if (c.Shift == 2)
         {
-            p.Go(c.Work, p.Free, t0 + 6, Doing.Guard, "on the night watch", must: true);
-            p.Go(c.House, 0, t0 + 14, Doing.Lie, "asleep after the night watch", must: true);
-            if (c.Tavern != null && H(c.Index, 150, day) < 0.35) p.Go(c.Tavern, t0 + 17, t0 + 19, Doing.Drink, "at the inn before the watch");
-            p.Go(c.Work, t0 + from, t0 + 27, Doing.Guard, "on the night watch", must: true);
+            p.Fill(Livings.AtNight, c.Work, t0 + 6, 0.8);
+            SleepIn(c, p, t0 + 13.4);
+            if (c.Tavern != null && H(c.Index, 150, day) < 0.35 && p.Take(Hours.AtTheInn, out Bit mug)) p.Go(c.Tavern, t0 + 17, t0 + 19, mug.How, mug.What);
+            p.Fill(Livings.OffDuty, c.House, t0 + from - p.Walk(c.House, c.Work) - 0.2, 0.7);
+            p.Go(c.Work, t0 + from, t0 + 23, Doing.Guard, "relieving the evening watch", must: true);
+            p.Fill(Livings.AtNight, c.Work, t0 + 26.2, 0.8);
+            p.Go(c.Work, 0, t0 + 27, Doing.Guard, "on the night watch", must: true);
             return;
         }
-        p.Go(c.Work, t0 + from, t0 + to, Doing.Guard, "keeping the gate", must: true);
-        if (c.Shift == 0 && c.Tavern != null && H(c.Index, 150, day) < 0.45) p.Go(c.Tavern, t0 + 18.5, t0 + 21, Doing.Drink, "at the inn");
-        p.Go(c.House, p.Free, t0 + 26.9, Doing.Lie, "off duty", must: true);
+        BeforeTheWatch(c, p, t0 + from - p.Walk(c.Work));
+        p.Go(c.Work, t0 + from, t0 + from + 0.5, Doing.Guard, c.Shift == 0 ? "opening the gate" : "taking over the gate", must: true);
+        p.Fill(Livings.AtTheGate, c.Work, t0 + to, 0.6);
+        AfterTheWatch(c, day, p, t0);
+    }
+
+    /// <summary>Out of the mail, something to eat, and to bed while the others get up.</summary>
+    private static void SleepIn(Citizen c, Itinerary p, double until)
+    {
+        p.Go(c.House, 0, p.Free + p.Walk(c.House) + 0.25, Doing.Sit, "getting out of the mail shirt with stiff fingers", must: true);
+        p.One(Hours.Rising[5], c.House, p.Free + 0.3);
+        p.Go(c.House, 0, until, Doing.Lie, "asleep after the night watch", must: true);
+        p.One(Livings.OffDuty, c.House, p.Free + 0.4);
+        p.One(Hours.Dinner, c.House, p.Free + 0.5);
+    }
+
+    /// <summary>What is left of the morning until they are wanted.</summary>
+    private void BeforeTheWatch(Citizen c, Itinerary p, double leave)
+    {
+        if (c.Shift == 0) { Rise(p, leave - 0.7, leave); return; }
+        double wake = p.T0 + 7 + p.R(63);
+        Rise(p, wake, Math.Min(wake + 0.8, leave));
+        p.Fill(Livings.OffDuty, c.House, Math.Min(p.T0 + 11.8, leave), 0.7);
+        if (p.Free < leave - 0.9) Table(p, p.Free, p.Free + 0.8);
+        p.Fill(Livings.OffDuty, c.House, leave, 0.6);
+    }
+
+    private void AfterTheWatch(Citizen c, int day, Itinerary p, double t0)
+    {
+        if (c.Shift == 0)
+        {
+            p.Go(c.House, 0, p.Free + p.Walk(c.House) + 0.3, Doing.Sit, "off duty, with their boots off", must: true);
+            p.One(Hours.Dinner, c.House, p.Free + 0.4);
+            p.Fill(Livings.OffDuty, c.House, TableAt(p, 2), 0.7);
+            p.One(Hours.Supper, c.House, p.Free + 0.4);
+            if (c.Tavern != null && H(c.Index, 150, day) < 0.45 && p.Take(Hours.AtTheInn, out Bit mug) && p.Go(c.Tavern, t0 + 18.5, t0 + 19.2, mug.How, mug.What)) p.Fill(Hours.AtTheInn, c.Tavern, t0 + 21, 0.6);
+            else p.Fill(Hours.Evenings, c.House, t0 + 20.6, 0.6);
+        }
+        p.Each(Hours.Night, c.House, p.Free + p.Walk(c.House) + 0.45);
+        p.Go(c.House, 0, t0 + 26.9, Doing.Lie, "asleep, off duty", must: true);
     }
 
     /// <summary>The k-th halt on the round of a pair of guards. The first of the night is always the same, since it spans two days.</summary>
@@ -227,12 +301,14 @@ public sealed partial class TownLife
         void Rounds(double start, double end, int first)
         {
             long round = (day * 3L + c.Shift) * 16 + first;
-            for (int k = 1; k < 40 && Math.Max(p.Free, start) + p.Walk(back) < end - 0.2; k++)
+            for (int k = 1; k < 40; k++)
             {
-                double before = p.Free, stay = 0.06 + 0.2 * H(c.Patrol, 153, round * 64 + k);
+                double before = p.Free, stay = 0.08 + 0.2 * H(c.Patrol, 153, round * 64 + k);
                 Spot next = On(Beat(c.Patrol, k, round), which);
-                if (k == 1 && start > 0) p.Go(next, start, start + stay, Doing.Guard, "on the watch", must: true, lane: lane);
-                else p.Next(next, stay, Doing.Guard, "on the watch", lane: lane);
+                if (Math.Max(p.Free + p.Walk(next), start) + stay + p.Walk(next, back) > end) break;
+                if (!p.Take((p.Free - t0) % 24 is > 6 and < 19.3 ? Livings.Rounds : Livings.DarkRounds, out Bit bit)) return;
+                if (k == 1 && start > 0) p.Go(next, start, start + stay, bit.How, bit.What, must: true, lane: lane);
+                else p.Next(next, stay, bit.How, bit.What, lane: lane);
                 if (p.Free <= before) break;
             }
         }
@@ -240,13 +316,16 @@ public sealed partial class TownLife
         if (c.Shift == 2)
         {
             Rounds(0, t0 + 6, 0);
-            p.Go(c.House, 0, t0 + 14, Doing.Lie, "asleep after the night watch", must: true);
-            p.Go(c.House, t0 + 14, t0 + 20, Doing.Sit, "at home");
+            SleepIn(c, p, t0 + 13.4);
+            p.Fill(Livings.OffDuty, c.House, TableAt(p, 2), 0.7);
+            p.One(Hours.Supper, c.House, p.Free + 0.4);
+            p.Fill(Livings.OffDuty, c.House, t0 + 21.2, 0.7);
             Rounds(t0 + from, t0 + 26, 1);
             p.Go(c.Work, 0, t0 + 27, Doing.Guard, "on the night watch", must: true, lane: lane);
             return;
         }
 
+        BeforeTheWatch(c, p, Math.Min(t0 + from, trouble?.At - 0.7 ?? double.MaxValue) - p.Walk(On(Beat(c.Patrol, 1, (day * 3L + c.Shift) * 16), which)));
         if (trouble == null) Rounds(t0 + from, t0 + to, 0);
         else
         {
@@ -276,8 +355,7 @@ public sealed partial class TownLife
             }
             Rounds(0, t0 + to, 1);
         }
-        if (c.Shift == 0 && c.Tavern != null && H(c.Index, 150, day) < 0.45) p.Go(c.Tavern, t0 + 18.5, t0 + 21, Doing.Drink, "at the inn");
-        p.Go(c.House, p.Free, t0 + 26.9, Doing.Lie, "off duty", must: true);
+        AfterTheWatch(c, day, p, t0);
     }
 
     /// <summary>What the watch will have to deal with in the hours ahead, and what it has just dealt with.</summary>

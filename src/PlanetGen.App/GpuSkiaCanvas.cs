@@ -39,7 +39,7 @@ public sealed class GpuSkiaCanvas : SkiaCanvasBase
     /// <summary>
     /// When set, gets first claim on every frame: return true to present a frame drawn with raw GL
     /// calls (no Skia involved), false to fall through to the normal Skia path. This is how the
-    /// terrain renderer escapes SkSL's program-size budget.
+    /// terrain renderer escapes SkSL's program-size budget. What does draw calls <see cref="TakeOver"/> first.
     /// </summary>
     // Wired up in code at runtime, never from a designer; the attributes keep the WinForms
     // serialization analyser (WFO1000, an error since .NET 10) off settable control properties.
@@ -123,8 +123,8 @@ public sealed class GpuSkiaCanvas : SkiaCanvasBase
             _gl = GL.GetApi(new LamdaNativeContext(ResolveGlFunction));
             _renderer = _gl.GetStringS(StringName.Renderer) ?? "unknown";
 
-            // Frames are drawn on demand, not in a continuous loop, so waiting for the vertical
-            // blank in SwapBuffers would just block the UI thread and add latency to each drag step.
+            // Pictures in a row are paced by Draw. The driver's own way of waiting for the screen costs a window
+            // every second picture, however quickly they are made.
             IntPtr swapInterval = ResolveGlFunction("wglSwapIntervalEXT");
             if (swapInterval != IntPtr.Zero)
                 Marshal.GetDelegateForFunctionPointer<WglSwapInterval>(swapInterval)(0);
@@ -165,6 +165,47 @@ public sealed class GpuSkiaCanvas : SkiaCanvasBase
         return module == IntPtr.Zero ? IntPtr.Zero : GetProcAddress(module, name);
     }
 
+    private readonly ScreenBeat _beat = new();
+    private IntPtr _drawn, _drawnBefore;
+    private long _shown;
+
+    /// <summary>
+    /// Draws one of a row of pictures, and returns when the screen goes on to the next: once for every time that it
+    /// is refreshed, and no more often than that.
+    /// </summary>
+    public void DrawPaced()
+    {
+        Invalidate();
+        Update();
+        if (!_beat.Wait(Handle) && DwmFlush() != 0)
+        {
+            // Nobody to follow, as over a remote connection.
+            double left = 15 - System.Diagnostics.Stopwatch.GetElapsedTime(_shown).TotalMilliseconds;
+            if (left > 0) Thread.Sleep((int)left + 1);
+        }
+        _shown = System.Diagnostics.Stopwatch.GetTimestamp();
+    }
+
+    /// <summary>
+    /// Waits until the graphics card has at most one picture to do besides the one that is about to be made. Left to
+    /// itself the driver takes on three, and then the mouse is that far ahead of what one sees.
+    /// </summary>
+    private void KeepUp()
+    {
+        if (_drawnBefore == IntPtr.Zero) return;
+        _gl!.ClientWaitSync(_drawnBefore, SyncObjectMask.Bit, 200_000_000);
+        _gl.DeleteSync(_drawnBefore);
+        _drawnBefore = IntPtr.Zero;
+    }
+
+    private void Present()
+    {
+        SwapBuffers(_deviceContext);
+        if (_drawnBefore != IntPtr.Zero) _gl!.DeleteSync(_drawnBefore);
+        _drawnBefore = _drawn;
+        _drawn = _gl!.FenceSync(SyncCondition.SyncGpuCommandsComplete, SyncBehaviorFlags.None);
+    }
+
     protected override void OnPaint(PaintEventArgs e)
     {
         int width = Width, height = Height;
@@ -177,6 +218,7 @@ public sealed class GpuSkiaCanvas : SkiaCanvasBase
         }
 
         wglMakeCurrent(_deviceContext, _glContext);
+        KeepUp();
         _gl.Viewport(0, 0, (uint)width, (uint)height);
 
         if (RawFrame != null && RawFrame(_gl, width, height))
@@ -186,7 +228,7 @@ public sealed class GpuSkiaCanvas : SkiaCanvasBase
                 CaptureNextFrameTo = null;
                 SaveFramebuffer(path, width, height);
             }
-            SwapBuffers(_deviceContext);
+            Present();
             _skiaStateDirty = true;
             return;
         }
@@ -212,8 +254,36 @@ public sealed class GpuSkiaCanvas : SkiaCanvasBase
 
         surface.Canvas.Flush();
         _grContext.Flush();
-        SwapBuffers(_deviceContext);
+        Present();
+        _skiaDrew = true;
     }
+
+    private bool _skiaDrew;
+
+    /// <summary>
+    /// Puts back what Skia has changed, to what it is in a new context, which is what everyone else who draws
+    /// here expects: it leaves a sampler on the first texture unit, blending and point sizes on and dithering
+    /// off. This matters more than it seems to. The driver makes a program anew when it is first used under
+    /// other settings, and after a few words from Skia that took the two largest programs 8 to 18 seconds.
+    ///
+    /// Only for a frame that is not Skia's: to change all this between two of Skia's own makes the window wait
+    /// for whatever the driver is making on another thread.
+    /// </summary>
+    public void TakeOver()
+    {
+        if (!_skiaDrew || _gl is not { } gl) return;
+        for (uint unit = 0; unit < SkiaUnits; unit++) gl.BindSampler(unit, 0);
+        gl.Enable(EnableCap.Dither);
+        gl.Disable(EnableCap.Blend);
+        gl.Disable(EnableCap.ProgramPointSize);
+        gl.PixelStore(PixelStoreParameter.UnpackAlignment, 4);
+        gl.UseProgram(0);
+        _skiaDrew = false;
+        _skiaStateDirty = true; // Skia remembers what it had set, and has to be told.
+    }
+
+    /// <summary>More texture units than Skia ever uses.</summary>
+    private const uint SkiaUnits = 32;
 
     private unsafe void SaveFramebuffer(string path, int width, int height)
     {
@@ -241,6 +311,7 @@ public sealed class GpuSkiaCanvas : SkiaCanvasBase
         _grContext = null;
         _glInterface?.Dispose();
         _glInterface = null;
+        _drawn = _drawnBefore = IntPtr.Zero; // They go with the context.
         _gl?.Dispose();
         _gl = null;
 
@@ -262,7 +333,11 @@ public sealed class GpuSkiaCanvas : SkiaCanvasBase
 
     protected override void Dispose(bool disposing)
     {
-        if (disposing) ReleaseGpu();
+        if (disposing)
+        {
+            ReleaseGpu();
+            _beat.Dispose();
+        }
         base.Dispose(disposing);
     }
 
@@ -303,6 +378,8 @@ public sealed class GpuSkiaCanvas : SkiaCanvasBase
 
     [DllImport("user32.dll")] private static extern IntPtr GetDC(IntPtr hWnd);
     [DllImport("user32.dll")] private static extern int ReleaseDC(IntPtr hWnd, IntPtr hDC);
+
+    [DllImport("dwmapi.dll")] private static extern int DwmFlush();
 
     [DllImport("gdi32.dll")] private static extern int ChoosePixelFormat(IntPtr hdc, ref PixelFormatDescriptor pfd);
     [DllImport("gdi32.dll")] private static extern bool SetPixelFormat(IntPtr hdc, int format, ref PixelFormatDescriptor pfd);

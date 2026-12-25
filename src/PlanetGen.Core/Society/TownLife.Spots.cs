@@ -36,15 +36,9 @@ public sealed partial class TownLife
         Structure.Church => "the church", Structure.Chapel => "the chapel", Structure.Cathedral => "the cathedral", Structure.MarketHall => "the market hall",
         Structure.Guildhall => "the guildhall", Structure.TownHall => "the town hall", Structure.Palace => "the palace", Structure.College => "the college",
         Structure.Abbey => "the abbey", Structure.Keep => "the castle", Structure.Barn => "the barn", Structure.Lighthouse => "the lighthouse",
-        Structure.Gatehouse => "the gate", Structure.BellTower => "the bell tower", _ => "home"
+        Structure.Gatehouse => "the gate", Structure.BellTower => "the bell tower", Structure.Bakery => "the bakery", Structure.Brewery => "the brewery",
+        Structure.Bathhouse => "the bathhouse", Structure.Workshop => "the workshop", Structure.Granary => "the granary", Structure.Almshouse => "the almshouse", Structure.Stables => "the stables", _ => "home"
     };
-
-    private static bool IsHouse(Structure what) => what is Structure.Cottage or Structure.TownHouse or Structure.TerracedHouse or Structure.MerchantHouse
-        or Structure.Longhouse or Structure.PlasterHouse or Structure.Farmhouse;
-
-    private static bool HasDoor(Structure what) => IsHouse(what) || what is Structure.Barn or Structure.Smithy or Structure.Inn or Structure.Warehouse
-        or Structure.Windmill or Structure.Watermill or Structure.Church or Structure.Chapel or Structure.Cathedral or Structure.MarketHall or Structure.Guildhall
-        or Structure.TownHall or Structure.Palace or Structure.College or Structure.Abbey or Structure.BellTower or Structure.Keep or Structure.Lighthouse;
 
     private void FindSpots(IReadOnlyList<Patch> fields)
     {
@@ -54,7 +48,7 @@ public sealed partial class TownLife
         Parallel.For(0, n, new ParallelOptions { MaxDegreeOfParallelism = 4 }, i =>
         {
             Placement p = _buildings[i];
-            if (!HasDoor(p.What)) return;
+            if (!p.What.HasDoor() || p.What == Structure.Pavilion) return;
             double front = Footprint.Of(p.What, p.Length).Depth / 2;
             _doors[i] = By(i, 0, front + 0.2, Math.PI, Called(p.What), indoors: true);
             // To one side of the door, back to the wall or bent over something that stands against it.
@@ -114,7 +108,7 @@ public sealed partial class TownLife
 
         // Those with nowhere to sleep find a corner out of the wind.
         for (int i = 0; i < n && _shelters.Count < 60; i++)
-            if (_buildings[i].What is Structure.Warehouse or Structure.Barn or Structure.Church or Structure.MarketHall)
+            if (_buildings[i].What is Structure.Warehouse or Structure.Barn or Structure.Church or Structure.MarketHall or Structure.Granary or Structure.Bakery)
             {
                 var (width, depth) = Footprint.Of(_buildings[i].What);
                 _shelters.Add(By(i, width / 2 + 0.8, depth * 0.1, Math.PI / 2, "a corner by " + Called(_buildings[i].What)));
@@ -124,6 +118,10 @@ public sealed partial class TownLife
         static (int, double) Row(Spot s) => ((int)Math.Floor(s.Y / 160), ((int)Math.Floor(s.Y / 160) & 1) == 0 ? s.X : -s.X);
         _begging.Sort((a, b) => Row(a).CompareTo(Row(b)));
         _shelters.Sort((a, b) => Row(a).CompareTo(Row(b)));
+
+        // And stall by stall, up one row and down the next.
+        static (int, double) Aisle(Spot s) => ((int)Math.Floor(s.Y / 12), ((int)Math.Floor(s.Y / 12) & 1) == 0 ? s.X : -s.X);
+        _stalls.Sort((a, b) => Aisle(a.Keeper).CompareTo(Aisle(b.Keeper)));
 
         int key = 0;
         foreach (Patch f in fields)

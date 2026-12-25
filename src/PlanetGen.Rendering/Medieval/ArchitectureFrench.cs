@@ -24,9 +24,29 @@ public static partial class Architecture
         new(Structure.Lighthouse, (s, _, l) => FrenchLighthouse(s, l), 4000, 1000, 200),
         new(Structure.TownHouse, (s, _, l) => FrenchTownHouse(s, l), 2700, 600, 60),
         new(Structure.TerracedHouse, (s, _, l) => FrenchTerracedHouse(s, l), 2700, 600, 60),
+        new(Structure.NarrowHouse, (s, _, l) => FrenchNarrowHouse(s, l), 2200, 450, 50),
+        new(Structure.WideHouse, (s, _, l) => FrenchWideHouse(s, l), 3600, 700, 110),
+        new(Structure.CornerHouse, (s, _, l) => FrenchCornerHouse(s, l), 3600, 700, 110),
+        new(Structure.TowerHouse, (s, _, l) => FrenchTowerHouse(s, l), 3600, 700, 110),
+        new(Structure.ArcadeHouse, (s, _, l) => FrenchArcadeHouse(s, l), 3600, 700, 110),
+        new(Structure.CourtyardHouse, (s, _, l) => FrenchCourtyardHouse(s, l), 7000, 1500, 260),
+        new(Structure.Tenement, (s, _, l) => FrenchTenement(s, l), 3600, 700, 110),
+        new(Structure.Bakery, (s, _, l) => FrenchBakery(s, l), 3600, 700, 110),
+        new(Structure.Brewery, (s, _, l) => FrenchBrewery(s, l), 4200, 900, 160),
+        new(Structure.Bathhouse, (s, _, l) => FrenchBathhouse(s, l), 4200, 900, 160),
+        new(Structure.Workshop, (s, _, l) => FrenchWorkshop(s, l), 3600, 700, 110),
+        new(Structure.Granary, (s, _, l) => FrenchGranary(s, l), 4200, 900, 160),
+        new(Structure.Almshouse, (s, _, l) => FrenchAlmshouse(s, l), 4200, 900, 160),
+        new(Structure.Stables, (s, _, l) => FrenchStables(s, l), 4200, 900, 160),
         new(Structure.MerchantHouse, (s, _, l) => FrenchMerchantHouse(s, l), 4200, 720, 160),
         new(Structure.Cottage, (s, _, l) => FrenchCottage(s, l), 2700, 600, 60),
-        new(Structure.Farmhouse, (s, _, l) => FrenchFarmhouse(s, l), 2700, 600, 60),
+        new(Structure.Farmhouse, (s, _, l) => FrenchFarmhouse(s, l), 2700, 600, 80),
+        new(Structure.Smithy, (s, _, l) => FrenchSmithy(s, l), 3600, 700, 110),
+        new(Structure.Barn, (s, _, l) => FrenchBarn(s, l), 2700, 600, 100),
+        new(Structure.Inn, (s, _, l) => FrenchInn(s, l), 4200, 900, 160),
+        new(Structure.Warehouse, (s, _, l) => FrenchWarehouse(s, l), 4200, 900, 160),
+        new(Structure.Longhouse, (s, _, l) => FrenchLonghouse(s, l), 2700, 600, 80),
+        new(Structure.PlasterHouse, (s, _, l) => FrenchPlasterHouse(s, l), 2700, 600, 60),
         new(Structure.Church, (s, _, l) => FrenchChurch(s, l), 4500, 950, 200),
         new(Structure.Chapel, (s, _, l) => FrenchChapel(s, l), 2200, 500, 100),
         new(Structure.Abbey, (s, _, l) => FrenchAbbey(s, l), 14000, 3000, 500),
@@ -50,6 +70,8 @@ public static partial class Architecture
     {
         /// <summary>What towers are faced with: walls that keep an enemy out show their blocks.</summary>
         public KitMaterial Face { get; init; } = FrenchWall;
+        /// <summary>What the roofs are laid with, in the colour called slate, as most of them are.</summary>
+        public KitMaterial Cover { get; init; } = KitMaterial.Slate;
 
         public static FrenchTown Of(int seed)
         {
@@ -129,7 +151,7 @@ public static partial class Architecture
     /// <summary>An épi: the gilded spike that ends every roof of consequence.</summary>
     private static void FrenchEpi(Mason m, float x, float y, float z, float h)
     {
-        if (m.Far) return;
+        if (m.Far || h <= 0) return;
         if (m.Middle)
         {
             if (h > 1.4f) m.Lathe(KitMaterial.Plaster, FrenchGilt, x, z, 3, [new(0.13f, y - 0.15f), new(0.02f, y + h)], false);
@@ -141,14 +163,14 @@ public static partial class Architecture
 
     /// <summary>A round or many-sided roof like a witch's hat: a kick at the eaves, then straight up to a gilded point.</summary>
     /// <param name="r">Radius of the wall it stands on.</param>
-    private static void FrenchHat(Mason m, float x, float z, float r, float y, float rise, uint slate, int sides, bool round = true, float over = 0.38f, float epi = 1.8f)
+    private static void FrenchHat(Mason m, float x, float z, float r, float y, float rise, uint slate, int sides, bool round = true, float over = 0.38f, float epi = 1.8f, KitMaterial cover = KitMaterial.Slate)
     {
         float reach = r + over;
         // From far off it sits on the edge of the wall, and needs no underside.
-        if (m.Far) m.Lathe(KitMaterial.Slate, slate, x, z, sides, [new(r, y), new(0.05f, y + rise)], round, 0.5f);
-        else if (m.Middle && r >= 2.6f) m.Lathe(KitMaterial.Slate, slate, x, z, sides, [new(r - 0.12f, y - 0.05f), new(reach, y - 0.05f), new(r * 0.82f, y + rise * 0.15f), new(0.05f, y + rise)], round, 0.5f);
-        else if (m.Middle || r < 0.9f) m.Lathe(KitMaterial.Slate, slate, x, z, sides, [new(r - 0.12f, y - 0.05f), new(reach, y - 0.05f), new(0.05f, y + rise)], round, 0.5f);
-        else m.Lathe(KitMaterial.Slate, slate, x, z, sides, [new(r - 0.12f, y - 0.05f), new(reach, y - 0.05f), new(reach, y + 0.09f), new(r * 0.82f, y + rise * 0.15f), new(0.05f, y + rise)], round, 0.5f);
+        if (m.Far) m.Lathe(cover, slate, x, z, sides, [new(r, y), new(0.05f, y + rise)], round, 0.5f);
+        else if (m.Middle && r >= 2.6f) m.Lathe(cover, slate, x, z, sides, [new(r - 0.12f, y - 0.05f), new(reach, y - 0.05f), new(r * 0.82f, y + rise * 0.15f), new(0.05f, y + rise)], round, 0.5f);
+        else if (m.Middle || r < 0.9f) m.Lathe(cover, slate, x, z, sides, [new(r - 0.12f, y - 0.05f), new(reach, y - 0.05f), new(0.05f, y + rise)], round, 0.5f);
+        else m.Lathe(cover, slate, x, z, sides, [new(r - 0.12f, y - 0.05f), new(reach, y - 0.05f), new(reach, y + 0.09f), new(r * 0.82f, y + rise * 0.15f), new(0.05f, y + rise)], round, 0.5f);
         FrenchEpi(m, x, y + rise, z, epi);
     }
 
@@ -173,7 +195,7 @@ public static partial class Architecture
         {
             void Face(KitMaterial mat, uint tint, Vector3 a, Vector3 b, Vector3 c, Vector3 d, Vector3 grain = default) { if (s > 0) m.Quad(mat, tint, a, b, c, d, grain); else m.Quad(mat, tint, d, c, b, a, grain); }
             Vector3 low = new(s * hw, h, -thick), high = new(0, peak - drop, -thick), back = new(0, 0, thick - run);
-            Face(KitMaterial.Slate, t.Slate, low, low + back, high + back, high, high - low);
+            Face(t.Cover, t.Slate, low, low + back, high + back, high, high - low);
             if (m.Far)
             {
                 Vector3[] cheek = [new(s * hw, 0, 0), new(s * hw, h, -h / slope - 0.2f), new(s * hw, h, 0)];
@@ -181,14 +203,14 @@ public static partial class Architecture
                 m.Poly(FrenchWall, t.Stone, cheek);
                 continue;
             }
-            Face(KitMaterial.Slate, Times(t.Slate, 0.92f), new(s * hw, 0, 0), new(s * hw, 0, -run), new(s * hw, h, -run), new(s * hw, h, 0));
+            Face(t.Cover, Times(t.Slate, 0.92f), new(s * hw, 0, 0), new(s * hw, 0, -run), new(s * hw, h, -run), new(s * hw, h, 0));
             Face(KitMaterial.Ashlar, t.Dressed, new(s * hw, h, 0), new(s * hw, h, -thick), new(0, peak, -thick), new(0, peak, 0));
             if (m.Near && pinnacles)
                 m.Lathe(KitMaterial.Ashlar, t.Dressed, s * (hw + 0.02f), -0.12f, 4, [new(0.02f, -0.1f), new(0.21f, 0.3f), new(0.21f, h + 0.45f), new(0.03f, h + 1.75f)], false, 0.5f);
         }
         if (m.Far) return;
         // Near the end of a roof its back comes out of the other slope.
-        m.Poly(KitMaterial.Slate, t.Slate, [new(hw, 0, -run), new(-hw, 0, -run), new(-hw, h, -run), new(0, peak - drop, -run), new(hw, h, -run)]);
+        m.Poly(t.Cover, t.Slate, [new(hw, 0, -run), new(-hw, 0, -run), new(-hw, h, -run), new(0, peak - drop, -run), new(hw, h, -run)]);
         m.Poly(FrenchWall, t.Stone, [new(hw, h, -thick), new(-hw, h, -thick), new(0, peak, -thick)]);
         m.Quad(KitMaterial.Ashlar, t.Dressed, new(-hw, 0, -0.6f), new(hw, 0, -0.6f), new(hw, 0, 0), new(-hw, 0, 0));
         if (m.Near) FrenchEpi(m, 0, peak, -thick / 2, epi);
@@ -199,16 +221,16 @@ public static partial class Architecture
     {
         using var _ = m.At(x, y - 0.12f, z, turn);
         float hw = w / 2, h = w * 0.95f, peak = h + w * 0.95f, run = peak / slope + 0.3f;
-        m.Poly(m.Far ? KitMaterial.Planks : KitMaterial.Slate, m.Far ? FrenchGloom : Times(t.Slate, 0.9f), [new(-hw, 0, 0), new(hw, 0, 0), new(hw, h, 0), new(0, peak, 0), new(-hw, h, 0)]);
+        m.Poly(m.Far ? KitMaterial.Planks : t.Cover, m.Far ? FrenchGloom : Times(t.Slate, 0.9f), [new(-hw, 0, 0), new(hw, 0, 0), new(hw, h, 0), new(0, peak, 0), new(-hw, h, 0)]);
         if (!m.Far) m.Quad(KitMaterial.Planks, FrenchGloom, new(-hw * 0.55f, h * 0.25f, 0.03f), new(hw * 0.55f, h * 0.25f, 0.03f), new(hw * 0.55f, h * 1.05f, 0.03f), new(-hw * 0.55f, h * 1.05f, 0.03f));
         foreach (int s in (ReadOnlySpan<int>)[1, -1])
         {
             float o = m.Near ? 0.12f : 0, k = m.Near ? 0.14f : 0;
             Vector3 a = new(s * (hw + o), h - o, k), b = new(0, peak + 0.05f, k), back = new(0, 0, -run - k);
-            if (s > 0) m.Quad(KitMaterial.Slate, t.Slate, a, a + back, b + back, b, b - a); else m.Quad(KitMaterial.Slate, t.Slate, b, b + back, a + back, a, b - a);
+            if (s > 0) m.Quad(t.Cover, t.Slate, a, a + back, b + back, b, b - a); else m.Quad(t.Cover, t.Slate, b, b + back, a + back, a, b - a);
             if (m.Far) continue;
             Vector3 c = new(s * hw, 0, 0), d = new(s * hw, h, 0), deep = new(0, 0, -run);
-            if (s > 0) m.Quad(KitMaterial.Slate, Times(t.Slate, 0.85f), c, c + deep, d + deep, d); else m.Quad(KitMaterial.Slate, Times(t.Slate, 0.85f), d, d + deep, c + deep, c);
+            if (s > 0) m.Quad(t.Cover, Times(t.Slate, 0.85f), c, c + deep, d + deep, d); else m.Quad(t.Cover, Times(t.Slate, 0.85f), d, d + deep, c + deep, c);
             if (!m.Near) continue;
             if (s > 0) m.Quad(KitMaterial.Timber, t.Oak, b, b + back, a + back, a, b - a); else m.Quad(KitMaterial.Timber, t.Oak, a, a + back, b + back, b, b - a);
         }
@@ -226,6 +248,7 @@ public static partial class Architecture
         float hx = (along ? d : w) / 2, hz = (along ? w : d) / 2, ridge = Math.Max(0, hz - hip * hx), pull = hz - ridge, slope = rise / hx;
         const float o = 0.34f, f = 0.12f, rim = 0.12f;
         uint slate = t.Slate;
+        KitMaterial cover = t.Cover;
         if (m.Far) Skirt(0, 1);
         else
         {
@@ -236,7 +259,7 @@ public static partial class Architecture
             {
                 float half = s % 2 == 0 ? ex : ez;
                 Facade g = Facade.Around(s, -ex, ex, -ez, ez, low);
-                m.Quad(KitMaterial.Slate, Times(slate, 0.6f), g.At(-half, 0), g.At(half, 0), g.At(half, rim), g.At(-half, rim));
+                m.Quad(t.Cover, Times(slate, 0.6f), g.At(-half, 0), g.At(half, 0), g.At(half, rim), g.At(-half, rim));
             }
             m.Quad(KitMaterial.Planks, Rgb(0.6f, 0.55f, 0.5f), new(-ex, low, -ez), new(ex, low, -ez), new(ex, low, ez), new(-ex, low, ez));
         }
@@ -244,26 +267,26 @@ public static partial class Architecture
         Vector3 Edge(float s, int sx, int sz) => s < 0 ? new(sx * (hx + o), top - 0.06f, sz * (hz + o)) : new(sx * hx * (1 - s), top + s * rise, sz * (hz - s * pull));
         void Skirt(float a, float b)
         {
-            m.Quad(KitMaterial.Slate, slate, Edge(a, 1, 1), Edge(a, 1, -1), Edge(b, 1, -1), Edge(b, 1, 1), new(-1, slope, 0));
-            m.Quad(KitMaterial.Slate, slate, Edge(a, -1, -1), Edge(a, -1, 1), Edge(b, -1, 1), Edge(b, -1, -1), new(1, slope, 0));
-            m.Quad(KitMaterial.Slate, slate, Edge(a, -1, 1), Edge(a, 1, 1), Edge(b, 1, 1), Edge(b, -1, 1), new(0, slope, -1));
-            m.Quad(KitMaterial.Slate, slate, Edge(a, 1, -1), Edge(a, -1, -1), Edge(b, -1, -1), Edge(b, 1, -1), new(0, slope, 1));
+            m.Quad(cover, slate, Edge(a, 1, 1), Edge(a, 1, -1), Edge(b, 1, -1), Edge(b, 1, 1), new(-1, slope, 0));
+            m.Quad(cover, slate, Edge(a, -1, -1), Edge(a, -1, 1), Edge(b, -1, 1), Edge(b, -1, -1), new(1, slope, 0));
+            m.Quad(cover, slate, Edge(a, -1, 1), Edge(a, 1, 1), Edge(b, 1, 1), Edge(b, -1, 1), new(0, slope, -1));
+            m.Quad(cover, slate, Edge(a, 1, -1), Edge(a, -1, -1), Edge(b, -1, -1), Edge(b, 1, -1), new(0, slope, 1));
         }
         if (m.Near)
             // Rolls of lead over the edges.
             foreach (int sx in (ReadOnlySpan<int>)[-1, 1])
                 foreach (int sz in (ReadOnlySpan<int>)[-1, 1])
-                    m.Beam(KitMaterial.Slate, Times(slate, 0.82f), Edge(f, sx, sz), Edge(0.99f, sx, sz), 0.15f, 0.1f, false);
+                    m.Beam(t.Cover, Times(slate, 0.82f), Edge(f, sx, sz), Edge(0.99f, sx, sz), 0.15f, 0.1f, false);
         if (ridge < 0.05f) { FrenchEpi(m, 0, top + rise, 0, epi); return; }
         FrenchEpi(m, 0, top + rise, ridge, epi);
         FrenchEpi(m, 0, top + rise, -ridge, epi);
         if (!m.Near) return;
-        m.Beam(KitMaterial.Slate, Times(slate, 0.82f), new(0, top + rise, -ridge), new(0, top + rise, ridge), 0.2f, 0.12f);
+        m.Beam(t.Cover, Times(slate, 0.82f), new(0, top + rise, -ridge), new(0, top + rise, ridge), 0.2f, 0.12f);
         if (!crest) return;
         // A comb of lead along the ridge.
         int teeth = (int)(2 * ridge / 0.75f);
         for (int i = 1; i < teeth; i++)
-            m.Lathe(KitMaterial.Slate, Times(slate, 0.8f), 0, ridge * (2f * i / teeth - 1), 3, [new(0.075f, top + rise + 0.05f), new(0.01f, top + rise + 0.6f)], false);
+            m.Lathe(t.Cover, Times(slate, 0.8f), 0, ridge * (2f * i / teeth - 1), 3, [new(0.075f, top + rise + 0.05f), new(0.01f, top + rise + 0.6f)], false);
     }
 
     // ---- Walls ------------------------------------------------------------------------------------
@@ -443,7 +466,7 @@ public static partial class Architecture
         {
             case FrenchCrown.Plain:
                 if (!m.Far) m.Lathe(KitMaterial.Ashlar, t.Dressed, x, z, n, [new(r - 0.01f, top - 0.5f), new(ring, top - 0.2f), new(ring, top + 0.02f)], round, 0.5f);
-                FrenchHat(m, x, z, m.Far ? r : ring, top, hat, t.Slate, n, round, 0.32f, epi);
+                FrenchHat(m, x, z, m.Far ? r : ring, top, hat, t.Slate, n, round, 0.32f, epi, t.Cover);
                 return top + hat;
             case FrenchCrown.Gallery:
             {
@@ -453,7 +476,7 @@ public static partial class Architecture
                 if (!m.Far)
                     for (int i = 0; i < n; i += 2)
                         FrenchTowerLight(m, t, x, z, ring, n, MathF.Tau * i / n, top + 0.75f, 0.42f, 0.85f, Fill.Dark);
-                FrenchHat(m, x, z, ring, top + tall, hat, t.Slate, n, round, 0.35f, epi);
+                FrenchHat(m, x, z, ring, top + tall, hat, t.Slate, n, round, 0.35f, epi, t.Cover);
                 return top + tall + hat;
             }
             default:
@@ -469,7 +492,7 @@ public static partial class Architecture
                 if (!m.Far) m.Lathe(t.Face, t.Stone, x, z, n, [new(drum, top), new(drum, up)], round, 0.5f);
                 if (m.Near) m.Lathe(KitMaterial.Ashlar, t.Dressed, x, z, n, [new(drum - 0.01f, up - 0.4f), new(drum + 0.16f, up - 0.16f), new(drum + 0.16f, up + 0.02f)], round, 0.5f);
                 for (int i = 0; i < 4; i++) FrenchTowerLight(m, t, x, z, drum, n, MathF.Tau * i / 4, top + 1.55f, 0.55f, 1.3f);
-                FrenchHat(m, x, z, drum + (m.Near ? 0.16f : 0), up, hat, t.Slate, n, round, 0.32f, epi);
+                FrenchHat(m, x, z, drum + (m.Near ? 0.16f : 0), up, hat, t.Slate, n, round, 0.32f, epi, t.Cover);
                 return up + hat;
             }
         }

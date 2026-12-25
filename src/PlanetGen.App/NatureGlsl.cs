@@ -136,7 +136,9 @@ internal static class NatureGlsl
         float natureShadow(vec3 m, vec3 n) { return sunLeft(m, natureCast(m, n)); }
 
         // Even in every direction, with no two neighbours alike, so a fade of a few steps looks smooth.
-        float natureDither(vec2 pixel) { return fract(52.9829189 * fract(dot(pixel, vec2(0.06711056, 0.00583715)))); }
+        // Each picture has its own, and the ones before smooth it out.
+        uniform float uTurn;
+        float natureDither(vec2 pixel) { return fract(52.9829189 * fract(dot(pixel + 5.588238 * uTurn, vec2(0.06711056, 0.00583715)))); }
         float natureDither() { return natureDither(gl_FragCoord.xy); }
 
         vec3 natureLight(vec3 albedo, float facing, float skyward, float open, float lit, float amb, float behind, vec3 moon) {
@@ -570,7 +572,11 @@ internal static class NatureGlsl
             wet *= smoothstep(25.0, 75.0, coast.x);     // the beach is sand
             float cover = wood.x * (1.0 - 0.75 * wet);
             if (genLevel < uWorkedLevels) {
-                float field = texelFetch(coverMap, ivec3(p, genLevel), 0).r > 0.0 ? 1.0 : 0.0;
+                // The map of fields and paving is finer than this one.
+                int finer = max(textureSize(coverMap, 0).x / genRes, 1);
+                float field = 0.0;
+                for (int i = 0; i < finer * finer; i++)
+                    if (texelFetch(coverMap, ivec3(p * finer + ivec2(i % finer, i / finer), genLevel), 0).a > 0.0) field = 1.0;
                 float way = texelFetch(wayMap, ivec3(p, genLevel), 0).r, deep = texelFetch(inlandMap, ivec3(p, genLevel), 0).r;
                 cover *= (1.0 - field) * (1.0 - smoothstep(0.05, 0.4, way)) * (1.0 - smoothstep(-0.6, -0.1, deep));
                 wet *= 1.0 - field;

@@ -99,6 +99,20 @@ public static class Footprint
         Structure.RuneStone => (1.6, 1),
         Structure.Rubble => (6, 5),
         Structure.FallenColumn => (8, 2.4),
+        Structure.NarrowHouse => (4.4, 11),
+        Structure.WideHouse => (11, 10),
+        Structure.CornerHouse => (8.4, 8.4),
+        Structure.TowerHouse => (7.6, 8.4),
+        Structure.ArcadeHouse => (8, 12),
+        Structure.CourtyardHouse => (17, 20),
+        Structure.Tenement => (10, 12),
+        Structure.Bakery => (8, 10),
+        Structure.Brewery => (13, 14),
+        Structure.Bathhouse => (12, 14),
+        Structure.Workshop => (9.5, 11),
+        Structure.Granary => (9, 17),
+        Structure.Almshouse => (20, 8),
+        Structure.Stables => (17, 9),
         _ => (0, 0)
     };
 

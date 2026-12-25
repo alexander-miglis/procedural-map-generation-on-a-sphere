@@ -12,7 +12,9 @@ internal enum Thing : byte
     // On the shoulder when they walk.
     Hoe, Scythe, Fork, Shovel, Peel, FishingRod, Broom,
     // Stood on the ground beside them; these have their origin at the lower end.
-    Staff, Crook, Stick, Crutch, Spear, Banner
+    Staff, Crook, Stick, Crutch, Spear, Banner,
+    // What children have. Some of it goes along on the ground, or lies there.
+    HoopStick, Switch, HobbyHorse, Hornbook, Doll, Hoop, Knuckles, Faggot
 }
 
 /// <summary>What somebody wears and has about them.</summary>
@@ -32,6 +34,8 @@ internal sealed record Dress
     public Role Role;
     public int Look;
     public bool Woman;
+    /// <summary>How old a child is; 0 for everybody else.</summary>
+    public int Years;
     public float Height = 1.7f, HeadSize = 1, Belly, Broad = 1, Stoop;
 
     public uint Skin, Hair;
@@ -94,10 +98,13 @@ internal sealed record Dress
         Black = C(0.13f, 0.12f, 0.13f);
 
     /// <summary>Metres on the ground to a round of two steps. It cannot depend on the look: whoever moves them does not know it.</summary>
-    public static float Stride(Role role, bool woman, Doing doing)
+    public static float Stride(Role role, bool woman, Doing doing, int age = 0)
     {
-        float size = role == Role.Child ? 0.66f : 1;
-        if (doing == Doing.Run) return size * (role is Role.Elder ? 1.7f : woman || role is Role.Priest or Role.Monk or Role.Noble or Role.Merchant ? 2.0f : 2.4f);
+        float size = role == Role.Child ? (float)Stature.Height(YearsOf(age)) / 1.7f : 1;
+        // All that go round in a ring, and all on hobby horses, have the same step to them.
+        if (doing == Doing.Ring) return size * 1.25f;
+        if (doing == Doing.Gallop) return size * 1.7f;
+        if (doing is Doing.Run or Doing.Hoop) return size * (role is Role.Elder ? 1.7f : woman || role is Role.Priest or Role.Monk or Role.Noble or Role.Merchant ? 2.0f : 2.4f);
         if (doing == Doing.March) return size * 1.5f;
         float walk = role switch
         {
@@ -108,10 +115,14 @@ internal sealed record Dress
             >= Role.Guard => 1.45f,
             _ => woman ? 1.2f : 1.35f
         };
-        return size * (doing == Doing.Carry ? walk * 0.88f : walk);
+        return size * (doing is Doing.Carry or Doing.Fetch or Doing.Gather ? walk * 0.88f : walk);
     }
 
-    public static Dress Of(Role role, bool woman, int look, RealmColours realm)
+    /// <summary>Of a child whose age nobody has said, eight.</summary>
+    private static int YearsOf(int age) => age <= 0 ? 8 : Math.Clamp(age, 5, 13);
+
+    /// <param name="age">Of a child, years; it makes no difference to anybody else.</param>
+    public static Dress Of(Role role, bool woman, int look, RealmColours realm, int age = 0)
     {
         look = ((look % Townsfolk.Looks) + Townsfolk.Looks) % Townsfolk.Looks;
         var rng = new MoverRng(look, 0x3A0 + (int)role * 2 + (woman ? 1 : 0));
@@ -235,10 +246,31 @@ internal sealed record Dress
             case Role.Pilgrim:
                 return d with { Hem = woman ? 0.10f : 0.24f, Flare = 0.14f, Cloth = Tint.Scale(cloth, 0.8f), Cloth2 = Tint.Scale(cloth, 0.8f), Sleeve = Tint.Scale(cloth, 0.8f), Hat = Hats.Felt, HatTint = C(0.31f, 0.25f, 0.20f), HatTrim = C(0.90f, 0.86f, 0.78f), Cape = even ? Capes.Long : Capes.Shoulders, CapeTint = C(0.42f, 0.34f, 0.27f), CapeTrim = C(0.34f, 0.27f, 0.21f), Right = Thing.Staff, Satchel = true };
             case Role.Child:
-                d = d with { Height = 1.10f + 0.05f * (look % 3), HeadSize = 1.27f, Broad = 0.92f, Belly = 0.015f, Beard = Beards.None, Skin = Tint.Mix(d.Skin, C(0.95f, 0.72f, 0.62f), 0.3f), Cloth = Tint.Mix(cloth, Fine[look % 5], 0.35f), Barefoot = look % 3 == 1, BareLegs = look % 3 == 1 };
-                d = d with { Cloth2 = d.Cloth, Sleeve = look % 3 == 2 ? Linen : d.Cloth, Trim = Tint.Scale(d.Cloth, 0.8f) };
-                return woman ? d with { Hem = 0.22f, Flare = 0.17f, Hat = look % 3 == 1 ? Hats.Kerchief : Hats.None, Cut = Hairs.Braids, Apron = look % 3 == 0 ? Aprons.Bib : Aprons.None, ApronTint = Linen }
-                    : d with { Hem = 0.50f, Flare = 0.115f, Hat = (look % 3) switch { 0 => Hats.None, 1 => Hats.Coif, _ => Hats.None }, HatTint = Linen, Cut = look % 3 == 2 ? Hairs.Wild : Hairs.Short, Right = look == 0 || look == 5 ? Thing.WoodenSword : Thing.None };
+            {
+                // Small ones in a shirt down to the shins, for either; the big ones dressed as their parents are.
+                int years = YearsOf(age), grown = (years - 5) / 3;
+                uint dyed = Tint.Mix(Of(Homespun, 1, grown * 3), Fine[(look + grown * 2) % 5], 0.35f), other = Of(Homespun, 3, 2 + grown);
+                bool bare = (look + grown) % 3 == 1 && grown < 2;
+                d = d with
+                {
+                    Years = years, Height = (float)Stature.Height(years), HeadSize = (float)Stature.Head(years), Broad = 0.92f, Belly = grown == 0 ? 0.018f : 0, Beard = Beards.None,
+                    Skin = Tint.Mix(d.Skin, C(0.95f, 0.72f, 0.62f), 0.3f), Hair = Of(HairTints, 1, 2 + grown), Cloth = dyed, Cloth2 = dyed, Sleeve = (look + grown) % 3 == 2 ? Linen : dyed, Trim = Tint.Scale(dyed, 0.8f),
+                    Hose = Tint.Scale(other, 0.8f), Barefoot = bare, BareLegs = bare
+                };
+                if (woman)
+                    return d with
+                    {
+                        Hem = grown == 0 ? 0.26f : grown == 1 ? 0.18f : 0.11f, Flare = 0.17f, Cut = Hairs.Braids, // A pale cap on a small head looks like white hair.
+                        HatTint = grown == 0 ? Tint.Mix(other, Linen, 0.35f) : (look + grown) % 2 == 0 ? Linen : Tint.Mix(other, Linen, 0.3f), ApronTint = Linen,
+                        Hat = grown == 0 ? look % 3 == 1 ? Hats.Coif : Hats.None : (look + grown) % 3 == 1 ? Hats.Kerchief : grown == 2 && look % 3 == 0 ? Hats.Straw : Hats.None,
+                        Apron = (look + grown) % 3 == 0 ? grown == 0 ? Aprons.Bib : Aprons.Waist : Aprons.None
+                    };
+                return d with
+                {
+                    Hem = grown == 0 ? 0.36f : grown == 1 ? 0.48f : 0.54f, Flare = grown == 0 ? 0.135f : 0.115f, Cut = (look + grown) % 3 == 2 ? Hairs.Wild : Hairs.Short, HatTint = look % 3 == 1 ? Tint.Mix(Tint.Scale(Linen, 0.8f), other, 0.6f) : Tint.Scale(other, 0.9f),
+                    Hat = (look % 3) switch { 1 => Hats.Coif, 2 when grown == 2 => Hats.Hood, 0 when grown == 2 => Hats.Cap, 0 when grown == 1 => Hats.Straw, _ => Hats.None }
+                };
+            }
             case Role.Elder:
             {
                 uint grey = Tint.Grey(0.58f + 0.05f * look), dull = Tint.Mix(cloth, C(0.40f, 0.37f, 0.35f), 0.5f);
@@ -326,9 +358,33 @@ internal sealed record Dress
             case Doing.Beg:
                 return empty with { Right = Look % 2 == 0 ? Thing.Bowl : Thing.None };
             case Doing.Hammer:
-                return empty with { Right = Role is Role.Craftsman ? Thing.Mallet : Thing.Hammer };
+                return (Role == Role.Child ? empty with { Apron = Aprons.Waist, ApronTint = C(0.62f, 0.47f, 0.32f), ApronFabric = KitMaterial.Hide } : empty) with { Right = Role is Role.Craftsman ? Thing.Mallet : Thing.Hammer };
             case Doing.Sweep:
                 return empty with { Right = Thing.Broom };
+            // ---- what children do
+            case Doing.Hoop:
+                return empty with { Left = Thing.Hoop, Right = Thing.HoopStick };
+            case Doing.Gallop:
+                return empty with { Right = Thing.HobbyHorse };
+            case Doing.Crouch:
+                return empty with { Left = Thing.Knuckles, Right = Thing.Knuckles };
+            case Doing.Fence or Doing.Boast:
+                return empty with { Right = Thing.WoodenSword };
+            case Doing.Doll:
+                return empty with { Left = Thing.Doll };
+            case Doing.Learn:
+                return empty with { Right = Thing.Hornbook };
+            case Doing.Sing when !Woman:
+                // Those of the choir have a white surplice on, over something dark.
+                return empty with { Cloth = C(0.93f, 0.91f, 0.86f), Cloth2 = C(0.93f, 0.91f, 0.86f), Sleeve = C(0.93f, 0.91f, 0.86f), Trim = C(0.85f, 0.82f, 0.75f), Wide = true, Hem = 0.40f, Flare = 0.15f, Under = C(0.36f, 0.09f, 0.09f), UnderHem = 0.08f, Belt = 0, Hat = Hats.None, Apron = Aprons.None };
+            case Doing.Herd or Doing.Drive:
+                return empty with { Right = Thing.Switch };
+            case Doing.Fetch:
+                return empty with { Right = Thing.Pail };
+            case Doing.Gather:
+                return empty with { Right = Thing.Faggot };
+            case Doing.Ring or Doing.Kick or Doing.Sing or Doing.Recite:
+                return empty;
             case Doing.Drink:
                 return empty with { Right = Thing.Tankard, LuteOnBack = Left == Thing.Lute, ShieldOnBack = Left == Thing.Shield };
             case Doing.Shoot:

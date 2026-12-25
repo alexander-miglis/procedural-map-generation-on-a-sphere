@@ -420,26 +420,31 @@ public static class ContinuousTerrain
     {
         anchorCell = new float[MaxOctaves * 3];
         anchorFrac = new float[MaxOctaves * 3];
-
-        // Each octave lives on a rotated copy of the lattice (the shaders rotate their deltas the
-        // same way). Without this, ridged noise puts crests along the shared grid: gradient noise
-        // is exactly zero at every lattice corner, and 1-2|n| turns those zeros into ridge lines.
-        double cx = camera.X, cy = camera.Y, cz = camera.Z;
-        double f = detailFrequency;
-        for (int i = 0; i < MaxOctaves; i++)
-        {
-            Anchor(cx, cy, cz, f, seed, i, anchorCell, anchorFrac, i * 3);
-            (cx, cy, cz) = RotateOctave(cx, cy, cz);
-            f *= 2;
-        }
+        ComputeAnchors(camera, detailFrequency, seed, anchorCell, anchorFrac);
 
         maskCell = new float[3];
         maskFrac = new float[3];
         WarpAnchor(camera, detailFrequency, seed, maskCell, maskFrac);
     }
 
+    /// <summary>The same for as many octaves as there is room for, coarsest first.</summary>
+    internal static void ComputeAnchors(Vec3 camera, double detailFrequency, int seed, Span<float> cell, Span<float> frac)
+    {
+        // Each octave lives on a rotated copy of the lattice (the shaders rotate their deltas the
+        // same way). Without this, ridged noise puts crests along the shared grid: gradient noise
+        // is exactly zero at every lattice corner, and 1-2|n| turns those zeros into ridge lines.
+        double cx = camera.X, cy = camera.Y, cz = camera.Z;
+        double f = detailFrequency;
+        for (int i = 0; i * 3 < cell.Length; i++)
+        {
+            Anchor(cx, cy, cz, f, seed, i, cell, frac, i * 3);
+            (cx, cy, cz) = RotateOctave(cx, cy, cz);
+            f *= 2;
+        }
+    }
+
     /// <summary>The low-frequency mask's coordinates alone, for callers that need no octaves yet.</summary>
-    internal static void WarpAnchor(Vec3 camera, double detailFrequency, int seed, float[] cell, float[] frac)
+    internal static void WarpAnchor(Vec3 camera, double detailFrequency, int seed, Span<float> cell, Span<float> frac)
         => Anchor(camera.X, camera.Y, camera.Z, detailFrequency * 0.35, seed, MaxOctaves, cell, frac, 0);
 
     /// <summary>
@@ -447,7 +452,7 @@ public static class ContinuousTerrain
     /// fraction inside it. <paramref name="salt"/> offsets each layer so none repeats another.
     /// </summary>
     internal static void Anchor(double x, double y, double z, double frequency, int seed, int salt,
-                                float[] cells, float[] fracs, int offset)
+                                Span<float> cells, Span<float> fracs, int offset)
     {
         double seedBase = (seed & 0xFFFF) * 0.61803398874989;
         Span<double> c = stackalloc double[] { x, y, z };

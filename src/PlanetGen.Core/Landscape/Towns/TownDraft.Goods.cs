@@ -30,6 +30,16 @@ internal sealed partial class TownDraft
                     if (Odds(0.5)) Along(b, Structure.HandCart);
                     break;
                 case Structure.Smithy: Along(b, Odds(0.5) ? Structure.TimberStack : Structure.HandCart); break;
+                case Structure.Bakery: Along(b, Odds(0.5) ? Structure.Sacks : Structure.TimberStack); break;
+                case Structure.Brewery:
+                    if (Odds(0.8)) Beside(b, Structure.Barrels, 1, 0.4);
+                    if (Odds(0.6)) Along(b, Odds(0.5) ? Structure.Sacks : Structure.Barrels);
+                    break;
+                case Structure.Bathhouse: Along(b, Structure.TimberStack); break;
+                case Structure.Workshop: Along(b, _odds.NextInt(3) switch { 0 => Structure.WoolBales, 1 => Structure.HandCart, _ => Structure.TimberStack }); break;
+                case Structure.Granary: if (Odds(0.8)) Beside(b, Structure.Sacks, 1, 0.4); break;
+                case Structure.Almshouse: if (Odds(0.8)) Beside(b, Structure.Bench, -1, 0.2); break;
+                case Structure.Stables: Along(b, Odds(0.5) ? Structure.HandCart : Structure.LeanTo); break;
                 case Structure.Warehouse:
                     if (Odds(0.7)) Beside(b, Wares(), 1, 0.4);
                     if (Odds(0.5)) Along(b, Wares());
@@ -45,11 +55,11 @@ internal sealed partial class TownDraft
                     if (Odds(0.7)) Try(Structure.Signpost, b.Box.At(-9.5, b.Box.HalfDepth + 6), b.Box.Front);
                     break;
                 case Structure.Farmhouse or Structure.Barn: Along(b, Odds(0.4) ? Structure.HandCart : Odds(0.5) ? Structure.TimberStack : Structure.LeanTo); break;
-                case Structure.Cottage or Structure.Longhouse or Structure.PlasterHouse or Structure.TownHouse or Structure.TerracedHouse or Structure.MerchantHouse:
+                case var home when home.IsHouse():
                 {
                     double what = _odds.NextDouble();
                     if (what < 0.14) Beside(b, Structure.Bench, -1, 0.2);
-                    else if (what < 0.17) Beside(b, b.What == Structure.MerchantHouse ? Wares() : Structure.Barrels, -1, 0.2);
+                    else if (what < 0.17) Beside(b, b.What.IsRich() ? Wares() : Structure.Barrels, -1, 0.2);
                     else if (what < 0.21) Along(b, Structure.LeanTo);
                     else if (what < 0.25) Along(b, Structure.TimberStack);
                     else if (what < 0.27) Along(b, Structure.HandCart);

@@ -24,9 +24,10 @@ public static class Townsfolk
     /// The eight poses of whatever they are doing, the same corners in the same order in each, so that a shader
     /// can go from one to the next.
     /// </summary>
-    public static KitMesh[] Build(Role role, bool woman, int look, RealmColours colours, Doing doing, int lod)
+    /// <param name="age">Of a child, years: how tall it is and what it wears go by that.</param>
+    public static KitMesh[] Build(Role role, bool woman, int look, RealmColours colours, Doing doing, int lod, int age = 0)
     {
-        Dress dress = Dress.Of(role, woman, look, colours).For(doing);
+        Dress dress = Dress.Of(role, woman, look, colours, age).For(doing);
         var poses = new KitMesh[Creatures.PosesPerCycle];
         for (int i = 0; i < poses.Length; i++)
         {
@@ -44,10 +45,13 @@ public static class Townsfolk
         return poses;
     }
 
+    /// <summary>How tall a child of that age is, metres.</summary>
+    public static float Tall(int age) => (float)Stature.Height(age);
+
     /// <summary>What <see cref="Figure.Moved"/> has to grow by for one round of the poses: metres for a gait, seconds otherwise.</summary>
-    public static double Round(Role role, bool woman, Doing doing) => doing switch
+    public static double Round(Role role, bool woman, Doing doing, int age = 0) => doing switch
     {
-        Doing.Walk or Doing.Run or Doing.March or Doing.Carry => Dress.Stride(role, woman, doing),
+        Doing.Walk or Doing.Run or Doing.March or Doing.Carry or Doing.Ring or Doing.Hoop or Doing.Gallop or Doing.Fetch or Doing.Gather or Doing.Drive => Dress.Stride(role, woman, doing, age),
         Doing.Stand => role == Role.Child ? 3.5 : 7,
         Doing.Guard => 9,
         Doing.Sit or Doing.SitGround => 7,
@@ -64,6 +68,16 @@ public static class Townsfolk
         Doing.Shove => 1.4,
         Doing.Cower => 1.0,
         Doing.Fall => 1.0,
+        // These two are what Core's Game counts in: a kick every other second, and a blow for a blow.
+        Doing.Kick => 2,
+        Doing.Fence => 1.24,
+        Doing.Boast => 0.9,
+        Doing.Crouch => 3.1,
+        Doing.Doll => 4.2,
+        Doing.Learn => 9,
+        Doing.Recite => 3.6,
+        Doing.Sing => 5,
+        Doing.Herd => 6,
         _ => 2
     };
 }

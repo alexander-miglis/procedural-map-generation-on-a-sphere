@@ -200,7 +200,7 @@ public sealed class HeightPyramid : IDisposable
             force = true;
             AnchorMoved = true;
         }
-        if (force) Array.Clear(_levelValid);
+        if (force) Invalidate();
 
         Vec3 delta = camera - _anchor;
         double offE = delta.Dot(east);
@@ -229,12 +229,14 @@ public sealed class HeightPyramid : IDisposable
                                         _texture, 0, level);
             _gl.FramebufferTextureLayer(FramebufferTarget.Framebuffer, FramebufferAttachment.ColorAttachment1,
                                         _coast, 0, level);
-            if (_gl.CheckFramebufferStatus(FramebufferTarget.Framebuffer) != GLEnum.FramebufferComplete)
+            // Asked only once for each: the answer does not change, and to give one the driver has to catch up first.
+            if ((_checked & (1 << level)) == 0 && _gl.CheckFramebufferStatus(FramebufferTarget.Framebuffer) != GLEnum.FramebufferComplete)
             {
                 CompileError = $"pyramid level {level} framebuffer incomplete";
                 continue;
             }
 
+            _checked |= 1 << level;
             SetVec2(_program, "genCentre", (float)wantE, (float)wantN);
             SetVec2(_program, "genAnchorOff", (float)offE, (float)offN);
             SetFloat(_program, "genExtent", (float)ExtentOf(level));
@@ -280,6 +282,36 @@ public sealed class HeightPyramid : IDisposable
         return value;
     }
 
+    private GroundEcho? _echo;
+    private int _checked;
+
+    /// <summary>
+    /// The same, as good as always without waiting for the card (<see cref="AskAround"/>): between the texels, as the
+    /// shaders read it, so that it does not go up in steps.
+    /// </summary>
+    public float HeightHere(int level, Vec3 camera, Vec3 east, Vec3 north)
+    {
+        if (_program == 0 || !_anchored || level < 0 || level >= Levels || !_levelValid[level]) return NoData;
+        Vec3 delta = camera - _anchor;
+        return _echo?.At(delta.Dot(east), delta.Dot(north)) ?? ReadHeight(level, camera, east, north);
+    }
+
+    /// <summary>
+    /// Asks for the heights that <see cref="HeightHere"/> will be asked for in the next frames. Best at the end of one:
+    /// it sends the card to work on all there is.
+    /// </summary>
+    public void AskAround(int level, Vec3 camera, Vec3 east, Vec3 north)
+    {
+        if (_program == 0 || !_anchored || level < 0 || level >= Levels || !_levelValid[level]) return;
+        Vec3 delta = camera - _anchor;
+        double e = delta.Dot(east), n = delta.Dot(north), ext = ExtentOf(level);
+        _echo ??= new GroundEcho(_gl);
+        _gl.BindFramebuffer(FramebufferTarget.Framebuffer, _fbo);
+        _gl.FramebufferTextureLayer(FramebufferTarget.Framebuffer, FramebufferAttachment.ColorAttachment0, _texture, 0, level);
+        _echo.Ask(level, _centreE[level], _centreN[level], ((e - _centreE[level]) / (2 * ext) + 0.5) * Res, ((n - _centreN[level]) / (2 * ext) + 0.5) * Res);
+        _gl.BindFramebuffer(FramebufferTarget.Framebuffer, 0);
+    }
+
     /// <summary>All heights of one level, row by row from the south-west corner; empty if it has not been made.</summary>
     public unsafe float[] ReadLevel(int level)
     {
@@ -319,7 +351,12 @@ public sealed class HeightPyramid : IDisposable
     public Vec3 Anchor => _anchor;
 
     /// <summary>Forces a full rebuild (the planet changed under the cache).</summary>
-    public void Invalidate() => Array.Clear(_levelValid);
+    /// <param name="slightly">What is known of the ground under the camera is still as good as right.</param>
+    public void Invalidate(bool slightly = false)
+    {
+        Array.Clear(_levelValid);
+        if (!slightly) _echo?.Forget();
+    }
 
     private void SetFloat(uint program, string name, float v) => _gl.Uniform1(Location(program, name), v);
     private void SetVec2(uint program, string name, float x, float y) => _gl.Uniform2(Location(program, name), x, y);
@@ -401,6 +438,7 @@ public sealed class HeightPyramid : IDisposable
         if (_coast != 0) _gl.DeleteTexture(_coast);
         if (_fbo != 0) _gl.DeleteFramebuffer(_fbo);
         if (_program != 0) _gl.DeleteProgram(_program);
+        _echo?.Dispose();
         _gl.DeleteVertexArray(_vao);
     }
 }

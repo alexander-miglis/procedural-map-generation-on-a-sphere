@@ -49,6 +49,8 @@ public sealed record Carriageway(int Road, int Stretch, Vec3[] Points, double[] 
 public sealed class RoadNetwork
 {
     private const double Stage = 2000, Spacing = 10;
+    /// <summary>Nobody digs a road deeper than this into a hill, metres.</summary>
+    private const double DeepestCutting = 7;
 
     private readonly Civilization.Civilization _people;
     private readonly IGround _ground;
@@ -228,15 +230,19 @@ public sealed class RoadNetwork
         int first = all.Count, last = first + here.Count - 1;
         all.AddRange(here);
         all.AddRange(after.Skip(1));
-        return Lay(road, stretch, all, first, last, route.Grade, half, WetGround(here[here.Count / 2], Stage * 2.2), _canals.Near(here[here.Count / 2], Stage * 2.2));
+        int stretches = _stages[road].Value!.Length - 1;
+        return Lay(road, stretch, all, first, last, route.Grade, half, WetGround(here[here.Count / 2], Stage * 2.2), _canals.Near(here[here.Count / 2], Stage * 2.2),
+                   leavesTown: stretch <= 1, entersTown: stretch + 2 >= stretches);
     }
 
     /// <summary>Gives a line across country its levels, and bridges or ferries where it meets water.</summary>
     /// <param name="all">The line, with some of what goes before and after it.</param>
     /// <param name="first">Where the part that is asked for begins in it.</param>
     /// <param name="last">And where it ends.</param>
+    /// <param name="leavesTown">Whether the line begins in the middle of a town.</param>
+    /// <param name="entersTown">Whether it ends in one.</param>
     internal static Carriageway Lay(int road, int stretch, List<Vec3> all, int first, int last, RoadGrade grade, double half,
-                                    WorkedGround ground, IReadOnlyList<Canal> canals)
+                                    WorkedGround ground, IReadOnlyList<Canal> canals, bool leavesTown = false, bool entersTown = false)
     {
         int n = all.Count;
         var s = new double[n];
@@ -264,9 +270,11 @@ public sealed class RoadNetwork
             for (int i = a; i <= b; i++) land[i] = land[a] + (land[b] - land[a]) * (b > a ? (i - a) / (double)(b - a) : 0);
 
         bool worn = road < -1;
-        var level = worn ? land.ToArray() : Even(land, s, 85);
+        var even = worn ? land : Even(land, s, 85);
+        var level = even.ToArray();
         for (int i = 1; i < n && !worn; i++) level[i] = Math.Min(level[i], level[i - 1] + 0.13 * (s[i] - s[i - 1]));
         for (int i = n - 2; i >= 0 && !worn; i--) level[i] = Math.Min(level[i], level[i + 1] + 0.13 * (s[i + 1] - s[i]));
+        for (int i = 0; i < n && !worn; i++) level[i] = Math.Max(level[i], even[i] - Cutting(i));
 
         var offGround = new bool[n];
         var bridges = new List<Bridge>();
@@ -297,6 +305,14 @@ public sealed class RoadNetwork
 
         return new Carriageway(road, stretch, all.GetRange(first, last - first + 1).ToArray(), level[first..(last + 1)], offGround[first..(last + 1)],
                                half, grade, bridges, ferries);
+
+        // How deep it may be dug to spare the horses. Beyond that a road is as steep as the land: one down into
+        // a gorge would otherwise begin as a trench far behind the edge, in the middle of whatever town is there.
+        double Cutting(int i)
+        {
+            double town = Math.Min(leavesTown ? s[i] : double.MaxValue, entersTown ? s[^1] - s[i] : double.MaxValue);
+            return Math.Min(DeepestCutting, 0.8 + 0.009 * town);
+        }
     }
 
     private static double[] Even(double[] v, double[] s, double window)

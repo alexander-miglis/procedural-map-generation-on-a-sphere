@@ -454,15 +454,20 @@ public static partial class Architecture
         float w = Draw(rng, 7, 8.8f), d = Draw(rng, 5, 6), h = Draw(rng, 2.7f, 3.0f), side = Chance(rng, 0.5f) ? 1 : -1;
         float open = Draw(rng, 3.0f, 3.8f), rise = (d + open) / 2 * 0.8f;
         uint stone = Stone(rng), oak = Oak(rng), tiles = Tiles(rng), paint = Paint(rng);
-        bool slate = Chance(rng, 0.4f);
+        int n = seed & 0xFFFF, cover = n % 4;
+        rise *= 0.85f + 0.15f * (n / 2 % 3);
+        KitMaterial wall = (n % 5) switch { 1 => KitMaterial.Brick, 2 => KitMaterial.Planks, 3 => KitMaterial.Plaster, _ => KitMaterial.Rubble };
+        if (wall != KitMaterial.Rubble) stone = wall == KitMaterial.Brick ? Rgb(0.98f, 0.92f, 0.88f) : wall == KitMaterial.Planks ? Times(oak, 1.15f) : Limewash(rng);
+        KitMaterial roof = cover switch { 1 => KitMaterial.Slate, 3 => KitMaterial.Thatch, _ => KitMaterial.RoofTile };
+        tiles = cover switch { 1 => Stone(rng), 2 => Times(tiles, 0.62f), 3 => Reed(rng), _ => tiles };
         float hw = w / 2, total = d + open, hd = total / 2, inner = hd - open;
         // The closed half stands at the back; the roof runs on over the yard in front.
         for (int s = 0; s < 4; s++)
         {
             Facade f = Facade.Around(s, -hw, hw, -hd, inner);
             if (s == 0)
-                m.Wall(f, w, h + 0.3f, [new Opening(-side * w * 0.27f, 0, 1.0f, Door, Head.Flat, Fill.Door) { Tint = paint, FrameTint = oak }], KitMaterial.Rubble, stone);
-            else if (s == 2) m.Wall(f, w, h, Row(2, w, new Opening(0, 1.1f, 0.8f, 0.9f) { FrameTint = oak }), KitMaterial.Rubble, stone);
+                m.Wall(f, w, h + 0.3f, [new Opening(-side * w * 0.27f, 0, 1.0f, Door, Head.Flat, Fill.Door) { Tint = paint, FrameTint = oak }], wall, stone);
+            else if (s == 2) m.Wall(f, w, h, Row(2, w, new Opening(0, 1.1f, 0.8f, 0.9f) { FrameTint = oak }), wall, stone);
             else
             {
                 // The side walls carry the gable of the whole roof, open yard included.
@@ -474,7 +479,7 @@ public static partial class Architecture
                 Vector2[] shape = MathF.Abs(mid) < a - 0.01f
                     ? [new(-a, 0), new(a, 0), new(a, High(a)), new(mid, High(mid)), new(-a, High(-a))]
                     : [new(-a, 0), new(a, 0), new(a, High(a)), new(-a, High(-a))];
-                m.Wall(f, shape, [new Opening(0, 1.1f, 0.8f, 0.9f) { FrameTint = oak }], KitMaterial.Rubble, stone, false);
+                m.Wall(f, shape, [new Opening(0, 1.1f, 0.8f, 0.9f) { FrameTint = oak }], wall, stone, false);
             }
         }
         // Above the front wall up to the roof, boards.
@@ -486,7 +491,7 @@ public static partial class Architecture
         using (m.At(0, 0, 0, QuarterTurn))
             m.Roof(new RoofPlan(total, -hw, hw, h, rise)
             {
-                Material = slate ? KitMaterial.Slate : KitMaterial.RoofTile, Tint = slate ? stone : tiles, EdgeTint = oak, Eave = 0.4f, Sag = 0.1f, GableMaterial = KitMaterial.Planks, GableTint = Times(oak, 0.9f)
+                Material = roof, Tint = tiles, EdgeTint = oak, Eave = 0.4f, Sag = 0.1f, Thick = cover == 3 ? 0.3f : 0.12f, GableMaterial = KitMaterial.Planks, GableTint = Times(oak, 0.9f)
             });
         // Posts and braces along the open front.
         int posts = 3;
@@ -534,8 +539,8 @@ public static partial class Architecture
     }
 
     /// <summary>
-    /// An inn: the widest house in the street, with an arch for carts, a row of guest rooms jettied over
-    /// it, a painted sign on an iron bracket and lanterns by the door.
+    /// An inn: the widest house in the street, with an arch for carts, one or two rows of guest rooms over
+    /// it, framed and jettied or plain, a painted sign on an iron bracket and lanterns by the door.
     /// </summary>
     public static KitMesh Inn(int seed, int lod = Near)
     {
@@ -544,10 +549,16 @@ public static partial class Architecture
         float w = Draw(rng, 12.5f, 15.5f), d = Draw(rng, 8, 9.5f), reach = Draw(rng, 0.35f, 0.5f), side = Chance(rng, 0.5f) ? 1 : -1;
         uint lime = Limewash(rng), oak = Oak(rng), stone = Stone(rng), tiles = Tiles(rng), paint = Paint(rng), dye = Dye(rng);
         int style = rng.NextInt(4);
-        bool plastered = Chance(rng, 0.4f), slate = Chance(rng, 0.2f);
-        KitMaterial street = plastered ? KitMaterial.Plaster : KitMaterial.Rubble;
-        uint streetTint = plastered ? lime : stone, upperTint = m.Far ? Distant(lime, oak) : lime;
-        float hw = w / 2, hd = d / 2, h0 = 3.3f, h1 = 2.6f, front = hd + reach, archX = side * (hw - 2.3f);
+        bool plastered = Chance(rng, 0.4f);
+        int n = seed & 0xFFFF, cover = n / 2 % 4, floors = n % 6 == 5 ? 2 : 1;
+        // Every third is of one piece from the ground to the eaves, and those may have a hipped roof.
+        bool plain = n % 3 == 2, hipped = plain && n % 2 == 0, thatch = cover == 3;
+        if (plain) reach = 0;
+        KitMaterial street = plain && n % 4 == 1 ? KitMaterial.Brick : plastered ? KitMaterial.Plaster : KitMaterial.Rubble, upper = plain ? street : KitMaterial.Plaster;
+        uint streetTint = street == KitMaterial.Brick ? White : plastered ? lime : stone, upperTint = plain ? streetTint : m.Far ? Distant(lime, oak) : lime;
+        float hw = w / 2, hd = d / 2, h0 = 3.3f, h1 = 2.6f, front = hd + reach, archX = side * (hw - 2.3f), top = h0 + floors * h1;
+        KitMaterial roof = cover switch { 1 => KitMaterial.Slate, 3 => KitMaterial.Thatch, _ => KitMaterial.RoofTile };
+        tiles = cover switch { 1 => stone, 2 => Times(tiles, 0.62f), 3 => Reed(rng), _ => tiles };
 
         var glass = new Opening(0, 1.0f, 1.05f, 1.2f) { FrameTint = oak, Uprights = 2 };
         for (int s = 0; s < 4; s++)
@@ -574,36 +585,41 @@ public static partial class Architecture
             else holes = Row(s == 2 ? 5 : 3, s == 2 ? w : d, glass with { W = 0.8f, Uprights = 1 });
             m.Wall(f, s % 2 == 0 ? w : d, h0, holes, street, streetTint);
         }
-        Jetty(m, -hw, hw, hd, front, h0, oak, 5);
-        float deep = front + hd, middle = (front - hd) / 2, rise = deep / 2 * 1.12f;
-        for (int s = 0; s < 4; s++)
+        if (!plain) Jetty(m, -hw, hw, hd, front, h0, oak, 5);
+        float deep = front + hd, middle = (front - hd) / 2, rise = deep / 2 * (hipped ? 0.95f : 1.12f);
+        for (int k = 0; k < 4 * floors; k++)
         {
-            Facade f = Facade.Around(s, -hw, hw, -hd, front, h0);
+            int s = k % 4;
+            Facade f = Facade.Around(s, -hw, hw, -hd, front, h0 + k / 4 * h1);
             float wide = s % 2 == 0 ? w : deep;
             int bays = s % 2 == 0 ? 7 : 4;
             var holes = new List<Opening>();
             for (int i = 0; i < bays; i++)
                 if (s == 0 ? i % 2 == 0 || i == 3 : i % 2 == 1) holes.Add(glass with { X = wide * ((i + 0.5f) / bays - 0.5f), Y = 0.9f, H = 1.1f, W = 0.95f });
-            if (s % 2 == 1)
+            if (s % 2 == 1 && !hipped && k / 4 == floors - 1)
             {
                 holes.Add(glass with { X = 0, Y = h1 + 0.5f, W = 0.8f, H = 1.0f, Uprights = 1 });
-                m.Gable(f, wide, h1, rise, holes, KitMaterial.Plaster, upperTint);
-                GableFraming(m, f, wide, h1, rise, oak);
+                m.Gable(f, wide, h1, rise, holes, upper, upperTint);
+                if (!plain) GableFraming(m, f, wide, h1, rise, oak);
             }
-            else m.Wall(f, wide, h1, holes, KitMaterial.Plaster, upperTint);
-            Framing(m, f, wide, h1, holes, bays, s == 0 ? style : 1, oak, false, s != 0);
+            else m.Wall(f, wide, h1, holes, upper, upperTint);
+            if (!plain) Framing(m, f, wide, h1, holes, bays, s == 0 ? style : 1, oak, false, s != 0);
         }
-        CornerPosts(m, -hw, hw, -hd, front, h0, h1, oak);
-        var plan = new RoofPlan(deep, -hw, hw, h0 + h1, rise)
+        if (!plain) CornerPosts(m, -hw, hw, -hd, front, h0, h1, oak);
+        var plan = new RoofPlan(deep, -hw, hw, top, rise)
         {
-            Material = slate ? KitMaterial.Slate : KitMaterial.RoofTile, Tint = slate ? stone : tiles, EdgeTint = oak, Eave = 0.42f, Sag = 0.14f, Along = 6, GableMaterial = KitMaterial.Plaster, GableTint = upperTint, VergeFront = 0.3f, VergeBack = 0.3f
+            Material = roof, Tint = tiles, EdgeTint = oak, Eave = 0.42f, Sag = 0.14f, Along = 6, GableMaterial = upper, GableTint = upperTint, VergeFront = 0.3f, VergeBack = 0.3f,
+            Thick = thatch ? 0.32f : 0.12f, Undercut = thatch ? 0.12f : 0
         };
-        using (m.At(0, 0, middle, QuarterTurn)) m.Roof(plan);
+        using (m.At(0, 0, middle, QuarterTurn))
+            if (hipped) m.Hip(roof, tiles, deep, w, top, rise, 0.42f, thatch ? 0.34f : 0.14f);
+            else m.Roof(plan);
         float slope = rise / (deep / 2), set = 0.8f;
-        for (int i = 0; i < 3; i++) Dormer(m, w * (i - 1) * 0.29f, front - set, h0 + h1 + set * slope + 0.12f, slope, 1.45f, 1.2f, KitMaterial.Plaster, lime, oak, plan);
-        float ridge = h0 + h1 + rise;
+        int lights = floors > 1 ? 0 : hipped ? 2 : 3 - n / 3 % 3;
+        for (int i = 0; i < lights; i++) Dormer(m, w * (i - (lights - 1) * 0.5f) * 0.29f, front - set, top + set * slope + (thatch ? 0.3f : 0.12f), slope, 1.45f, 1.2f, KitMaterial.Plaster, lime, oak, plan with { Thick = 0.12f, Undercut = 0 });
+        float ridge = top + rise;
         foreach (int s in (ReadOnlySpan<int>)[-1, 1])
-            Chimney(m, s * hw * 0.62f, middle - 0.6f, ridge - 1.6f, ridge + 0.9f, 1.0f, 0.7f, KitMaterial.Brick, Rgb(0.95f, 0.9f, 0.86f));
+            Chimney(m, s * hw * (hipped ? 0.3f : 0.62f), middle - 0.6f, ridge - 1.6f, ridge + 0.9f, 1.0f, 0.7f, KitMaterial.Brick, Rgb(0.95f, 0.9f, 0.86f));
 
         // The sign, hung out over the street at right angles to the wall.
         float signX = -side * 1.55f, signY = h0 + 0.1f, signZ = front;

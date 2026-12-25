@@ -245,6 +245,12 @@ public static class Landforms
     {
         cell = new float[Dunes.Length * 3];
         frac = new float[Dunes.Length * 3];
+        ComputeDuneAnchors(camera, seed, cell, frac);
+    }
+
+    /// <summary>The same into room of the caller's own: three numbers for each of <see cref="Dunes"/>.</summary>
+    internal static void ComputeDuneAnchors(Vec3 camera, int seed, Span<float> cell, Span<float> frac)
+    {
         for (int i = 0; i < Dunes.Length; i++)
             ContinuousTerrain.Anchor(camera.X, camera.Y, camera.Z * DuneSqueeze, DuneFrequency(i), seed,
                                      ContinuousTerrain.MaxOctaves + 1 + MacroCount + i, cell, frac, i * 3);
@@ -252,12 +258,18 @@ public static class Landforms
 
     /// <summary>
     /// The masks' lattice coordinates at a point, split like the detail octaves' (see
-    /// <see cref="ContinuousTerrain.ComputeAnchors"/>) so the shader only ever adds small offsets.
+    /// <see cref="ContinuousTerrain"/>) so the shader only ever adds small offsets.
     /// </summary>
     public static void ComputeAnchors(Vec3 camera, int seed, out float[] cell, out float[] frac)
     {
         cell = new float[MacroCount * 3];
         frac = new float[MacroCount * 3];
+        ComputeAnchors(camera, seed, cell, frac);
+    }
+
+    /// <summary>The same into room of the caller's own: three numbers for each of <see cref="MacroCount"/>.</summary>
+    internal static void ComputeAnchors(Vec3 camera, int seed, Span<float> cell, Span<float> frac)
+    {
         double x = camera.X, y = camera.Y, z = camera.Z;
         for (int i = 0; i < MacroCount; i++)
         {

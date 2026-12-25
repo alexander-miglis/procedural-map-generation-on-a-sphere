@@ -43,8 +43,7 @@ internal sealed partial class TownDraft
 
     // ---- Yards ------------------------------------------------------------------------------------
 
-    private static bool IsHome(Structure what) => what is Structure.Cottage or Structure.TownHouse or Structure.TerracedHouse
-        or Structure.MerchantHouse or Structure.Longhouse or Structure.PlasterHouse or Structure.Farmhouse or Structure.Inn;
+    private static bool IsHome(Structure what) => what.IsHouse() || what == Structure.Inn;
 
     /// <summary>
     /// Gives every house the ground behind it as far as the next thing: a yard with a shed by the
@@ -58,7 +57,7 @@ internal sealed partial class TownDraft
         for (int i = 0; i < houses; i++)
         {
             Building b = _buildings[i];
-            if (b.Gone || b.Street < 0 || !IsHome(b.What) || b.Level == 0) continue;
+            if (b.Gone || b.Street < 0 || !(IsHome(b.What) || b.What.Serves()) || b.Level == 0) continue;
             P2 back = -b.Box.Front, rear = b.Box.Middle + back * b.Box.HalfDepth;
             bool open = Rural || b.Out > 1;
             double most = open ? 38 + 30 * Geo.Hash(b.Seed, 1) : 22 + 22 * Math.Clamp(b.Out, 0, 1), depth = 0;

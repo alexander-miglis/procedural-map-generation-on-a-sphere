@@ -152,7 +152,8 @@ internal static class PersonGlsl
             return mix(mix(h.x, h.y, f.x), mix(h.z, h.w, f.x), f.y);
         }
 
-        float grain(vec2 p) { return fract(52.9829189 * fract(dot(p, vec2(0.06711056, 0.00583715)))); }
+        uniform float uTurn;
+        float grain(vec2 p) { return fract(52.9829189 * fract(dot(p + 5.588238 * uTurn, vec2(0.06711056, 0.00583715)))); }
 
         void main() {
         #ifdef DEPTH_PER_PIXEL

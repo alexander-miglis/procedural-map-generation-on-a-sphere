@@ -39,6 +39,7 @@ public sealed partial class GlSurfaceRenderer
         GlProgram p = shadow ? _peopleShadow! : _peopleProgram!;
         p.Use();
         shared(p);
+        if (shadow) p.SetFloat("uTurn", 0f);
         _gl.UniformMatrix4(p.L("uViewProj"), 1, false, matrix.AsSpan());
         p.SetFloat("uForShadow", shadow ? 1 : 0);
         if (!shadow)
@@ -70,7 +71,8 @@ public sealed partial class GlSurfaceRenderer
     /// For looking at people without having to go and find them: PLANETGEN_PARADE lines them up in front of the camera.
     /// "all" is every role, men in front of women; "crowd" sixty of them; "doings" somebody at everything there is to do;
     /// the name of a role seven of that.
-    /// Then, in any order: "@4" metres away, "~30" turned by degrees, "+Walk" doing that, "#7" others of the same.
+    /// "children" is one at each of their games, by age from the left.
+    /// Then, in any order: "@4" metres away, "~30" turned by degrees, "+Walk" doing that, "#7" others of the same, "%8" years old.
     /// </summary>
     private void Parade(PersonRenderer people, Vec3 position, Vec3 forwardFlat, double groundLevel, double seconds)
     {
@@ -80,7 +82,7 @@ public sealed partial class GlSurfaceRenderer
 
         string what = "all";
         double metres = 4, turned = 0;
-        int seed = 0, count = 7;
+        int seed = 0, count = 7, years = 0;
         Doing doing = Doing.Stand;
         foreach (string s in wanted.Split(' ', StringSplitOptions.RemoveEmptyEntries))
             switch (s[0])
@@ -89,6 +91,7 @@ public sealed partial class GlSurfaceRenderer
                 case '~': double.TryParse(s.AsSpan(1), CultureInfo.InvariantCulture, out turned); break;
                 case '#': int.TryParse(s.AsSpan(1), out seed); break;
                 case '*': int.TryParse(s.AsSpan(1), out count); break;
+                case '%': int.TryParse(s.AsSpan(1), out years); break;
                 case '+': Enum.TryParse(s.AsSpan(1), true, out doing); break;
                 default: what = s; break;
             }
@@ -101,10 +104,10 @@ public sealed partial class GlSurfaceRenderer
         {
             if (what == "doings") doing = (Doing)n;
             long who = 1000 + seed * 1009L + n;
-            double pace = doing == Doing.Run ? 3.1 : 1.25, moved = doing == Doing.Fall ? 0.55 : Geo.Hash(who, 5) * 9 + seconds * (doing is Doing.Walk or Doing.Run or Doing.March or Doing.Carry ? pace : 1);
+            double pace = doing == Doing.Run ? 3.1 : 1.25, moved = doing == Doing.Fall ? 0.55 : Geo.Hash(who, 5) * 9 + seconds * (doing is Doing.Walk or Doing.Run or Doing.March or Doing.Carry or Doing.Ring or Doing.Hoop or Doing.Gallop or Doing.Fetch or Doing.Gather or Doing.Drive ? pace : 1);
             Vec3 at = (_paradeAt + aside * (across / Geo.Radius) + _paradeAhead * (away / Geo.Radius)).Normalized();
-            int age = role switch { Role.Child => 6 + (int)(Geo.Hash(who, 6) * 8), Role.Elder => 66 + (int)(Geo.Hash(who, 6) * 15), _ => 18 + (int)(Geo.Hash(who, 6) * 45) };
-            var figure = new Figure(who, role, woman, (int)(who * 7 & 1023), 0, at, ahead + Math.PI + facing * Math.PI / 180, doing, moved);
+            int age = years > 0 ? years : role switch { Role.Child when what is "children" => 5 + n % 9, Role.Child => 6 + (int)(Geo.Hash(who, 6) * 8), Role.Elder => 66 + (int)(Geo.Hash(who, 6) * 15), _ => 18 + (int)(Geo.Hash(who, 6) * 45) };
+            var figure = new Figure(who, role, woman, (int)(who * 7 & 1023), 0, at, ahead + Math.PI + facing * Math.PI / 180, doing, moved) { Age = age };
             people.Add(figure, groundLevel, realm, age, seconds);
         }
 
@@ -121,6 +124,14 @@ public sealed partial class GlSurfaceRenderer
             int all = Enum.GetValues<Doing>().Length;
             for (int i = 0; i < all; i++)
                 Put(i, (Doing)i switch { Doing.Beg => Role.Beggar, Doing.Guard or Doing.March or Doing.Fight => Role.Guard, Doing.Shoot => Role.Archer, Doing.Kneel => Role.Priest, _ => (Role)(i * 5 % 7) }, i % 2 == 1, (i % 8 - 3.5) * 1.5, metres + i / 8 * 2.2, turned);
+        }
+        else if (what == "children")
+        {
+            for (int i = 0; i < 24; i++)
+            {
+                doing = i < 9 ? Doing.Stand : (Doing)((int)Doing.Ring + i - 9);
+                Put(i, Role.Child, i % 2 == 1, (i % 9 - 4) * 0.75, metres + i / 9 * 1.5, turned);
+            }
         }
         else if (Enum.TryParse(what, true, out Role role))
         {

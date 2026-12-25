@@ -36,7 +36,13 @@ public enum Structure
     // and in the north
     StoneCircle, Dolmen, Barrow, StoneShip, RuneStone,
     // Lying about at any of them
-    Rubble, FallenColumn
+    Rubble, FallenColumn,
+
+    // More homes, for a town of any size: one room wide and four high, long side to the street, with fronts on two
+    // streets, a family's own tower, over an arcade, about a yard, and shared by many with stairs outside
+    NarrowHouse, WideHouse, CornerHouse, TowerHouse, ArcadeHouse, CourtyardHouse, Tenement,
+    // and more places to work, to wash and to be looked after
+    Bakery, Brewery, Bathhouse, Workshop, Granary, Almshouse, Stables
 }
 
 /// <summary>Who built what is now a ruin.</summary>

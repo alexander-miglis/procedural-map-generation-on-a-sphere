@@ -43,7 +43,7 @@ public sealed partial class SurfaceQuery
     /// is the way from the anchor in that octave's own turned and scaled lattice, and the salt moves
     /// the lattice to a part nobody else reads.
     /// </summary>
-    internal static double Octave(float[] cell, float[] frac, int octave, (float X, float Y, float Z) salt, Vec3 offset)
+    internal static double Octave(ReadOnlySpan<float> cell, ReadOnlySpan<float> frac, int octave, (float X, float Y, float Z) salt, Vec3 offset)
         => GradientNoise(cell[octave * 3] + salt.X, cell[octave * 3 + 1] + salt.Y, cell[octave * 3 + 2] + salt.Z,
                          (float)(frac[octave * 3] + offset.X), (float)(frac[octave * 3 + 1] + offset.Y),
                          (float)(frac[octave * 3 + 2] + offset.Z));
