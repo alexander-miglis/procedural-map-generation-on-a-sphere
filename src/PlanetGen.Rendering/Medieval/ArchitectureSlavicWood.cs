@@ -46,7 +46,7 @@ public static partial class Architecture
     private static void SlavicLogs(Mason m, in Facade f, float w, float h, IReadOnlyList<Opening> openings, in SlavicLook look, int ends = 3, bool odd = false, float down = 0)
     {
         const float deep = 0.11f, past = 0.27f, back = -0.25f;
-        float flat = m.Far ? 0 : ends == 0 ? -0.012f : -0.05f;
+        float flat = m.Far ? 0 : ends == 0 ? -0.012f : -0.05f, over = ends == 0 ? 0 : -flat;
         // The topmost log ends at the corner: past it the eaves come down.
         const float under = 0.36f;
         Facade g = f;
@@ -64,7 +64,7 @@ public static partial class Architecture
         {
             float l = (ends & 1) == 0 ? -hw : -hw - flat, r = (ends & 2) == 0 ? hw : hw + flat;
             uint tint = Times(log, 0.86f);
-            m.Quad(KitMaterial.Timber, tint, f.At(l, m.Far ? -down : 0, flat), f.At(r, m.Far ? -down : 0, flat), f.At(r, h - flat, flat), f.At(l, h - flat, flat), f.Right);
+            m.Quad(KitMaterial.Timber, tint, f.At(l, m.Far ? -down : 0, flat), f.At(r, m.Far ? -down : 0, flat), f.At(r, h + over, flat), f.At(l, h + over, flat), f.Right);
             foreach (int s in (ReadOnlySpan<int>)[-1, 1])
             {
                 if (m.Far || (ends & (s < 0 ? 1 : 2)) == 0) continue;

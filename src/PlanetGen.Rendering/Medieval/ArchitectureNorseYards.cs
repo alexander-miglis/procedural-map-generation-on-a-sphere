@@ -10,7 +10,11 @@ namespace PlanetGen.Rendering.Medieval;
 public static partial class Architecture
 {
     /// <summary>The way a gable is ended by the people whose house it is.</summary>
-    private static void NorseFinish(Mason m, NorseFrame b, NorseHome c, int kind, float verge) => NorseFinial(m, b, c, kind, verge);
+    private static void NorseFinish(Mason m, NorseFrame b, NorseHome c, int kind, float verge) 
+    {
+        if (c.East) SlavicTowel(m, b, c, verge);
+        else NorseFinial(m, b, c, kind, verge);
+    }
 
     /// <summary>
     /// A tenement: a tall house with a low one leant on it and stairs between, galleries in front of every floor, three

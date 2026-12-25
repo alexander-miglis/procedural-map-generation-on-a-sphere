@@ -15,6 +15,9 @@ public static partial class Architecture
     {
         /// <summary>Of the Slavs, who end their gables and build their chimneys another way.</summary>
         public bool East { get; init; }
+        /// <summary>The wall before their roofs, and the head of their windows.</summary>
+        public SlavicPeak Crown { get; init; }
+        public Head Arch { get; init; } = Head.Flat;
         public KitMaterial FlueWork { get; init; } = KitMaterial.Rubble;
         public uint Flue { get; init; } = Look.Stone;
         /// <summary>How its round logs are carved and painted, for the Slavs.</summary>
@@ -56,14 +59,14 @@ public static partial class Architecture
             return new(look, main, low, cover with { EdgeWork = cover.Soft ? KitMaterial.Timber : KitMaterial.Plaster }, trim, KitMaterial.Plaster, Paint(rng));
         }
 
-        public Opening Pane(float w, float h, bool shutters = false) => new(0, 0.95f, w, h) { FrameMaterial = TrimWork, FrameTint = Trim, Frame = 0.1f, Depth = 0.12f, Uprights = 1, Levels = 1, Shutters = shutters ? Leaf : 0 };
+        public Opening Pane(float w, float h, bool shutters = false) => new(0, 0.95f, w, h, shutters || h < 1 ? Head.Flat : Arch) { FrameMaterial = TrimWork, FrameTint = Trim, Frame = 0.1f, Depth = 0.12f, Uprights = 1, Levels = 1, Shutters = shutters && Main.Stuff != NorseStuff.Round ? Leaf : 0 };
         public Opening Round(float w, float h) => new(0, 0.85f, w, h, Head.Round) { FrameMaterial = TrimWork, FrameTint = Trim, Frame = 0.12f, Depth = 0.14f, Uprights = 0, Levels = 1 };
         public Opening Hatch(float y, float w, float h) => new(0, y, w, h, Head.Flat, Fill.Boards) { FrameMaterial = TrimWork, FrameTint = Trim, Frame = 0.12f, Depth = 0.12f, Tint = Leaf };
-        public Opening Door(float x, float w = 1.0f, float h = 2.0f, bool arched = false) => new(x, 0, w, h, arched ? Head.Round : Head.Flat, Fill.Door) { FrameMaterial = TrimWork, FrameTint = Trim, Frame = 0.16f, Depth = 0.18f, Tint = Leaf };
+        public Opening Door(float x, float w = 1.0f, float h = 2.0f, bool arched = false) => new(x, 0, w, h, !arched ? Head.Flat : Arch == Head.Pointed ? Arch : Head.Round, Fill.Door) { FrameMaterial = TrimWork, FrameTint = Trim, Frame = 0.16f, Depth = 0.18f, Tint = Leaf };
         public Opening Shop(float x, float w, float h = 1.25f) => new(x, 0.95f, w, h, Head.Flat, Fill.Dark) { FrameMaterial = TrimWork, FrameTint = Trim, Frame = 0.12f, Depth = 0.45f };
         /// <summary>Boards for a gable, or for what is built on to a house of stone or logs.</summary>
-        public NorseCoat Boards => Main.Stuff is NorseStuff.Boards or NorseStuff.Painted ? Main : new(NorseStuff.Boards, Rgb(0.80f, 0.60f, 0.46f), Look.Post);
-        public NorseFrame Frame(Mason m, float x0, float x1, float z0, float z1, Sides blank = Sides.None) => new(m, x0, x1, z0, z1) { Trim = Trim, TrimWork = TrimWork, Blank = blank, Look = Carve };
+        public NorseCoat Boards => Main.Stuff is NorseStuff.Boards or NorseStuff.Painted ? Main : new(NorseStuff.Boards, East ? Times(Carve.Log, 0.9f) : Rgb(0.80f, 0.60f, 0.46f), Look.Post);
+        public NorseFrame Frame(Mason m, float x0, float x1, float z0, float z1, Sides blank = Sides.None) => new(m, x0, x1, z0, z1) { Trim = Trim, TrimWork = TrimWork, Blank = blank, Look = Carve, East = East, Crown = Crown };
     }
 
     private const Sides NorseBothSides = Sides.Left | Sides.Right;
@@ -128,7 +131,7 @@ public static partial class Architecture
         }
         if (gallery)
         {
-            NorseGallery(m, b.Side(0), -hw, hw, b.Y - h * 0.96f, 0.62f, b.Y + 0.35f, b.Y - h * 0.96f, bays, seed % 3 == 0 ? NorseRail.Crosses : seed % 3 == 1 ? NorseRail.Carved : NorseRail.Bars, c.Look.Post, c.Trim, 3, c.TrimWork);
+            NorseGallery(m, b.Side(0), 0.006f - hw, hw - 0.006f, b.Y - h * 0.96f, 0.62f, b.Y + 0.35f, b.Y - h * 0.96f, bays, seed % 3 == 0 ? NorseRail.Crosses : seed % 3 == 1 ? NorseRail.Carved : NorseRail.Bars, c.Look.Post, c.Trim, 3, c.TrimWork);
         }
         bool along = top is 3 or 6;
         float verge = gallery ? 0.75f : 0.4f, rise = along ? b.Deep / 2 * Draw(rng, 0.62f, 0.8f) : hw * pitch, clip = top switch { 2 => 0.42f, 5 => 1, _ => 0 }, eave = party ? 0.014f : 0.34f;
@@ -354,12 +357,14 @@ public static partial class Architecture
 
     /// <summary>A boxed bay of windows hung on a wall, over one or more floors, with a little roof.</summary>
     /// <param name="f">A wall whose x = 0 is the middle of the bay.</param>
-    private static void NorseBay(Mason m, Facade f, float y, float w, float deep, float h, int floors, NorseHome c)
+    private static void NorseBay(Mason m, Facade f, float y, float w, float deep, float h, int floors, NorseHome c, bool slight = false)
     {
         float hw = w / 2;
         var face = new Facade(f.At(0, y, deep), f.Right);
         var glass = Enumerable.Range(0, floors).Select(k => new Opening(0, h * (k + 0.34f) / floors, w - 0.4f, Math.Min(1.15f, h / floors * 0.5f)) { FrameMaterial = c.TrimWork, FrameTint = c.Trim, Frame = 0.09f, Depth = 0.08f, Uprights = 2, Levels = 1 }).ToList();
-        NorseCoat wall = c.Boards;
+        NorseCoat wall = c.East && c.Main.Stuff != NorseStuff.Round ? new(NorseStuff.Plaster, c.Main.Stuff == NorseStuff.Plaster ? Times(c.Main.Tint, 0.92f) : Rgb(0.98f, 0.94f, 0.84f), c.Look.Post) : c.Boards;
+        // On a narrow house one does not see it from a hill.
+        if (m.Far && slight) { m.Wall(face, NorseNothing, glass, wall.Material, wall.Tint, false); return; }
         NorseSurround(m, face, glass, true);
         m.Wall(face, w, h, glass, wall.Material, m.Far ? wall.Afar : wall.Tint);
         foreach (int s in (ReadOnlySpan<int>)[-1, 1])
