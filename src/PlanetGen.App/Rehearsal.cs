@@ -77,6 +77,8 @@ internal sealed class Rehearsal
             renderer.Render(planet, options, canvas.Width, canvas.Height, 1f, 0.1);
             break;
         }
+        // One that has to be stretched, as they are when the card cannot keep up.
+        renderer.Render(planet, options, canvas.Width, canvas.Height, 0.9f, 0.2);
         gl.Finish();
     }
 }

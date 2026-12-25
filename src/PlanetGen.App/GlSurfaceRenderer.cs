@@ -74,7 +74,7 @@ public sealed partial class GlSurfaceRenderer : IDisposable
                 found = new Encounter(null, h, away);
         return found;
     }
-    private GlProgram? _kitProgram, _kitShadow, _kitLids, _propShadow, _farPlants, _farPlantShadow;
+    private GlProgram? _kitProgram, _kitShadow, _kitDepth, _kitLids, _propShadow, _farPlants, _farPlantShadow;
     private NatureRenderer? _nature;
     private NatureMap? _natureMap;
     private KitRenderer? _kit;
@@ -200,6 +200,8 @@ public sealed partial class GlSurfaceRenderer : IDisposable
                                                      Version + FrameGlsl + PyramidGlsl + ShadeGlsl + SunShadows.Glsl + KitRenderer.FragmentMain));
         _kitShadow = new GlProgram(gl, BuildProgram(gl, Version + FrameGlsl + NoiseGlsl + PyramidGlsl + OceanGlsl + KitRenderer.Placing + KitRenderer.VertexMain,
                                                     Version + "\nvoid main() { }\n"));
+        _kitDepth = new GlProgram(gl, BuildProgram(gl, Version + FrameGlsl + NoiseGlsl + PyramidGlsl + OceanGlsl + KitRenderer.Placing + KitRenderer.VertexMain,
+                                                   Version + FrameGlsl + PyramidGlsl + ShadeGlsl + KitRenderer.DepthFragmentMain));
         _kitLids = new GlProgram(gl, BuildProgram(gl, Version + FrameGlsl + NoiseGlsl + PyramidGlsl + OceanGlsl + KitRenderer.Placing + KitRenderer.VertexMain,
                                                   Version + KitRenderer.LidFragmentMain));
         _vapourProgram = new GlProgram(gl, BuildProgram(gl, Version + FrameGlsl + NoiseGlsl + PyramidGlsl + OceanGlsl + Vapour.VertexMain,
@@ -217,6 +219,7 @@ public sealed partial class GlSurfaceRenderer : IDisposable
         MakeCavePrograms();
         MakePeoplePrograms();
         MakeDepths();
+        MakeStretch();
     }
 
     /// <summary>How brightly the signal fires burn just now, about 1.</summary>
@@ -3706,8 +3709,7 @@ public sealed partial class GlSurfaceRenderer : IDisposable
 
     /// <summary>
     /// Draws one frame. <paramref name="resolutionScale"/> below 1 renders into a reduced
-    /// offscreen buffer and stretches it to the window -- the interactive path uses 0.5 while
-    /// dragging, which quarters the pixel work. <paramref name="timeSeconds"/> drives the wave
+    /// offscreen buffer and stretches it to the window (<see cref="Sharpness"/>). <paramref name="timeSeconds"/> drives the wave
     /// animation; the test probe passes a fixed value so frames stay deterministic.
     /// </summary>
     public bool Render(Planet planet, RenderOptions options, int width, int height,
@@ -4333,6 +4335,17 @@ public sealed partial class GlSurfaceRenderer : IDisposable
         _terrainDepth!.Use();
         SharedUniforms(_terrainDepth);
         DrawRings(_terrainDepth);
+        if (kitShown && overGround < 600)
+        {
+            // In a street half of the ground is behind houses, and it is what takes longest to colour.
+            _kitDepth!.Use();
+            SharedUniforms(_kitDepth);
+            _kitDepth.SetFloat("uEyeLevel", (float)eyeLevel);
+            _kitDepth.SetInt("kitCorners", KitRenderer.CornerUnit);
+            _gl.UniformMatrix4(_kitDepth.L("uViewProj"), 1, false, viewProjection.AsSpan());
+            _gl.CullFace(TriangleFace.Back);
+            _kit.Draw();
+        }
         _gl.BindFramebuffer(FramebufferTarget.Framebuffer, _fbo);
 
         _terrain.Use();
@@ -4552,14 +4565,19 @@ public sealed partial class GlSurfaceRenderer : IDisposable
         {
             _gl.Disable(EnableCap.Blend);
             _gl.DepthMask(true);
-            _gl.BindFramebuffer(FramebufferTarget.ReadFramebuffer, _fbo);
-            _gl.BindFramebuffer(FramebufferTarget.DrawFramebuffer, 0);
-            _gl.BlitFramebuffer(0, 0, rw, rh, 0, 0, width, height,
-                                ClearBufferMask.ColorBufferBit, BlitFramebufferFilter.Linear);
+            if (rw != width || rh != height) Stretch(rw, rh, width, height);
+            else
+            {
+                _gl.BindFramebuffer(FramebufferTarget.ReadFramebuffer, _fbo);
+                _gl.BindFramebuffer(FramebufferTarget.DrawFramebuffer, 0);
+                _gl.BlitFramebuffer(0, 0, rw, rh, 0, 0, width, height,
+                                    ClearBufferMask.ColorBufferBit, BlitFramebufferFilter.Nearest);
+            }
             _gl.BindFramebuffer(FramebufferTarget.Framebuffer, 0);
             _gl.Viewport(0, 0, (uint)width, (uint)height);
             _gl.Disable(EnableCap.DepthTest);
             _gl.BindVertexArray(0);
+            if (!WaitForGround) _pyramid.AskAround(lodBase, position, east, north);
             _clock.EndFrame();
         }
     }
@@ -4573,6 +4591,9 @@ public sealed partial class GlSurfaceRenderer : IDisposable
 
     /// <summary>Milliseconds the graphics card has worked on the last frame of which that is known, or 0.</summary>
     public double CardMs => _clock?.Last ?? 0;
+
+    /// <summary>Of how many frames it has been.</summary>
+    public long CardKnown => _clock?.Known ?? 0;
 
     /// <summary>
     /// The level the eye is carried over, metres above the sea. Somebody who walks does not go up and down with every
@@ -4991,6 +5012,8 @@ public sealed partial class GlSurfaceRenderer : IDisposable
         DisposePeople();
         _kitProgram?.Dispose();
         _kitShadow?.Dispose();
+        _kitDepth?.Dispose();
+        _stretch?.Dispose();
         _kitLids?.Dispose();
         _propShadow?.Dispose();
         _kit?.Dispose();

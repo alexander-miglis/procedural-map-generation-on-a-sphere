@@ -22,31 +22,11 @@ public sealed partial class MainForm : Form
     private bool _generating;
 
     private readonly CameraController _camera = new();
-    // Motion must not change what the world looks like. What the terrain *is* -- its octave count
-    // and LOD -- is now fixed regardless of movement, so the only lever left is render resolution,
-    // and that costs sharpness alone.
-    //
-    // Even that is held back until it is actually needed: at ordinary window sizes a full-detail
-    // frame runs comfortably (~23 ms at 1600x900), so nothing changes at all when you move. It only
-    // engages where full resolution genuinely cannot be interactive -- 4K fullscreen costs 138 ms
-    // (7 fps) a frame, and no amount of care makes that feel like standing still. Turning this off
-    // buys pixel-identical motion at whatever framerate the resolution implies.
+
+    // How sharp the picture is drawn is the only thing that gives way when the graphics card cannot keep up: whatever
+    // is under the camera -- shape, plants, detail -- is the same standing still and moving.
     private bool _adaptiveScaling = true;
-    private double _lastFullFrameMs;
-
-    /// <summary>Frame budget that counts as interactive; above it, motion trades sharpness for it.</summary>
-    private const double MotionBudgetMs = 28;
-
-    /// <summary>
-    /// Resolution scale to render at while the camera is moving. Returns 1 (no change whatsoever)
-    /// unless a full-detail frame has actually been measured too slow. Cost scales with pixel
-    /// count, hence the square root.
-    /// </summary>
-    private float MovementScale()
-    {
-        if (!_adaptiveScaling || _lastFullFrameMs <= MotionBudgetMs) return 1f;
-        return (float)Math.Clamp(Math.Sqrt(MotionBudgetMs / _lastFullFrameMs), 0.5, 1.0);
-    }
+    private readonly Sharpness _sharpness = new();
 
     /// <summary>
     /// The wave field's time axis, seconds. Deliberately NOT multiplied by the clock speed: the
@@ -220,9 +200,8 @@ public sealed partial class MainForm : Form
                     // mid-stride swapped the landscape for a smoother one and swapped it back on
                     // release. The cached pyramid has since made the terrain tier-independent, but
                     // the rule stands: whatever is under the camera stays put while moving, and
-                    // resolution scale is the only motion concession.
-                    bool moving = _camera.Dragging || MovementActive || _camera.Moving;
-                    float scale = moving ? MovementScale() : 1f;
+                    // resolution scale is the only concession.
+                    float scale = _adaptiveScaling ? (float)_sharpness.Scale : 1f;
 
                     var clock = System.Diagnostics.Stopwatch.StartNew();
                     bool drawn = _glTerrain.Render(_planet, _renderOptions, w, h, scale, _waveSeconds, _waveDelta);
@@ -230,7 +209,6 @@ public sealed partial class MainForm : Form
                     // for that here would cost far more than knowing it is worth.
                     double ms = Math.Max(clock.Elapsed.TotalMilliseconds, _glTerrain.CardMs);
                     RecordFrameTime(ms);
-                    if (scale >= 0.999f) _lastFullFrameMs = ms;
                     if (_glTerrain.Prepared is { } used && drawn && used.Suits(_planet, _renderOptions.RiverThreshold))
                     {
                         // On the card by now.
@@ -695,7 +673,7 @@ public sealed partial class MainForm : Form
         p.IntSlider("Graticule spacing", 5, 45, () => _renderOptions.GraticuleStep, v => _renderOptions.GraticuleStep = v, Redraw);
         p.Check("Starfield", () => _renderOptions.ShowStarfield, v => _renderOptions.ShowStarfield = v, Redraw);
         p.Check("Legend", () => _renderOptions.ShowLegend, v => _renderOptions.ShowLegend = v, Redraw);
-        p.Check("Keep motion smooth at 4K (softens only when needed)", () => _adaptiveScaling, v => _adaptiveScaling = v, Redraw);
+        p.Check("Keep it smooth (softer only when needed)", () => _adaptiveScaling, v => { _adaptiveScaling = v; _sharpness.Reset(); }, Redraw);
         p.Check("Trees and rocks", () => _renderOptions.ShowProps, v => _renderOptions.ShowProps = v, Redraw);
         p.Check("Caves", () => _renderOptions.ShowCaves, v => _renderOptions.ShowCaves = v, Redraw);
         p.Check("Debug: colour by LOD level", () => _renderOptions.ShowLodLevels, v => _renderOptions.ShowLodLevels = v, Redraw);

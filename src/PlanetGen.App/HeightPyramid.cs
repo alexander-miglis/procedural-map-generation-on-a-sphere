@@ -286,12 +286,23 @@ public sealed class HeightPyramid : IDisposable
     private int _checked;
 
     /// <summary>
-    /// The same, as good as always without waiting for the card: between the texels, as the shaders read it, so that
-    /// it does not go up in steps. To be asked once a frame, as it also asks for what the next ones will need.
+    /// The same, as good as always without waiting for the card (<see cref="AskAround"/>): between the texels, as the
+    /// shaders read it, so that it does not go up in steps.
     /// </summary>
     public float HeightHere(int level, Vec3 camera, Vec3 east, Vec3 north)
     {
         if (_program == 0 || !_anchored || level < 0 || level >= Levels || !_levelValid[level]) return NoData;
+        Vec3 delta = camera - _anchor;
+        return _echo?.At(level, delta.Dot(east), delta.Dot(north)) ?? ReadHeight(level, camera, east, north);
+    }
+
+    /// <summary>
+    /// Asks for the heights that <see cref="HeightHere"/> will be asked for in the next frames. Best at the end of one:
+    /// it sends the card to work on all there is.
+    /// </summary>
+    public void AskAround(int level, Vec3 camera, Vec3 east, Vec3 north)
+    {
+        if (_program == 0 || !_anchored || level < 0 || level >= Levels || !_levelValid[level]) return;
         Vec3 delta = camera - _anchor;
         double e = delta.Dot(east), n = delta.Dot(north), ext = ExtentOf(level);
         _echo ??= new GroundEcho(_gl);
@@ -299,7 +310,6 @@ public sealed class HeightPyramid : IDisposable
         _gl.FramebufferTextureLayer(FramebufferTarget.Framebuffer, FramebufferAttachment.ColorAttachment0, _texture, 0, level);
         _echo.Ask(level, _centreE[level], _centreN[level], ((e - _centreE[level]) / (2 * ext) + 0.5) * Res, ((n - _centreN[level]) / (2 * ext) + 0.5) * Res);
         _gl.BindFramebuffer(FramebufferTarget.Framebuffer, 0);
-        return _echo.At(level, e, n) ?? ReadHeight(level, camera, east, north);
     }
 
     /// <summary>All heights of one level, row by row from the south-west corner; empty if it has not been made.</summary>

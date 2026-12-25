@@ -75,8 +75,10 @@ public sealed partial class MainForm
             if (preparing) _canvas.Invalidate();
             return;
         }
-        if (_canvas is GpuSkiaCanvas canvas) canvas.DrawPaced();
-        else InvalidateRender();
+        if (_canvas is not GpuSkiaCanvas canvas) { InvalidateRender(); return; }
+        canvas.DrawPaced();
+        if (_adaptiveScaling && _ran && _glTerrain is { } terrain && _renderOptions.Projection == ProjectionKind.Surface)
+            _sharpness.Saw(terrain.CardMs, terrain.CardKnown, since, 1 / RefreshRate);
     }
 
     /// <summary>
@@ -107,6 +109,28 @@ public sealed partial class MainForm
         _wordsStale = true;
         _refine.Stop();
         _previewDirty = _fullDirty = true;
+    }
+
+    private double _rate;
+
+    /// <summary>How often the screen that the window is on shows a picture, Hz.</summary>
+    private double RefreshRate
+    {
+        get
+        {
+            if (_rate > 0) return _rate;
+            using Graphics g = CreateGraphics();
+            IntPtr context = g.GetHdc();
+            int hz = GetDeviceCaps(context, 116 /* VREFRESH */);
+            g.ReleaseHdc(context);
+            return _rate = hz > 1 ? Math.Clamp(hz, 30, 500) : 60;
+        }
+    }
+
+    protected override void OnMove(EventArgs e)
+    {
+        _rate = 0; // It may be on another screen now.
+        base.OnMove(e);
     }
 
     private double _turnX, _turnY;
@@ -252,6 +276,9 @@ public sealed partial class MainForm
         public Point At;
         public uint Private;
     }
+
+    [DllImport("gdi32.dll")]
+    private static extern int GetDeviceCaps(IntPtr context, int index);
 
     [DllImport("user32.dll", EntryPoint = "PeekMessageW")]
     [return: MarshalAs(UnmanagedType.Bool)]

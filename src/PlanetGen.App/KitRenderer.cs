@@ -778,6 +778,13 @@ public sealed class KitRenderer : IDisposable
         }
         """;
 
+    /// <summary>For a pass that only wants to know what is in front.</summary>
+    public const string DepthFragmentMain = """
+
+        in vec3 vRel;
+        void main() { gl_FragDepth = depthOf(length(vRel)); }
+        """;
+
     /// <summary>The texture unit of the distance to the nearest lid.</summary>
     public const int LidUnit = 30;
 
