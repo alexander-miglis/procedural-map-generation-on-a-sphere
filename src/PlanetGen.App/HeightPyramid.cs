@@ -64,6 +64,7 @@ public sealed class HeightPyramid : IDisposable
 
     private readonly GL _gl;
     private uint _texture;
+    private uint _coast;
     private uint _fbo;
     private uint _program;
     private readonly uint _vao;
@@ -111,7 +112,18 @@ public sealed class HeightPyramid : IDisposable
     }
 
     public uint Texture => _texture;
+
+    /// <summary>
+    /// The coast each texel was shaped by: signed metres to the waterline, and rockiness; then how
+    /// bare with ash the ground is and how hot with lava. Written in
+    /// the same draw as the height, so the surf and the shoreline can never disagree. Half floats
+    /// hold the distance to a millimetre or so where the swash runs.
+    /// </summary>
+    public uint CoastTexture => _coast;
     public bool Ready => _program != 0;
+
+    /// <summary>The generator, for whoever needs the same ground somewhere else (<see cref="GroundSurvey"/>).</summary>
+    public uint Program => _program;
 
     private unsafe void Allocate()
     {
@@ -138,7 +150,19 @@ public sealed class HeightPyramid : IDisposable
         _gl.TexParameter(TextureTarget.Texture2DArray, TextureParameterName.TextureWrapS, (int)TextureWrapMode.ClampToEdge);
         _gl.TexParameter(TextureTarget.Texture2DArray, TextureParameterName.TextureWrapT, (int)TextureWrapMode.ClampToEdge);
 
+        _coast = _gl.GenTexture();
+        _gl.BindTexture(TextureTarget.Texture2DArray, _coast);
+        _gl.TexImage3D(TextureTarget.Texture2DArray, 0, (int)InternalFormat.Rgba16f,
+                       Res, Res, Levels, 0, PixelFormat.Rgba, PixelType.Float, (void*)null);
+        _gl.TexParameter(TextureTarget.Texture2DArray, TextureParameterName.TextureMinFilter, (int)TextureMinFilter.Linear);
+        _gl.TexParameter(TextureTarget.Texture2DArray, TextureParameterName.TextureMagFilter, (int)TextureMagFilter.Linear);
+        _gl.TexParameter(TextureTarget.Texture2DArray, TextureParameterName.TextureWrapS, (int)TextureWrapMode.ClampToEdge);
+        _gl.TexParameter(TextureTarget.Texture2DArray, TextureParameterName.TextureWrapT, (int)TextureWrapMode.ClampToEdge);
+
         _fbo = _gl.GenFramebuffer();
+        _gl.BindFramebuffer(FramebufferTarget.Framebuffer, _fbo);
+        _gl.DrawBuffers(2, new[] { DrawBufferMode.ColorAttachment0, DrawBufferMode.ColorAttachment1 });
+        _gl.BindFramebuffer(FramebufferTarget.Framebuffer, 0);
     }
 
     /// <summary>
@@ -157,8 +181,11 @@ public sealed class HeightPyramid : IDisposable
     /// </summary>
     /// <param name="setUniforms">Callback that binds the terrain uniforms the generator shares
     /// with the main shader (anchors, fields, archetypes, ...) onto the given program.</param>
+    /// <param name="stamp">Called for each level just made: level, its centre and the camera's
+    /// place, both (east, north) from the anchor in radians.</param>
     public void Update(Vec3 camera, Vec3 east, Vec3 north, double detailFrequency,
-                       int lodBase, int lodTop, Action<uint> setUniforms, bool force = false)
+                       int lodBase, int lodTop, Action<uint> setUniforms, bool force = false,
+                       Action<int, double, double, double, double>? stamp = null)
     {
         if (_program == 0) return;
 
@@ -186,6 +213,7 @@ public sealed class HeightPyramid : IDisposable
         _gl.Viewport(0, 0, Res, Res);
         _gl.Disable(EnableCap.DepthTest);
 
+        int fresh = 0;
         for (int level = lodBase; level <= lodTop && level < Levels; level++)
         {
             double snap = 2.0 * SpacingOf(level);
@@ -199,6 +227,8 @@ public sealed class HeightPyramid : IDisposable
 
             _gl.FramebufferTextureLayer(FramebufferTarget.Framebuffer, FramebufferAttachment.ColorAttachment0,
                                         _texture, 0, level);
+            _gl.FramebufferTextureLayer(FramebufferTarget.Framebuffer, FramebufferAttachment.ColorAttachment1,
+                                        _coast, 0, level);
             if (_gl.CheckFramebufferStatus(FramebufferTarget.Framebuffer) != GLEnum.FramebufferComplete)
             {
                 CompileError = $"pyramid level {level} framebuffer incomplete";
@@ -215,7 +245,12 @@ public sealed class HeightPyramid : IDisposable
 
             _gl.DrawArrays(PrimitiveType.Triangles, 0, 3);
             _levelValid[level] = true;
+            fresh |= 1 << level;
         }
+
+        // Then whatever is drawn over the natural ground, by a program of its own.
+        for (int level = lodBase; stamp != null && level <= lodTop && level < Levels; level++)
+            if ((fresh & (1 << level)) != 0) stamp(level, _centreE[level], _centreN[level], offE, offN);
 
         _gl.BindFramebuffer(FramebufferTarget.Framebuffer, 0);
     }
@@ -243,6 +278,29 @@ public sealed class HeightPyramid : IDisposable
         _gl.ReadPixels(x, y, 1, 1, PixelFormat.Red, PixelType.Float, &value);
         _gl.BindFramebuffer(FramebufferTarget.Framebuffer, 0);
         return value;
+    }
+
+    /// <summary>All heights of one level, row by row from the south-west corner; empty if it has not been made.</summary>
+    public unsafe float[] ReadLevel(int level)
+    {
+        if (_program == 0 || !_anchored || level < 0 || level >= Levels || !_levelValid[level]) return Array.Empty<float>();
+        var all = new float[Res * Res];
+        _gl.BindFramebuffer(FramebufferTarget.Framebuffer, _fbo);
+        _gl.FramebufferTextureLayer(FramebufferTarget.Framebuffer, FramebufferAttachment.ColorAttachment0, _texture, 0, level);
+        fixed (float* to = all) _gl.ReadPixels(0, 0, Res, Res, PixelFormat.Red, PixelType.Float, to);
+        _gl.BindFramebuffer(FramebufferTarget.Framebuffer, 0);
+        return all;
+    }
+
+    /// <summary>The place on the planet a texel of a level stands for. The generator's arithmetic, in doubles.</summary>
+    public Vec3 PlaceOf(int level, int x, int y, Vec3 camera, Vec3 east, Vec3 north)
+    {
+        Vec3 delta = camera - _anchor;
+        double ext = ExtentOf(level);
+        double e = _centreE[level] + ((x + 0.5) / Res * 2 - 1) * ext - delta.Dot(east);
+        double n = _centreN[level] + ((y + 0.5) / Res * 2 - 1) * ext - delta.Dot(north);
+        double r = Math.Sqrt(e * e + n * n), half = Math.Sin(0.5 * r);
+        return (camera * (1 - 2 * half * half) + (east * e + north * n) * (r > 1e-9 ? Math.Sin(r) / r : 1)).Normalized();
     }
 
     /// <summary>Centre offsets, flattened for upload as a vec2 array.</summary>
@@ -279,7 +337,8 @@ public sealed class HeightPyramid : IDisposable
     // It only supplies its own main(). Sharing the source rather than copying it is what keeps the
     // two from drifting apart, which would show up as terrain that changes when a level regenerates.
     private const string GenMain = """
-        out vec4 fragColor;
+        layout(location = 0) out vec4 outHeight;
+        layout(location = 1) out vec4 outCoast;
 
         uniform vec2  genCentre;
         uniform vec2  genAnchorOff;   // camera offset from the pyramid anchor, (east, north)
@@ -297,7 +356,9 @@ public sealed class HeightPyramid : IDisposable
             // walked. Both sides must agree on which point a texel means.
             vec2 en = genCentre + (uv * 2.0 - 1.0) * genExtent;
             vec3 sd = tangentToSphere(en - genAnchorOff);
-            fragColor = vec4(elevAt(sd, genLod, TERRAIN_OCT), 0.0, 0.0, 1.0);
+            vec2 coast, fire;
+            outHeight = vec4(elevAt(sd, genLod, TERRAIN_OCT, coast, fire), 0.0, 0.0, 1.0);
+            outCoast = vec4(coast, fire);
         }
         """;
 
@@ -337,6 +398,7 @@ public sealed class HeightPyramid : IDisposable
     public void Dispose()
     {
         if (_texture != 0) _gl.DeleteTexture(_texture);
+        if (_coast != 0) _gl.DeleteTexture(_coast);
         if (_fbo != 0) _gl.DeleteFramebuffer(_fbo);
         if (_program != 0) _gl.DeleteProgram(_program);
         _gl.DeleteVertexArray(_vao);

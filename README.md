@@ -26,9 +26,9 @@ dotnet run --project src/PlanetGen.App -c Release          # interactive app
 dotnet run --project src/PlanetGen.Cli -c Release -- --help # command line renderer
 ```
 
-The scattered vegetation (61 MB of processed Poly Haven scans) is not in git. The first build of
-`PlanetGen.App` fetches it via `tools/fetch-assets.ps1`; if that fails the app still runs, the
-scatter just draws nothing. See [assets/README.md](assets/README.md).
+Everything the app draws with is in the repo. The first build of `PlanetGen.App` still fetches an older
+set of scanned plants (61 MB) through `tools/fetch-assets.ps1`, which nothing draws any more: build with
+`-p:FetchAssets=false` to skip it. See [assets/README.md](assets/README.md).
 
 Any of Visual Studio 2026, JetBrains Rider and VS Code will open this repo and build it; the
 shared configuration each one needs (`.editorconfig`, `.vsconfig`, `.run/`, `.vscode/`) is
@@ -94,6 +94,9 @@ A window with the map on the left and every control on the right. Drag the map t
 scroll to zoom, press `R` for a new seed and `S` to save a PNG. Generation runs on a background
 thread and is debounced, so dragging a slider re-renders continuously without freezing the UI.
 Settings can be saved to and loaded from JSON presets.
+
+It opens standing in a town. The first start on a computer, and the first after a new graphics driver,
+takes about half a minute longer: the driver compiles the shaders then, and the window says so.
 
 ![The interactive app](docs/images/app.png)
 
@@ -217,9 +220,17 @@ src/PlanetGen.Core        generation — no rendering dependency
   Maths/                  Vec3, seeded PRNG, 3D simplex noise
   Geometry/               Delaunator port, SphereMesh
   Generation/             PlanetOptions, and the pipeline as partials of Planet
+  Civilization/           realms, settlements, roads and sea lanes, planned on the mesh
+  Landscape/              the same at ground level: rivers, canals, carriageways, fields
+  Landscape/Towns/        street plans, walls, quays and buildings of each town
+  Society/                who lives there, what they do all day, trade and war
 src/PlanetGen.Rendering   SkiaSharp renderer, projections, palettes, presets
-src/PlanetGen.App         interactive WinForms app
+  Medieval/               buildings, ships, carts and people, modelled in code
+  Nature/                 trees, plants and stones, and where they grow
+  Caves/                  where caves are and what shape they have
+src/PlanetGen.App         interactive WinForms app and the OpenGL surface view
 src/PlanetGen.Cli         headless PNG renderer
+tools/                    asset preparation, golden pictures, camera and cave checks
 ```
 
 `PlanetGen.Core` targets `net10.0` and has no package dependencies, so the generator can be reused
@@ -418,7 +429,8 @@ however the fractal detail falls.
   program on compile errors.
 - **Golden set:** `tools/goldens.ps1 -Out goldens/current -Baseline goldens/baseline` renders the
   canonical vantages and diffs them; re-renders are byte-identical (the pipeline is fully
-  deterministic), so any nonzero drift is a real change.
+  deterministic), so any nonzero drift is a real change. All vantages render in one run of the app
+  (`--probe-list`), which plans the planet once for all of them.
 - **Pan-rigidity test:** `tools/pan-test.ps1` checks that the terrain does not change shape as the
   camera moves. A golden is one static frame, so it can only catch terrain that renders *wrongly* —
   it structurally cannot catch terrain that renders correctly and then slides underfoot. The test
@@ -500,9 +512,9 @@ however the fractal detail falls.
   diagnostic colour modes still use the polygon renderer.
 - **Surface view is a vista, not a walk**: no collision. A quadtree mesh engine is the road past
   that.
-- **River banks at extreme zoom** are limited by the smoothed polyline resolution (roughly
-  kilometre-scale chords), so vector river width is capped and the baked valley carries the scale
-  beyond that. Rivers appear in the surface view as carved, tinted valleys, not open water.
+- **River banks at extreme zoom on the globe** are limited by the smoothed polyline resolution
+  (roughly kilometre-scale chords), so vector river width is capped and the baked valley carries the
+  scale beyond that. In the surface view the rivers are traced again on the ground.
 - Detail perturbs elevation, and temperature through the lapse rate, but not moisture — so a small
   area at extreme zoom tends towards a single biome.
 
@@ -533,6 +545,126 @@ Terrain archetypes, one exemplar each — same planet, same seed, same shader:
 
 The interactive app stays responsive by generating on a background thread, debouncing slider
 changes, and dropping per-edge overlays while you drag.
+
+## The settled world
+
+The surface view is inhabited: walled towns, ports, villages and lone farms, with roads, bridges,
+canals and shipping between them. All of it follows from the seed and the ground, and nothing is
+stored. The *Places* section of the panel lists cities, ports, river towns, lakes, volcanoes and
+islands, and finds the nearest cave.
+
+| Market day | The same town from the air |
+|---|---|
+| ![Market day](docs/images/world-market.jpg) | ![The same town from the air](docs/images/world-town.jpg) |
+
+| After dark, in the Slavic realms | A lost temple |
+|---|---|
+| ![After dark](docs/images/world-night.jpg) | ![A lost temple](docs/images/world-ruin.jpg) |
+
+| Cliffs | High mountains |
+|---|---|
+| ![Cliffs](docs/images/world-cliffs.jpg) | ![High mountains](docs/images/world-mountains.jpg) |
+
+### Planned from afar, built from near
+
+The work is split by distance, because a planet's worth of streets would never fit in memory.
+
+- **On the mesh, once per planet** (`Civilization`): where people can feed themselves, where a
+  harbour or a river makes a town worth having, which realm it belongs to, and which towns trade.
+  Every site is checked against the ground that will really be drawn, since the drawn coast can lie
+  tens of kilometres from the mesh's.
+- **On the ground, when the camera comes near** (`SettledLand.Around`): the bends of the river, the
+  line of the road, the street plan and the hedges. Each piece is a pure function of the seed and the
+  place, so it does not matter which way you came, and leaving and returning changes nothing.
+- **Everything that moves is a function of the clock.** Where a cart, a baker or an army is follows from
+  the time, and is not carried from frame to frame. So there is nothing to simulate while nobody is
+  looking, and any moment of any day can be looked at without playing up to it.
+
+Seed 12345 at 120,000 regions has about 6,000 settlements, 1,050 lakes and 11,400 islands. The plan
+takes several seconds and runs in the background; the bare land is shown until it is ready.
+
+### Water
+
+- **Rivers** rise in the mountains and are routed along the valley floor by a path search that makes
+  leaving it expensive. They swing where the land is flat, run straight and rough where it is steep,
+  and are cut into the terrain together with their banks and flood plain.
+- **Lakes** lie in hollows along them, at the river's own level.
+- **Canals** come in two sorts: a side cut past a river town's bend, and a link from an inland town to
+  the nearest navigable water. Water does not climb, so each is a flight of level pounds with locks
+  between, and the gates open when a boat arrives.
+
+### Roads, towns and farms
+
+- **Roads** avoid steep ground, share the way where two run side by side, and cross water where it is
+  narrow. Up to a certain width a crossing gets a bridge; beyond it, a ferry.
+- **Towns** grow from the roads that meet there: a market, a church, burgage plots along the streets,
+  a wall and gates round the richer ones, quays and jetties where there is deep enough water.
+- **Five ways of building** (`Culture`): English, Norse, French, Slavic and Iberian realms each have their
+  own houses, churches, gates and walls. The larger a town, the more it has to show: statues, obelisks,
+  fountains and parks, then cathedrals, palaces and triumphal arches.
+- **Farmland** surrounds the towns and the scattered farms, in strips and hedged fields whose crops
+  depend on the climate. Many of the larger islands have a fishing hamlet with boats on the beach.
+- **Lighthouses** (`Seamarks`) stand where ships need them: braziers on poles, stone towers with an open
+  fire. Every lone building has a way to it, and on an island that way leads to a landing (`Byways`).
+
+### The people
+
+Click somebody in the street to see who they are. *People* in the panel lists what is about to happen in
+the town, and clicking a line takes you there just before it does.
+
+- **Up close** (`PersonRenderer`) everybody has a face of their own, hair, and the clothes of their trade and
+  rank. Beyond some thirty metres they are the simple figures of the crowd.
+- **Townspeople** (`Society/TownLife`) have a home, a family, a trade, a temper and a week: work from
+  Monday to Saturday, market on Wednesday and Saturday, church and the tavern on Sunday. Ask where
+  somebody is at any hour and the answer is the same whether or not they were being watched.
+- **Trouble**: some have no home and drift about, a few steal now and then, and guards walk their rounds,
+  run after thieves and move beggars on.
+- **Chimneys smoke** when somebody is cooking, and all day when it is cold.
+- **Trade** (`TradeNetwork`): every place sells what its land yields and buys what it lacks. Twenty-six
+  goods go by cart, packhorse, drove and ship along the roads and sea lanes. Click a cart to see its load;
+  *What is traded* draws the routes on the maps.
+- **Soldiers** (`WarCampaigns`): towns of more than three thousand keep a company, which drills, patrols and
+  escorts merchants. Where two realms are at war an enemy company comes up the road, camps, and is met in
+  the field.
+
+### The land around them
+
+- **Woods, swamps and stones** (`Rendering/Nature`): 33 kinds of tree, bush, reed and stone, chosen by
+  climate, height, slope and water. They are grown in code and sown the same way every time. Far ones are
+  pictures the graphics card takes of the near ones.
+- **Rock** is one of granite, sandstone, basalt, limestone or schist, according to the country, with scree
+  below it and turf between. Beaches take their sand from the rock behind them, and are white in the
+  tropics where there is coral.
+- **Ruins** (`Ruins`) lie away from the towns: Egyptian ones in deserts, overgrown temples and statues in the
+  tropics, colonnades and theatres in warm dry lands, castles and abbeys in mild ones, barrows and
+  standing stones in the north. A footpath leads to each, or a cart road if a village is near.
+
+### Weather and the calendar
+
+- **Weather** (`WeatherMap`) comes and goes over the whole planet as the climate has it: clear, fair,
+  overcast, rain, thunderstorm, snow, blizzard and fog. It drives the wind and the sea. *Weather* in the
+  panel overrules it.
+- **The clock** runs at thirty times real time, so a day takes 48 minutes; *Day speed* changes that. The
+  year has 96 days, and winter brings snow to the ground and smoke to the chimneys.
+
+### Islands, volcanoes and caves
+
+- **Landmarks** (`LandmarkField`) add shapes the tectonic mesh is too coarse for: islands from under a
+  hundred metres to over a hundred kilometres across, atolls, cones and shield volcanoes from extinct
+  to erupting. They are placed large to small, and each is tested against the ground with the larger
+  ones already standing.
+- **Caves** are of six kinds: hillside, sea cave, gorge, limestone, sinkhole and lava tube. They can be
+  walked into. The terrain is a height field and cannot overhang, so it is cut away inside the mouth
+  and the passage is a mesh of its own. `tools/cave-check` measures how well caves fit the drawn
+  ground; run without arguments, it lists its modes.
+
+### Two copies of the ground
+
+The graphics card draws the terrain, and the processor needs the same heights to put a church on it.
+So the height function exists twice, in GLSL and in C# (`SurfaceQuery`, `LandmarkField`,
+`Earthwork`). **Change one and you must change the other.** Set `PLANETGEN_PARITY=1` and run
+`PlanetGen --probe-backend report.txt surface shot.png 1280 720 120000 100 12345 <lat> <lon>
+<heading> <pitch> <eye>` to have the report compare the two at that place.
 
 ## Credit
 

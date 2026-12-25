@@ -1,0 +1,167 @@
+{
+  "granite": {
+    "layer": 0,
+    "source": "marble_cliff_05",
+    "sourceName": "Marble Cliff 05",
+    "albedo": "granite_albedo.jpg",
+    "normal": "granite_normal.jpg",
+    "metres": 20.002,
+    "heightMetres": 0.373,
+    "meanAlbedo": [
+      0.592,
+      0.5671,
+      0.5327
+    ],
+    "meanRoughness": 0.881
+  },
+  "sandstone": {
+    "layer": 1,
+    "source": "cliff_side",
+    "sourceName": "Cliff Side",
+    "albedo": "sandstone_albedo.jpg",
+    "normal": "sandstone_normal.jpg",
+    "metres": 1.83,
+    "heightMetres": 0.04,
+    "meanAlbedo": [
+      0.6393,
+      0.4743,
+      0.3428
+    ],
+    "meanRoughness": 0.861
+  },
+  "basalt": {
+    "layer": 2,
+    "source": "dark_rock",
+    "sourceName": "Dark Rock",
+    "albedo": "basalt_albedo.jpg",
+    "normal": "basalt_normal.jpg",
+    "metres": 2.421,
+    "heightMetres": 0.085,
+    "meanAlbedo": [
+      0.2687,
+      0.2477,
+      0.2283
+    ],
+    "meanRoughness": 0.797
+  },
+  "limestone": {
+    "layer": 3,
+    "source": "marble_cliff_06",
+    "sourceName": "Marble Cliff 06",
+    "albedo": "limestone_albedo.jpg",
+    "normal": "limestone_normal.jpg",
+    "metres": 8.141,
+    "heightMetres": 0.325,
+    "meanAlbedo": [
+      0.7328,
+      0.6711,
+      0.6047
+    ],
+    "meanRoughness": 0.873
+  },
+  "schist": {
+    "layer": 4,
+    "source": "lichen_rock",
+    "sourceName": "Lichen Rock",
+    "albedo": "schist_albedo.jpg",
+    "normal": "schist_normal.jpg",
+    "metres": 2.0,
+    "heightMetres": 0.036,
+    "meanAlbedo": [
+      0.3984,
+      0.3534,
+      0.3163
+    ],
+    "meanRoughness": 0.802
+  },
+  "scree": {
+    "layer": 5,
+    "source": "gray_rocks",
+    "sourceName": "Gray Rocks",
+    "albedo": "scree_albedo.jpg",
+    "normal": "scree_normal.jpg",
+    "metres": 1.8,
+    "heightMetres": 0.059,
+    "meanAlbedo": [
+      0.5287,
+      0.4975,
+      0.4432
+    ],
+    "meanRoughness": 0.812
+  },
+  "turf": {
+    "layer": 6,
+    "source": "grass_ground",
+    "sourceName": "Grass Ground",
+    "albedo": "turf_albedo.jpg",
+    "normal": "turf_normal.jpg",
+    "metres": 2.51,
+    "heightMetres": 0.007,
+    "meanAlbedo": [
+      0.4894,
+      0.4179,
+      0.239
+    ],
+    "meanRoughness": 0.937
+  },
+  "sand": {
+    "layer": 7,
+    "source": "sand_03",
+    "sourceName": "Sand 03",
+    "albedo": "sand_albedo.jpg",
+    "normal": "sand_normal.jpg",
+    "metres": 2.0,
+    "heightMetres": 0.03,
+    "meanAlbedo": [
+      0.627,
+      0.5967,
+      0.5542
+    ],
+    "meanRoughness": 0.834
+  },
+  "ripples": {
+    "layer": 8,
+    "source": "aerial_beach_01",
+    "sourceName": "Aerial Beach 01",
+    "albedo": "ripples_albedo.jpg",
+    "normal": "ripples_normal.jpg",
+    "metres": 30.0,
+    "heightMetres": 0.155,
+    "meanAlbedo": [
+      0.6168,
+      0.5974,
+      0.5772
+    ],
+    "meanRoughness": 0.61
+  },
+  "pebbles": {
+    "layer": 9,
+    "source": "ganges_river_pebbles",
+    "sourceName": "Ganges River Pebbles",
+    "albedo": "pebbles_albedo.jpg",
+    "normal": "pebbles_normal.jpg",
+    "metres": 2.16,
+    "heightMetres": 0.075,
+    "meanAlbedo": [
+      0.4699,
+      0.4359,
+      0.3951
+    ],
+    "meanRoughness": 0.808
+  },
+  "shells": {
+    "layer": 10,
+    "source": "shell_floor_01",
+    "sourceName": "Shell Floor 01",
+    "albedo": "shells_albedo.jpg",
+    "normal": "shells_normal.jpg",
+    "metres": 3.0,
+    "heightMetres": 0.035,
+    "meanAlbedo": [
+      0.6672,
+      0.6357,
+      0.596
+    ],
+    "meanRoughness": 0.967
+  }
+}

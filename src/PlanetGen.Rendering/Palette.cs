@@ -29,6 +29,28 @@ public static class Palette
         [Biome.TropicalSeasonalForest] = new SKColor(0x55, 0x99, 0x44)
     };
 
+    /// <summary>
+    /// The ground itself, as it looks when stood on: turf, leaf litter, dry soil. The biome colours above
+    /// are for maps, where a rain forest is the blue-green of its canopy. A meadow of that colour looks
+    /// like mint ice cream.
+    /// </summary>
+    private static readonly Dictionary<Biome, SKColor> GroundColors = new()
+    {
+        [Biome.Tundra] = new SKColor(0x8F, 0x8A, 0x6C),
+        [Biome.Taiga] = new SKColor(0x6B, 0x74, 0x47),
+        [Biome.Shrubland] = new SKColor(0x8A, 0x87, 0x59),
+        [Biome.TemperateDesert] = new SKColor(0xB9, 0xA9, 0x7C),
+        [Biome.TemperateRainForest] = new SKColor(0x50, 0x68, 0x30),
+        [Biome.TemperateDeciduousForest] = new SKColor(0x66, 0x7B, 0x39),
+        [Biome.Grassland] = new SKColor(0x88, 0x91, 0x4B),
+        [Biome.SubtropicalDesert] = new SKColor(0xCB, 0xAD, 0x7C),
+        [Biome.TropicalRainForest] = new SKColor(0x48, 0x61, 0x2B),
+        [Biome.TropicalSeasonalForest] = new SKColor(0x6C, 0x7F, 0x36)
+    };
+
+    /// <summary>Colour of the bare ground and turf of a biome, for the surface seen up close.</summary>
+    public static SKColor GroundOf(Biome b) => GroundColors.TryGetValue(b, out var c) ? c : Of(b);
+
     /// <summary>Biomes in a sensible legend order.</summary>
     public static readonly Biome[] LegendOrder =
     {

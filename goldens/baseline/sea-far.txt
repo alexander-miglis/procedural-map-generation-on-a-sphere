@@ -1,4 +1,9 @@
 GPU (AMD Radeon RX 9070 XT)
 GPU accelerated: True
-8 000 regions at 1280x720: 4,4 ms/frame (225 fps)
-frame saved: goldens/baseline/sea-far.png
+120 000 regions at 1280x720: 71,9 ms/frame (14 fps)
+gpuElevation 3,1623654649592936E-05 octaveCap 13,903716560799191
+ground: land 0, ways 0, fields 0, towns 0, camps 0, swamps 0, shapes 0, models 0, traffic 2, people 0, lights 0 ms; 1 plans, 140 things built, 18 works, 34 patches; 0 parties, 0 vessels under way, 3 fishing, 0 ferries, 0 cattle and sheep, 4 standing or moored; drawn 1 of them, 0 k triangles, queued in 0,0 ms; nature: 30234 tiles sown in 53406 ms of one processor, 256163 plants, drawn 7 models of 4 k triangles and 50735 pictures, picked in 0,7 ms, handed over in 0,2 ms
+gpu ms: ground 63,7, foam 0,0, sky maps 0,0, shadows 0,1, sky 0,0, terrain 2,6, caves 0,0, buildings 0,0, people 0,0, plants 0,0, rivers 0,1, cave water 0,0, sea 0,6, vapour 0,0
+moonTexture ok
+rockTextures ok
+frame saved: sea-far.png

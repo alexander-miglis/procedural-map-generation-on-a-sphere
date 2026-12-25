@@ -58,14 +58,15 @@ $vantages = @(
     # four different places.
     @('arch-dunes',    $true, 1280, 720, $P, 100, 12345, -16.5,  70.8, 20, -5,  250),
     @('arch-mesa',     $true, 1280, 720, $P, 100, 12345,  41.2,  77.5, 60, -7,  900),
-    @('arch-badlands', $true, 1280, 720, $P, 100, 12345, -51.4,-139.6, 30, -7,  600),
+    @('arch-badlands', $true, 1280, 720, $P, 100, 12345,  33.4, 92.94, 30, -9,  500),
     @('arch-rolling',  $true, 1280, 720, $P, 100, 12345, -55.8,  67.5, 10, -6,  700),
 
     # Water. Every golden used to be land, which is how three separate sea-surface bugs (ring
     # banding, coastal stripes, the near-nadir precision blow-up) reached the user unseen. The
     # shoreline is now the exact intersection of the terrain mesh with the sea sphere, resolved by
     # the depth buffer, so these are also what proves that intersection is clean.
-    @('surface-shore',     $true, 1280, 720, $P, 100, 12345,  -1.6,-152.5,  90,  -8,     30),
+    @('surface-shore',     $true, 1280, 720, $P, 100, 12345, 28.745142, -34.329051, 68, -8, 30),
+    @('surface-cliffs',    $true, 1280, 720, $P, 100, 12345, -44.45609, 51.33026, -102, 3, 35),
     @('surface-coast',     $true, 1280, 720, $P, 100, 12345,  -1.6,-152.5, 180, -25,  20000),
     @('surface-sea-level', $true, 1280, 720, $P, 100, 12345,   0.0,  -6.8,  30,  -2,     20),
     @('surface-sea-nadir', $true, 1280, 720, $P, 100, 12345,   0.0,  -6.8,   0, -85,      5),
@@ -86,17 +87,17 @@ $vantages = @(
     # only place breakers, wash foam and wet sand all appear at once.
     @('sea-calm',  $true, 1280, 720, $P, 100, 12345, 0.0, -6.8, 30, -4, 12, 2, 1, 0, 0, 10, 96.1, 180, 0.12, 0,  4.5, 0),
     @('sea-storm', $true, 1280, 720, $P, 100, 12345, 0.0, -6.8, 30, -4, 12, 2, 1, 0, 0, 10, 96.1, 180, 0.12, 0, 21.0, 1),
-    @('sea-surf',  $true, 1280, 720,  8000, 100, 12345, 22.555, 4.162, 0, -12, 5),
+    @('sea-surf',  $true, 1280, 720, $P, 100, 12345, 28.745142, -34.329051, 68, -12, 5),
     # The swash zone, with the foam field given 25 s to build. Everything persistent about the
     # shoreline -- wash foam, stranded lace, wet sand -- takes several wave cycles to appear, and
     # the timing loop only simulates half a second, so without the settle these read as empty.
-    @('sea-swash', $true, 1280, 720,  8000, 100, 12345, 22.555, 4.162, 0, -25, 12, 2, 1, 0, 0, 10, 96.1, 180, 0.12, 0, 11, 0, 25),
+    @('sea-swash', $true, 1280, 720, $P, 100, 12345, 28.745142, -34.329051, 68, -25, 12, 2, 1, 0, 0, 10, 96.1, 180, 0.12, 0, 11, 0, 25),
 
     # Scattered props. The forest is deterministic from seed and cell, its density comes from the
     # biome table, and every trunk stands on ground the GPU supplied -- so a drift in the scatter,
     # the biome table or the height pyramid all show up here.
     @('props-forest',  $true, 1280, 720, 8000, 100, 12345,   0.0,  -6.8, 20, -12, 60),
-    @('props-savanna', $true, 1280, 720, 8000, 100, 12345, -55.8,  67.5, 10,  -6, 60),
+    @('props-savanna', $true, 1280, 720, 8000, 100, 12345, -28.6, -14.46, 10, -6, 12),
 
     # The day/night clock: the same alpine country under a clock-driven sun. Dusk (facing the low
     # sun, long shadows) and local midnight (near-black, ambient floor only). If the terminator,
@@ -109,7 +110,7 @@ $vantages = @(
     # sitting on the camera, which is the one configuration in which the ocean's coordinate
     # precision cannot fail -- and it failed everywhere else, breaking the wave lattice and the
     # foam noise into per-pixel dither along every shoreline. This is the vantage that sees it.
-    @('sea-far', $true, 1280, 720, 8000, 100, 12345, 22.555, 4.162, 0, -25, 12, 2, 1, 0.9, 0, 10, 96.1, 180, 0.12, 0, 11, 0, 20),
+    @('sea-far', $true, 1280, 720, $P, 100, 12345, 28.745142, -34.329051, 68, -25, 12, 2, 1, 0.9, 0, 10, 96.1, 180, 0.12, 0, 11, 0, 20),
 
     # Flown in over ~130 km (far enough to force the pyramid to re-anchor) before capturing.
     # Checked against alt-low below rather than against a stored image.
@@ -138,18 +139,26 @@ function Get-Mad($pathA, $pathB) {
     finally { $a.Dispose(); $b.Dispose() }
 }
 
+# Surface vantages render through the app's GPU probe (raw-GL frame capture), all in one run: the
+# rivers, roads and towns of the planet take half a minute, and are worked out once for all of them.
+$list = Join-Path (Resolve-Path $Out) 'vantages.lst'
+$inv = [Globalization.CultureInfo]::InvariantCulture
+$vantages | Where-Object { $_[1] } | ForEach-Object {
+    $v = $_
+    $old = Join-Path (Resolve-Path $Out) "$($v[0]).png"
+    if (Test-Path $old) { Remove-Item $old }
+    $words = @((Join-Path (Resolve-Path $Out) "$($v[0]).txt"), 'surface', $old)
+    $words += $v[2..($v.Count - 1)] | ForEach-Object { [Convert]::ToString($_, $inv) }
+    $words -join '|'
+} | Set-Content $list
+Start-Process -FilePath $app -ArgumentList '--probe-list', "`"$list`"" -Wait
+Remove-Item $list
+
 foreach ($v in $vantages) {
     $name = $v[0]
     $png = Join-Path (Resolve-Path $Out) "$name.png"
 
-    if ($v[1]) {
-        # Surface vantages render through the app's GPU probe (raw-GL frame capture).
-        $report = Join-Path (Resolve-Path $Out) "$name.txt"
-        $probeArgs = @('--probe-backend', $report, 'surface', $png)
-        $probeArgs += ($v[2..($v.Count - 1)] | ForEach-Object { "$_" })
-        Start-Process -FilePath $app -ArgumentList $probeArgs -Wait
-    }
-    else {
+    if (-not $v[1]) {
         # Globe vantages render through the CLI (deterministic Skia raster).
         $cli = Join-Path $repo 'src\PlanetGen.Cli\bin\Release\net10.0\planetgen.exe'
         & $cli --seed 12345 --point-count 8000 --size $v[2] --quiet -o $png | Out-Null

@@ -4,23 +4,25 @@ using Silk.NET.OpenGL;
 namespace PlanetGen.App;
 
 /// <summary>
-/// The ocean's memory: a camera-following field holding how much foam is on the water and how wet
-/// the beach is.
+/// The ocean's memory: a camera-following field holding how much foam is on the water.
 ///
 /// Foam is the one part of a sea that cannot be a pure function of position and time. Whitecaps
 /// are made where a crest breaks and then *stay behind* on water that is no longer breaking,
 /// drifting and thinning; the streaks and patches that result are most of what tells the eye it is
-/// looking at an ocean rather than an animated normal map. Same for a beach: the wetness that
-/// makes sand dark is a record of where the last wave reached, not a property of the sand. So this
-/// keeps state: each frame the field is advected by the surface velocity, decayed, and topped up
-/// wherever the wave system says foam is being generated.
+/// looking at an ocean rather than an animated normal map. So this keeps state: each frame the field
+/// is advected by the surface velocity, decayed, and topped up wherever the wave system says foam is
+/// being generated.
+///
+/// The beach is not in here. How wet the sand is and where foam was left are histories too, but the
+/// swash is regular enough to work them out exactly (SwashSystem in the shader), and 2 m texels are
+/// far too coarse to hold them.
 ///
 /// It is deliberately small and local (a kilometre or so around the camera, a couple of metres per
 /// texel). Beyond it the water falls back to the purely procedural whitecaps, which look right in
 /// the distance where persistence is not readable anyway -- the near/far split the ocean design
 /// calls for.
 ///
-/// R = foam coverage 0..1, G = beach wetness 0..1.
+/// R = foam coverage 0..1.
 /// </summary>
 public sealed class OceanFoamField : IDisposable
 {
@@ -80,8 +82,8 @@ public sealed class OceanFoamField : IDisposable
         uint tex = _gl.GenTexture();
         _gl.BindTexture(TextureTarget.Texture2D, tex);
         // 16-bit float: foam is a smooth accumulation and 8 bits banded visibly as it decayed.
-        _gl.TexImage2D(TextureTarget.Texture2D, 0, (int)InternalFormat.RG16f,
-                       Res, Res, 0, PixelFormat.RG, PixelType.Float, (void*)null);
+        _gl.TexImage2D(TextureTarget.Texture2D, 0, (int)InternalFormat.R16f,
+                       Res, Res, 0, PixelFormat.Red, PixelType.Float, (void*)null);
         _gl.TexParameter(TextureTarget.Texture2D, TextureParameterName.TextureMinFilter, (int)TextureMinFilter.Linear);
         _gl.TexParameter(TextureTarget.Texture2D, TextureParameterName.TextureMagFilter, (int)TextureMagFilter.Linear);
         _gl.TexParameter(TextureTarget.Texture2D, TextureParameterName.TextureWrapS, (int)TextureWrapMode.ClampToEdge);

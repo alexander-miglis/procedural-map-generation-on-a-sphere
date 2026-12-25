@@ -1,4 +1,9 @@
 GPU (AMD Radeon RX 9070 XT)
 GPU accelerated: True
-8 000 regions at 1280x720: 1,4 ms/frame (714 fps)
-frame saved: C:\Users\alexa\AppData\Local\Temp\claude\c--Users-alexa-source-repos-procedural-map-generation-on-a-sphere\ec714152-7f3d-4e92-a27b-65949b61ba3a\scratchpad\v21\sea-surf.png
+120 000 regions at 1280x720: 7,1 ms/frame (140 fps)
+gpuElevation 3,162068242090754E-05 octaveCap 13,903716560799191
+ground: land 0, ways 0, fields 0, towns 2, camps 0, swamps 0, shapes 0, models 0, traffic 2, people 2, lights 0 ms; 1 plans, 140 things built, 18 works, 34 patches; 0 parties, 0 vessels under way, 3 fishing, 0 ferries, 0 cattle and sheep, 4 standing or moored; drawn 1 of them, 0 k triangles, queued in 0,0 ms; nature: 2234 tiles sown in 9858 ms of one processor, 256163 plants, drawn 20 models of 4 k triangles and 52586 pictures, picked in 0,4 ms, handed over in 0,1 ms
+gpu ms: ground 1,7, foam 0,0, sky maps 0,0, shadows 0,5, sky 0,0, terrain 3,4, caves 0,0, buildings 0,0, people 0,0, plants 0,2, rivers 0,1, cave water 0,0, sea 0,3, vapour 0,0
+moonTexture ok
+rockTextures ok
+frame saved: sea-surf.png

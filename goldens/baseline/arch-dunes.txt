@@ -1,4 +1,9 @@
 GPU (AMD Radeon RX 9070 XT)
 GPU accelerated: True
-120 000 regions at 1280x720: 0,9 ms/frame (1063 fps)
-frame saved: C:\Users\alexa\AppData\Local\Temp\claude\c--Users-alexa-source-repos-procedural-map-generation-on-a-sphere\ec714152-7f3d-4e92-a27b-65949b61ba3a\scratchpad\current\arch-dunes.png
+120 000 regions at 1280x720: 4,2 ms/frame (240 fps)
+gpuElevation 0,12498608231544495 octaveCap 13,903716560799191
+ground: land 0, ways 34, fields 361, towns 0, camps 0, swamps 5, shapes 1, models 6, traffic 0, people 0, lights 0 ms; 0 plans, 38 things built, 3 works, 0 patches; 0 parties, 0 vessels under way, 0 fishing, 0 ferries, 0 cattle and sheep, 0 standing or moored; drawn 4 of them, 1 k triangles, queued in 0,0 ms; nature: 1042 tiles sown in 18606 ms of one processor, 100314 plants, drawn 0 models of 0 k triangles and 7291 pictures, picked in 0,1 ms, handed over in 0,1 ms
+gpu ms: ground 0,9, foam 0,0, sky maps 0,0, shadows 0,1, sky 0,0, terrain 2,2, caves 0,0, buildings 0,0, people 0,0, plants 0,0, rivers 0,1, cave water 0,0, sea 0,2, vapour 0,0
+moonTexture ok
+rockTextures ok
+frame saved: arch-dunes.png

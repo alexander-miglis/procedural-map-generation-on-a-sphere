@@ -4,7 +4,7 @@ using SkiaSharp;
 
 namespace PlanetGen.App;
 
-public sealed class MainForm : Form
+public sealed partial class MainForm : Form
 {
     private readonly SkiaCanvasBase _canvas;
     private readonly Label _status;
@@ -69,7 +69,21 @@ public sealed class MainForm : Form
     private bool MovementActive => _moveKeys.Count > 0;
 
     private GlSurfaceRenderer? _glTerrain;
+    private string? _glTerrainError;
     private bool _glTerrainFailed;
+
+    // What the surface view needs before its first frame and does not need this thread for.
+    private Task<PlanetSheets>? _sheets;
+    private Rehearsal? _rehearsal;
+    private bool _rehearsed;
+
+    /// <summary>What the surface view is waiting for, in words for whoever is waiting, or null.</summary>
+    private string? Preparing
+        => _canvas is not GpuSkiaCanvas || _glTerrainFailed ? null
+         : _rehearsal is { Needed: true } r && !_rehearsed
+            ? $"Getting your graphics card ready... {r.Seconds:0} s\nThis takes about half a minute, but only the first time and after a new driver."
+         : (_rehearsal != null && !_rehearsed) || _sheets is { IsCompleted: false } ? "Drawing the maps of this planet..."
+         : null;
 
     private int _exportSize = 2000;
 
@@ -93,8 +107,7 @@ public sealed class MainForm : Form
     /// <summary>Scrubs the time of day by whole hours (the transport's step buttons).</summary>
     private void NudgeClock(double hours)
     {
-        double t = _renderOptions.ClockHours + hours;
-        _renderOptions.ClockHours = t - Math.Floor(t / 24.0) * 24.0;
+        _renderOptions.WindClock(hours);
         _panel.RefreshAll();
         UpdateStatus();
         InvalidateRender();
@@ -199,11 +212,12 @@ public sealed class MainForm : Form
         {
             gpuCanvas.RawFrame = (gl, w, h) =>
             {
-                if (_renderOptions.Projection != ProjectionKind.Surface || _planet is null || _glTerrainFailed)
+                if (_renderOptions.Projection != ProjectionKind.Surface || _planet is null || _glTerrainFailed || Preparing is not null)
                     return false;
                 try
                 {
                     _glTerrain ??= new GlSurfaceRenderer(gl);
+                    if (_sheets is { IsCompletedSuccessfully: true }) _glTerrain.Prepared = _sheets.Result;
                     // The quality tier is NOT lowered while moving. Tiers used to set the octave
                     // cap, and the octave cap was the terrain's shape -- dropping 26 octaves to 12
                     // mid-stride swapped the landscape for a smoother one and swapped it back on
@@ -222,11 +236,20 @@ public sealed class MainForm : Form
                     double ms = clock.Elapsed.TotalMilliseconds;
                     RecordFrameTime(ms);
                     if (scale >= 0.999f) _lastFullFrameMs = ms;
+                    if (_glTerrain.Prepared is { } used && drawn && used.Suits(_planet, _renderOptions.RiverThreshold))
+                    {
+                        // On the card by now.
+                        (_glTerrain.Prepared, _sheets) = (null, null);
+                        used.Dispose();
+                    }
                     return drawn;
                 }
-                catch (Exception)
+                catch (Exception e)
                 {
+                    // The plain renderer takes over from here. Say so: it draws a much poorer picture.
                     _glTerrainFailed = true;
+                    _glTerrainError = e.GetBaseException().Message.ReplaceLineEndings(" ");
+                    BeginInvoke(UpdateStatus);
                     return false;
                 }
             };
@@ -240,6 +263,7 @@ public sealed class MainForm : Form
 
         var canvasHost = new Panel { Dock = DockStyle.Fill, BackColor = Color.FromArgb(18, 20, 26) };
         canvasHost.Controls.Add(_canvas);
+        BuildCard(canvasHost);
 
         _status = new Label
         {
@@ -285,16 +309,22 @@ public sealed class MainForm : Form
                 _waveDelta = 0;
                 return;
             }
+            if (_renderOptions.Projection == ProjectionKind.Surface && Preparing is not null)
+            {
+                // Time waits for the picture: the maps are made for this very moment.
+                _canvas.Invalidate();
+                return;
+            }
 
             _waveSeconds += dt;
             _waveDelta = dt;
-            if (_renderOptions.SunFromClock)
-            {
-                double hours = _renderOptions.ClockHours + dt * _renderOptions.ClockSpeed / 3600.0;
-                _renderOptions.ClockHours = hours - Math.Floor(hours / 24.0) * 24.0;
-                _panel.RefreshAll();
-                UpdateStatus();
-            }
+            // Also with the sun held still by hand: people go by the clock, not by the light.
+            _renderOptions.WindClock(dt * _renderOptions.ClockSpeed / 3600.0);
+            Follow();
+            RefreshCard();
+            RefreshCrier();
+            _panel.RefreshAll();
+            UpdateStatus();
 
             // The surface view animates (waves and sun); other projections only care when the
             // clock moves their lighting. GL redraws whole frames; the Skia paths cache and need
@@ -325,11 +355,11 @@ public sealed class MainForm : Form
         Shown += (_, _) => StartGeneration();
     }
 
-    /// <summary>
-    /// Prefers the GPU. The control has to exist and have a window handle before a GL context can
-    /// be made current on it, so this forces handle creation and falls back to CPU raster if the
-    /// context cannot be brought up.
-    /// </summary>
+    private static Planet? _probed;
+
+    [System.Runtime.InteropServices.DllImport("user32.dll")]
+    private static extern void DisableProcessWindowsGhosting();
+
     /// <summary>
     /// Reports the backend this machine resolves to, and optionally times real frames at a given
     /// size so the GPU and CPU paths can be compared end to end.
@@ -337,6 +367,9 @@ public sealed class MainForm : Form
     public static string ProbeBackend(int width = 0, int height = 0, int regions = 25000, int scalePercent = 100,
                                       bool surface = false, string? shotPath = null, double[]? camera = null)
     {
+        // A window that answers nothing for five seconds is taken for hung and painted no more, and working
+        // out who lives where takes longer.
+        DisableProcessWindowsGhosting();
         using var host = new Form { FormBorderStyle = FormBorderStyle.None, ShowInTaskbar = false };
         using var canvas = CreateCanvas();
         canvas.Dock = DockStyle.Fill;
@@ -353,10 +386,15 @@ public sealed class MainForm : Form
 
             // camera = [seed, lat, lon, heading, pitch, eyeMeters], any prefix.
             int seed = camera?.Length > 0 ? (int)camera[0] : 7;
-            var planet = Planet.Generate(new PlanetOptions { PointCount = regions, Seed = seed });
+            if (_probed is not { } planet || planet.Options.PointCount != regions || planet.Options.Seed != seed)
+                _probed = planet = Planet.Generate(new PlanetOptions { PointCount = regions, Seed = seed });
             // Slider-mode sun unless a clock hour is passed (camera[10]): golden frames must be a
             // function of nothing but their arguments.
             var options = new RenderOptions { SunFromClock = false };
+            // Clear weather, or the pictures would show clouds instead of what is to be checked, and the
+            // sea would do as the wind says and not as the arguments do. PLANETGEN_WEATHER=Rain asks for some.
+            options.Weather.Enabled = Enum.TryParse(Environment.GetEnvironmentVariable("PLANETGEN_WEATHER"), out WeatherKind kind);
+            options.Weather.Kind = kind;
             if (surface)
             {
                 options.Projection = ProjectionKind.Surface;
@@ -428,7 +466,7 @@ public sealed class MainForm : Form
                 {
                     try
                     {
-                        glTerrain ??= new GlSurfaceRenderer(gl);
+                        glTerrain ??= new GlSurfaceRenderer(gl) { WaitForGround = true, CheckHeights = Environment.GetEnvironmentVariable("PLANETGEN_PARITY") == "1" };
                         if (camera?.Length > 18) glTerrain.GenerationOctaveCap = genOctaves;
                         return glTerrain.Render(planet, options, w, h, probeScale,
                                                 waveTime + probeFrame++ * probeDt, probeDt);
@@ -446,6 +484,7 @@ public sealed class MainForm : Form
 
             // Warm up: shader compilation and pipeline setup land on the first few frames.
             for (int i = 0; i < 5; i++) { canvas.Invalidate(); canvas.Update(); }
+            glTerrain?.ResetTiming();
 
             const int frames = 30;
             double targetLat = options.CameraLatitude;
@@ -462,21 +501,32 @@ public sealed class MainForm : Form
             report.AppendLine($"{regions:N0} regions at {canvas.Width}x{canvas.Height}: {ms:0.0} ms/frame ({1000 / ms:0} fps)");
             if (glTerrain is { } gt && !double.IsNaN(gt.GroundElevationField))
                 report.AppendLine($"gpuElevation {gt.GroundElevationField:R} octaveCap {gt.GroundOctaveCap:R}");
+            if (glTerrain != null) report.AppendLine("ground: " + glTerrain.GroundTiming);
+            if (glTerrain?.Parity is { } parity) report.Append(parity);
+            if (glTerrain?.GroundError is { } groundError) report.AppendLine("ground layer failed: " + groundError);
             // The moon's albedo map has failed to arrive in ways that only show up in a real
             // session, so every probe frame states whether it made it. Repeat runs of one vantage
             // are then a test for load races rather than a test of the picture.
             if (glTerrain is { } mt)
+            {
                 report.AppendLine($"moonTexture {mt.MoonTextureNote ?? "ok"}");
+                report.AppendLine($"rockTextures {mt.RockTextureNote ?? "ok"}");
+            }
 
             if (settleSeconds > 0)
                 for (int i = 0; i < (int)(settleSeconds / probeDt); i++) { canvas.Invalidate(); canvas.Update(); }
 
             if (shotPath != null && canvas is GpuSkiaCanvas shotCanvas)
             {
-                shotCanvas.CaptureNextFrameTo = shotPath;
-                canvas.Invalidate();
-                canvas.Update();
-                report.AppendLine($"frame saved: {shotPath}");
+                // On a busy machine Windows now and then lets a paint fall through, and with it the picture.
+                File.Delete(shotPath);
+                for (int go = 0; go < 5 && !File.Exists(shotPath); go++)
+                {
+                    shotCanvas.CaptureNextFrameTo = shotPath;
+                    canvas.Invalidate();
+                    canvas.Update();
+                }
+                report.AppendLine(File.Exists(shotPath) ? $"frame saved: {Path.GetFileName(shotPath)}" : $"frame NOT saved: {Path.GetFileName(shotPath)}");
             }
 
             host.Hide();
@@ -485,6 +535,11 @@ public sealed class MainForm : Form
         return report.ToString();
     }
 
+    /// <summary>
+    /// Prefers the GPU. The control has to exist and have a window handle before a GL context can
+    /// be made current on it, so this forces handle creation and falls back to CPU raster if the
+    /// context cannot be brought up.
+    /// </summary>
     private static SkiaCanvasBase CreateCanvas()
     {
         var gpu = new GpuSkiaCanvas();
@@ -520,6 +575,10 @@ public sealed class MainForm : Form
         p.IntSlider("Seed", 1, 1_000_000, () => _planetOptions.Seed, v => _planetOptions.Seed = v, Regenerate);
         p.IntSlider("Regions", 200, 120_000, () => _planetOptions.PointCount, v => _planetOptions.PointCount = v, Regenerate, logarithmic: true);
         p.Slider("Point jitter", 0, 1, () => _planetOptions.Jitter, v => _planetOptions.Jitter = v, Regenerate, "0.00");
+
+        BuildPlaces(p);
+        BuildTownLife(p);
+        BuildWeather(p);
 
         p.Section("Tectonics");
         p.IntSlider("Plates", 2, 120, () => _planetOptions.PlateCount, v => _planetOptions.PlateCount = v, Regenerate);
@@ -573,6 +632,12 @@ public sealed class MainForm : Form
         p.Slider("Field of view", 30, 110, () => _renderOptions.SurfaceFovDegrees, v => _renderOptions.SurfaceFovDegrees = v, Redraw, "0");
         p.Slider("Look sensitivity", 0.5, 6, () => _renderOptions.LookSensitivity, v => _renderOptions.LookSensitivity = v, () => { }, "0.0");
         p.Slider("Terrain exaggeration", 0.5, 6, () => _renderOptions.SurfaceRelief, v => _renderOptions.SurfaceRelief = v, Redraw, "0.0");
+        p.Slider("Mountains", 0, 3, () => _renderOptions.MountainRelief, v => _renderOptions.MountainRelief = v, Redraw, "0.00");
+        p.Slider("Cliffs and tablelands", 0, 3, () => _renderOptions.CliffRelief, v => _renderOptions.CliffRelief = v, Redraw, "0.00");
+        p.Slider("Gullies and valleys", 0, 2, () => _renderOptions.ErosionRelief, v => _renderOptions.ErosionRelief = v, Redraw, "0.00");
+        p.Slider("Lowland relief", 0, 3, () => _renderOptions.LowlandRelief, v => _renderOptions.LowlandRelief = v, Redraw, "0.00");
+        p.Slider("Rock feature size", 0.25, 4, () => _renderOptions.RockTextureSize, v => _renderOptions.RockTextureSize = v, Redraw, "0.00", logarithmic: true);
+        p.Slider("Rock relief", 0, 2, () => _renderOptions.RockTextureRelief, v => _renderOptions.RockTextureRelief = v, Redraw, "0.00");
         p.Slider("Roll", -60, 60, () => _renderOptions.SurfaceRollDegrees, v => _renderOptions.SurfaceRollDegrees = v, Redraw, "0.0");
         p.Choice("Quality", () => _renderOptions.Quality, v => _renderOptions.Quality = v, Redraw);
 
@@ -588,9 +653,11 @@ public sealed class MainForm : Form
         p.Buttons(
             ("Play / Pause", TogglePlay),
             ("-1 h", () => NudgeClock(-1)),
-            ("+1 h", () => NudgeClock(1)));
+            ("+1 h", () => NudgeClock(1)),
+            ("+1 day", () => NudgeClock(24)));
         p.Check("Playing", () => _renderOptions.ClockRunning, v => { _renderOptions.ClockRunning = v; _timeLastTick = DateTime.UtcNow; }, Redraw);
         p.Slider("Time of day (h)", 0, 24, () => _renderOptions.ClockHours, v => _renderOptions.ClockHours = v, Redraw, "0.00");
+        p.Slider("Time of year (0 = northern spring)", 0, 1, () => _renderOptions.Season, v => _renderOptions.Season = v, Redraw, "0.00");
         p.Slider("Day speed (x real time)", 1, 21600, () => _renderOptions.ClockSpeed, v => _renderOptions.ClockSpeed = v, () => { }, "0", logarithmic: true);
         p.Check("Sun follows clock (off: azimuth/altitude sliders)", () => _renderOptions.SunFromClock, v => _renderOptions.SunFromClock = v, Redraw);
 
@@ -614,7 +681,7 @@ public sealed class MainForm : Form
         p.Slider("Colour B", 0, 1, () => SelectedMoon.ColorB, v => SelectedMoon.ColorB = v, Redraw, "0.00");
 
         p.Section("Sea");
-        p.Note("Waves, whitecaps and surf are generated from\nthe world seed and these conditions.\nWeather will drive them later.");
+        p.Note("Waves, whitecaps and surf are generated from\nthe world seed and these conditions. The weather\noverrules them unless told not to, above.");
         p.Buttons(
             ("Calm", () => { _renderOptions.Sea = SeaState.Calm; _panel.RefreshAll(); InvalidateRender(); }),
             ("Moderate", () => { _renderOptions.Sea = SeaState.Moderate; _panel.RefreshAll(); InvalidateRender(); }),
@@ -637,7 +704,9 @@ public sealed class MainForm : Form
         p.Slider("Shoaling height x", 1, 3.5, () => _renderOptions.Ocean.ShoalingAmplitude, v => _renderOptions.Ocean.ShoalingAmplitude = v, Redraw, "0.00");
         p.Slider("Shoaling steepness x", 1, 4, () => _renderOptions.Ocean.ShoalingSteepness, v => _renderOptions.Ocean.ShoalingSteepness = v, Redraw, "0.00");
         p.Slider("Refraction to shore", 0, 1, () => _renderOptions.Ocean.RefractionStrength, v => _renderOptions.Ocean.RefractionStrength = v, Redraw, "0.00");
-        p.Slider("Wash run-up height (m)", 0.1, 6, () => _renderOptions.Ocean.MaxRunupHeight, v => _renderOptions.Ocean.MaxRunupHeight = v, Redraw, "0.0");
+        p.Slider("Surf height x", 0.2, 2.5, () => _renderOptions.Ocean.SurfHeight, v => _renderOptions.Ocean.SurfHeight = v, Redraw, "0.00");
+        p.Slider("Surf foam x", 0, 2, () => _renderOptions.Ocean.SurfFoam, v => _renderOptions.Ocean.SurfFoam = v, Redraw, "0.00");
+        p.Slider("Wash run-up height (m)", 0.1, 2, () => _renderOptions.Ocean.MaxRunupHeight, v => _renderOptions.Ocean.MaxRunupHeight = v, Redraw, "0.00");
         p.Slider("Wet sand dries (s)", 2, 60, () => _renderOptions.Ocean.WetSandDryTime, v => _renderOptions.Ocean.WetSandDryTime = v, Redraw, "0");
 
         p.Section("Lighting");
@@ -651,6 +720,11 @@ public sealed class MainForm : Form
 
         p.Section("Overlays");
         p.Check("Rivers", () => _renderOptions.ShowRivers, v => _renderOptions.ShowRivers = v, Redraw);
+        p.Check("Realms (maps)", () => _renderOptions.ShowRealms, v => _renderOptions.ShowRealms = v, Redraw);
+        p.Check("Towns and cities (maps)", () => _renderOptions.ShowSettlements, v => _renderOptions.ShowSettlements = v, Redraw);
+        p.Check("Roads (maps)", () => _renderOptions.ShowRoads, v => _renderOptions.ShowRoads = v, Redraw);
+        p.Check("What is traded, by road and by sea (maps)", () => _renderOptions.ShowTradeRoutes, v => _renderOptions.ShowTradeRoutes = v, Redraw);
+        p.Check("Sea lanes (maps)", () => _renderOptions.ShowSeaLanes, v => _renderOptions.ShowSeaLanes = v, Redraw);
         p.Check("Coastline", () => _renderOptions.ShowCoastline, v => _renderOptions.ShowCoastline = v, Redraw);
         p.Check("Plate boundaries", () => _renderOptions.ShowPlateBoundaries, v => _renderOptions.ShowPlateBoundaries = v, Redraw);
         p.Check("Voronoi cell edges", () => _renderOptions.ShowCellEdges, v => _renderOptions.ShowCellEdges = v, Redraw);
@@ -663,13 +737,14 @@ public sealed class MainForm : Form
         p.Check("Legend", () => _renderOptions.ShowLegend, v => _renderOptions.ShowLegend = v, Redraw);
         p.Check("Keep motion smooth at 4K (softens only when needed)", () => _adaptiveScaling, v => _adaptiveScaling = v, Redraw);
         p.Check("Trees and rocks", () => _renderOptions.ShowProps, v => _renderOptions.ShowProps = v, Redraw);
+        p.Check("Caves", () => _renderOptions.ShowCaves, v => _renderOptions.ShowCaves = v, Redraw);
         p.Check("Debug: colour by LOD level", () => _renderOptions.ShowLodLevels, v => _renderOptions.ShowLodLevels = v, Redraw);
         p.Check("Debug: ocean (green=land, red=foam, blue=wet)", () => _renderOptions.ShowOceanDebug, v => _renderOptions.ShowOceanDebug = v, Redraw);
 
         p.Section("Export");
         p.IntSlider("PNG size", 400, 8000, () => _exportSize, v => _exportSize = v, () => { }, logarithmic: true);
         p.Buttons(("Save PNG", SavePng), ("Save preset", SavePreset), ("Load preset", LoadPreset));
-        p.Note("Drag rotates; right-drag tilts; wheel zooms.\nWASD moves (Shift sprints). F5 randomises,\nCtrl+S saves a PNG.");
+        p.Note("Drag rotates; right-drag tilts; wheel zooms. Click\nsomebody to meet them. WASD moves (Shift sprints). F5 randomises,\nCtrl+S saves a PNG.");
     }
 
     // ------------------------------------------------------------------ generation
@@ -678,6 +753,13 @@ public sealed class MainForm : Form
     {
         _debounce.Stop();
         _debounce.Start();
+    }
+
+    private void Rehearsed()
+    {
+        _rehearsed = true;
+        if (_rehearsal!.Needed && _canvas is GpuSkiaCanvas canvas) canvas.Renew();
+        InvalidateRender();
     }
 
     private void StartGeneration()
@@ -689,7 +771,16 @@ public sealed class MainForm : Form
         _generating = true;
         _status.Text = $"Generating {options.PointCount:N0} regions...";
 
-        Task.Run(() => Planet.Generate(options)).ContinueWith(task =>
+        Task<Planet> planet = Task.Run(() => Planet.Generate(options));
+        if (_canvas is GpuSkiaCanvas)
+        {
+            void Here(Action then) { if (!IsDisposed && IsHandleCreated) BeginInvoke(then); }
+            var (rivers, weather, season) = (_renderOptions.RiverThreshold, _waveSeconds * _renderOptions.Weather.Pace, _renderOptions.Season);
+            _sheets = planet.ContinueWith(made => new PlanetSheets(made.Result, rivers, weather, season), TaskScheduler.Default);
+            _sheets.ContinueWith(_ => Here(InvalidateRender), TaskScheduler.Default);
+            _rehearsal ??= new Rehearsal(_sheets, () => Here(Rehearsed));
+        }
+        planet.ContinueWith(task =>
         {
             if (IsDisposed || !IsHandleCreated) return;
             BeginInvoke(() =>
@@ -706,6 +797,7 @@ public sealed class MainForm : Form
                 _planet = task.Result;
                 UpdateStatus();
                 InvalidateRender();
+                SurveySights();
             });
         });
     }
@@ -721,7 +813,7 @@ public sealed class MainForm : Form
 
     private void UpdateStatus()
     {
-        if (_planet is null) return;
+        if (_planet is null || _seekingCave) return;
 
         string frame = _lastFrameMs > 0
             ? $"   {_canvas.Backend}: {_lastFrameMs:0.0} ms/frame"
@@ -737,7 +829,9 @@ public sealed class MainForm : Form
         if (_renderOptions.Projection == ProjectionKind.Surface && _glTerrain is not null)
         {
             double asl = _glTerrain.GroundMetersAboveSea + _renderOptions.EyeHeightMeters;
-            pos += $"   alt {asl:N0} m ASL (ground {_glTerrain.GroundMetersAboveSea:N0} m)";
+            pos += _glTerrain.Caves is { Inside: { } cave } caves
+                ? $"   alt {caves.EyeLevel:N0} m ASL, in a cave ({cave.Length:0} m deep)"
+                : $"   alt {asl:N0} m ASL (ground {_glTerrain.GroundMetersAboveSea:N0} m)";
         }
 
         // Where the sun and the first moon are in the local sky. Without this the moon is a thing
@@ -764,9 +858,10 @@ public sealed class MainForm : Form
         // the speed only matters when the sun is on the clock.
         var t = TimeSpan.FromHours(_renderOptions.ClockHours);
         string clock = $"   {(_renderOptions.ClockRunning ? "▶" : "⏸")} {t.Hours:00}:{t.Minutes:00}" +
-                       (_renderOptions.ClockRunning && _renderOptions.SunFromClock
-                           ? $" ×{_renderOptions.ClockSpeed:0}" : "");
+                       (_renderOptions.ClockRunning ? $" ×{_renderOptions.ClockSpeed:0}" : "");
+        if (_renderOptions.Projection == ProjectionKind.Surface) clock += $"   here {LocalTime()}{WeatherWords()}";
 
+        if (_glTerrainError is not null) frame += $"   SIMPLE VIEW, terrain renderer failed: {_glTerrainError}";
         _status.Text =
             $"{_planet.RegionCount:N0} regions   {_planet.LandFraction:P1} land   " +
             $"generated in {_planet.GenerationTime.TotalMilliseconds:0} ms{frame}{pos}{sky}{clock}";
@@ -796,6 +891,16 @@ public sealed class MainForm : Form
             using var font = new SKFont(SKTypeface.Default, 14);
             using var paint = new SKPaint { IsAntialias = true, Color = new SKColor(150, 158, 176) };
             canvas.DrawText(_generating ? "Generating..." : "No planet", 20, 32, font, paint);
+            return;
+        }
+
+        if (_renderOptions.Projection == ProjectionKind.Surface && Preparing is { } wait)
+        {
+            canvas.Clear(new SKColor(18, 20, 26));
+            using var font = new SKFont(SKTypeface.Default, 14);
+            using var paint = new SKPaint { IsAntialias = true, Color = new SKColor(150, 158, 176) };
+            float line = 32;
+            foreach (string words in wait.Split('\n')) { canvas.DrawText(words, 20, line, font, paint); line += 22; }
             return;
         }
 
@@ -942,6 +1047,7 @@ public sealed class MainForm : Form
         if (e.Button == MouseButtons.Left && _renderOptions.Projection == ProjectionKind.Surface)
         {
             _fpsLook = true;
+            _dragged = 0;
             _lookRestore = Cursor.Position;
             Cursor.Hide();
             _canvas.Capture = true;
@@ -958,6 +1064,7 @@ public sealed class MainForm : Form
             int dx = now.X - center.X, dy = now.Y - center.Y;
             if (dx == 0 && dy == 0) return; // the recentring itself
             Cursor.Position = center;
+            _dragged += Math.Abs(dx) + Math.Abs(dy);
 
             if (!_camera.Look(dx, dy, _canvas.Size, _renderOptions)) return;
 
@@ -990,6 +1097,7 @@ public sealed class MainForm : Form
             _canvas.Capture = false;
             Cursor.Position = _lookRestore;
             Cursor.Show();
+            if (_dragged < 5) OnClicked(_canvas.PointToClient(_lookRestore));
         }
 
         bool wasDragging = _camera.Dragging;

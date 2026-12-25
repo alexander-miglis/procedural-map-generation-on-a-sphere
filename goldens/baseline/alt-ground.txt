@@ -1,4 +1,9 @@
 GPU (AMD Radeon RX 9070 XT)
 GPU accelerated: True
-120 000 regions at 1280x720: 1,6 ms/frame (612 fps)
-frame saved: C:\Users\alexa\AppData\Local\Temp\claude\c--Users-alexa-source-repos-procedural-map-generation-on-a-sphere\ec714152-7f3d-4e92-a27b-65949b61ba3a\scratchpad\current\alt-ground.png
+120 000 regions at 1280x720: 8,0 ms/frame (125 fps)
+gpuElevation 0,5316727757453918 octaveCap 13,903716560799191
+ground: land 19829, ways 293, fields 507, towns 2, camps 11, swamps 24, shapes 12, models 4, traffic 20, people 11, lights 0 ms; 0 plans, 0 things built, 142 works, 0 patches; 0 parties, 0 vessels under way, 0 fishing, 0 ferries, 0 cattle and sheep, 0 standing or moored; drawn 0 of them, 0 k triangles, queued in 0,0 ms; nature: 1389 tiles sown in 16373 ms of one processor, 162154 plants, drawn 57 models of 90 k triangles and 14209 pictures, picked in 1,0 ms, handed over in 0,2 ms
+gpu ms: ground 3,0, foam 0,0, sky maps 0,0, shadows 0,2, sky 0,0, terrain 3,2, caves 0,0, buildings 0,0, people 0,0, plants 0,2, rivers 0,2, cave water 0,0, sea 0,2, vapour 0,0
+moonTexture ok
+rockTextures ok
+frame saved: alt-ground.png

@@ -1,4 +1,9 @@
 GPU (AMD Radeon RX 9070 XT)
 GPU accelerated: True
-120 000 regions at 1280x720: 1,1 ms/frame (875 fps)
-frame saved: goldens/baseline/surface-shore.png
+120 000 regions at 1280x720: 7,1 ms/frame (141 fps)
+gpuElevation 3,162068242090754E-05 octaveCap 13,903716560799191
+ground: land 0, ways 0, fields 247, towns 165, camps 0, swamps 5, shapes 0, models 1, traffic 15, people 42, lights 0 ms; 1 plans, 140 things built, 18 works, 34 patches; 0 parties, 0 vessels under way, 3 fishing, 0 ferries, 0 cattle and sheep, 4 standing or moored; drawn 1 of them, 0 k triangles, queued in 0,0 ms; nature: 2220 tiles sown in 14366 ms of one processor, 255282 plants, drawn 6 models of 5 k triangles and 51829 pictures, picked in 0,5 ms, handed over in 0,1 ms
+gpu ms: ground 1,6, foam 0,0, sky maps 0,0, shadows 0,5, sky 0,0, terrain 3,3, caves 0,0, buildings 0,0, people 0,0, plants 0,1, rivers 0,1, cave water 0,0, sea 0,3, vapour 0,0
+moonTexture ok
+rockTextures ok
+frame saved: surface-shore.png

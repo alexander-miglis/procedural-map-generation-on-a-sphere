@@ -210,16 +210,29 @@ public static class FieldTexture
     /// </summary>
     public static SKBitmap BakeArchetypes(Planet planet)
     {
+        // Drawn as two opaque layers and merged by hand. As one colour with badlands in the alpha
+        // channel, the canvas took that weight for a transparency: it multiplied the other three
+        // by it and stored an opaque alpha, so every place on the planet read as pure badlands.
         var classifier = new ArchetypeClassifier(planet);
-        return RasteriseRegions(planet, CubeMap.FaceRes, CubeMap.Gutter, r =>
+        var weights = new ArchetypeClassifier.Weights[planet.RegionCount];
+        for (int r = 0; r < weights.Length; r++) weights[r] = classifier.Of(r);
+
+        using var first = RasteriseRegions(planet, CubeMap.FaceRes, CubeMap.Gutter, r => new SKColor(
+            (byte)Math.Round(weights[r].Alpine * 255),
+            (byte)Math.Round(weights[r].Dunes * 255),
+            (byte)Math.Round(weights[r].Mesa * 255)));
+        using var second = RasteriseRegions(planet, CubeMap.FaceRes, CubeMap.Gutter, r => new SKColor(
+            (byte)Math.Round(weights[r].Badlands * 255), 0, 0));
+
+        var merged = new SKBitmap(new SKImageInfo(first.Width, first.Height,
+                                                  SKColorType.Rgba8888, SKAlphaType.Unpremul));
+        unsafe
         {
-            var w = classifier.Of(r);
-            return new SKColor(
-                (byte)Math.Round(w.Alpine * 255),
-                (byte)Math.Round(w.Dunes * 255),
-                (byte)Math.Round(w.Mesa * 255),
-                (byte)Math.Round(w.Badlands * 255));
-        });
+            uint* rgb = (uint*)first.GetPixels(), last = (uint*)second.GetPixels(), to = (uint*)merged.GetPixels();
+            for (int i = 0; i < first.Width * first.Height; i++)
+                to[i] = (rgb[i] & 0x00FFFFFFu) | (last[i] << 24);   // RGBA8888: R is the low byte
+        }
+        return merged;
     }
 
     /// <summary>
@@ -324,15 +337,20 @@ public static class FieldTexture
     {
         var bitmap = new SKBitmap(new SKImageInfo(size, size, SKColorType.Rgba8888, SKAlphaType.Opaque));
 
+        // One biome gives way to the next over a few percent of moisture or warmth, not at a line.
+        const int Blend = 4;
         for (int y = 0; y < size; y++)
+        for (int x = 0; x < size; x++)
         {
-            double temperature = (y + 0.5) / size;
-            for (int x = 0; x < size; x++)
+            int r = 0, g = 0, b = 0, n = 0;
+            for (int dy = -Blend; dy <= Blend; dy++)
+            for (int dx = -Blend; dx <= Blend; dx++)
             {
-                double moisture = (x + 0.5) / size;
-                var biome = Biomes.Classify(0.3, moisture, temperature);
-                bitmap.SetPixel(x, y, Palette.Of(biome));
+                double moisture = (Math.Clamp(x + dx, 0, size - 1) + 0.5) / size, temperature = (Math.Clamp(y + dy, 0, size - 1) + 0.5) / size;
+                SKColor c = Palette.GroundOf(Biomes.Classify(0.3, moisture, temperature));
+                (r, g, b, n) = (r + c.Red, g + c.Green, b + c.Blue, n + 1);
             }
+            bitmap.SetPixel(x, y, new SKColor((byte)(r / n), (byte)(g / n), (byte)(b / n)));
         }
 
         return bitmap;

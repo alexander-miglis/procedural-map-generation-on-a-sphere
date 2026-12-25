@@ -12,9 +12,13 @@ namespace PlanetGen.App;
 /// The division of labour is the whole design. The CPU scatter decides WHERE a tree is and WHAT it
 /// is -- horizontal position, species, size, rotation -- because those are world facts that
 /// gameplay and tools must agree on. It does NOT decide how high the tree stands: the vertex
-/// shader reads the height pyramid, the same texture the terrain mesh is displaced by, so a tree
-/// sits on the drawn ground by construction rather than by the CPU and GPU agreeing to within some
-/// tolerance. (They agree to ~4 m, which would be a visible float.)
+/// shader rebuilds the terrain's own surface at the trunk -- the ring that rasterises the point,
+/// bilinear over that ring's vertex grid, the same morph over the same band -- so a tree sits on
+/// the drawn ground by construction rather than by two evaluations agreeing to within some
+/// tolerance. (CPU and GPU agree to ~4 m, which would be a visible float.) Sampling the height
+/// field pointwise is not enough either: the mesh only evaluates it at grid vertices and draws
+/// the chord between, which at the 8 m triangles of the outer prop range left distant trees
+/// standing in the air over every rise.
 ///
 /// Geometry rather than billboards: a billboard has no silhouette from above, no parallax between
 /// trunk and canopy, and swivels to face the camera as you walk past it. The models are tens of
@@ -57,7 +61,8 @@ public sealed class PropRenderer : IDisposable
 
     private Scatter? _scatter;
     private Planet? _planet;
-    private Task<(float[] Data, int[] Start, int[] Count)>? _rebuild;
+    private Task<(float[] Data, int[] Start, int[] Count, float[] Far)>? _rebuild;
+    private float[] _far = Array.Empty<float>();
     private long _builtCell = -1;
     private Vec3 _builtAnchor;
     private int _total;
@@ -169,6 +174,8 @@ public sealed class PropRenderer : IDisposable
                                                         SKColorType.Rgba8888, SKAlphaType.Unpremul));
         using (var canvas = new SKCanvas(bitmap)) canvas.DrawBitmap(decoded, 0, 0);
 
+        FillGaps(new Span<byte>((void*)bitmap.GetPixels(), bitmap.ByteCount));
+
         uint texture = _gl.GenTexture();
         _gl.BindTexture(TextureTarget.Texture2D, texture);
         _gl.TexImage2D(TextureTarget.Texture2D, 0, (int)InternalFormat.Rgba8,
@@ -181,6 +188,25 @@ public sealed class PropRenderer : IDisposable
         _gl.TexParameter(TextureTarget.Texture2D, TextureParameterName.TextureWrapS, (int)TextureWrapMode.Repeat);
         _gl.TexParameter(TextureTarget.Texture2D, TextureParameterName.TextureWrapT, (int)TextureWrapMode.Repeat);
         return texture;
+    }
+
+    /// <summary>
+    /// Gives the empty parts of a leaf card the colour of the leaves. They come black, and every
+    /// smaller copy of the texture mixes them in, which turned whole trees black at a distance.
+    /// </summary>
+    private static void FillGaps(Span<byte> rgba)
+    {
+        long r = 0, g = 0, b = 0, leaves = 0;
+        for (int i = 0; i < rgba.Length; i += 4)
+            if (rgba[i + 3] > 200) { r += rgba[i]; g += rgba[i + 1]; b += rgba[i + 2]; leaves++; }
+        if (leaves == 0 || leaves == rgba.Length / 4) return;
+        for (int i = 0; i < rgba.Length; i += 4)
+            if (rgba[i + 3] < 100)
+            {
+                rgba[i] = (byte)(r / leaves);
+                rgba[i + 1] = (byte)(g / leaves);
+                rgba[i + 2] = (byte)(b / leaves);
+            }
     }
 
     /// <summary>Refreshes the instance set, rebuilding when the camera has crossed a cell.</summary>
@@ -200,7 +226,8 @@ public sealed class PropRenderer : IDisposable
 
         if (_rebuild is { IsCompleted: true })
         {
-            var (data, start, count) = _rebuild.Result;
+            var (data, start, count, far) = _rebuild.Result;
+            _far = far;
             _rebuild = null;
             Array.Copy(start, _batchStart, start.Length);
             Array.Copy(count, _batchCount, count.Length);
@@ -237,8 +264,12 @@ public sealed class PropRenderer : IDisposable
             var byBatch = new List<float>[batches];
             for (int i = 0; i < batches; i++) byBatch[i] = new List<float>();
 
+            // Nearest first, so that a pass which only wants the near ones can stop early.
+            var far = new List<float>[batches];
+            for (int i = 0; i < batches; i++) far[i] = new List<float>();
+
             int emitted = 0;
-            foreach (var p in props)
+            foreach (var p in props.OrderBy(p => (p.Direction - cam).LengthSquared))
             {
                 if (emitted >= MaxInstances) break;
                 // The direction's bits double as the variation hash: same prop, same variation,
@@ -256,6 +287,7 @@ public sealed class PropRenderer : IDisposable
                 // Neutral: a scan carries its own colour, and tinting a photograph makes it look
                 // painted. The slot stays so the shader keeps one instance layout.
                 list.Add(1f); list.Add(1f); list.Add(1f); list.Add(0);
+                far[batch].Add((float)((p.Direction - cam).Length * PlanetRadiusMeters));
                 emitted++;
             }
 
@@ -268,7 +300,7 @@ public sealed class PropRenderer : IDisposable
                 count[i] = byBatch[i].Count / FloatsPerInstance;
                 data.AddRange(byBatch[i]);
             }
-            return (data.ToArray(), start, count);
+            return (data.ToArray(), start, count, far.SelectMany(f => f).ToArray());
         });
     }
 
@@ -276,13 +308,23 @@ public sealed class PropRenderer : IDisposable
     /// Draws every batch. <paramref name="setModelHeight"/> hands the shader the model's own
     /// height so an instance's metre size can be turned into a scale factor.
     /// </summary>
-    public void Draw(Action<float> setModelHeight, Action<uint, uint, uint, float> setTextures)
+    /// <param name="setModelHeight">See above.</param>
+    /// <param name="setTextures">Binds a slice's albedo, normal and occlusion maps, and its alpha cut-off.</param>
+    /// <param name="within">Only plants about this near, metres. They were measured when the set was last
+    /// gathered, so it is not exact.</param>
+    public void Draw(Action<float> setModelHeight, Action<uint, uint, uint, float> setTextures, double within = double.MaxValue)
     {
         if (_total <= 0) return;
         _gl.BindVertexArray(_vao);
         for (int i = 0; i < _batches.Length; i++)
         {
-            if (_batchCount[i] <= 0) continue;
+            int count = _batchCount[i];
+            if (within < RangeMeters && count > 0)
+            {
+                int found = Array.BinarySearch(_far, _batchStart[i], count, (float)within);
+                count = (found < 0 ? ~found : found) - _batchStart[i];
+            }
+            if (count <= 0) continue;
             setModelHeight(_modelHeight[i]);
             foreach (Slice slice in _batches[i])
             {
@@ -291,7 +333,7 @@ public sealed class PropRenderer : IDisposable
                 {
                     _gl.DrawElementsInstancedBaseVertexBaseInstance(
                         GLEnum.Triangles, slice.Count, GLEnum.UnsignedInt,
-                        (void*)(slice.Start * sizeof(uint)), (uint)_batchCount[i],
+                        (void*)(slice.Start * sizeof(uint)), (uint)count,
                         (int)slice.BaseVertex, (uint)_batchStart[i]);
                 }
             }

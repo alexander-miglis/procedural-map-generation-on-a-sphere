@@ -191,6 +191,26 @@ public sealed class OceanWaveSystem
     }
 
     /// <summary>
+    /// The same sea, its phases set so that at this moment and place it lies as <paramref name="before"/>
+    /// does. A wave's phase is its speed times all the time that has passed: change the wind a little
+    /// after an hour, and without this every crest would leap to somewhere else.
+    /// </summary>
+    public OceanWaveSystem Following(OceanWaveSystem before, double eastMetres, double northMetres, double seconds)
+    {
+        if (before.Waves.Count != Waves.Count || before.Groups.Count != Groups.Count) return this;
+        static double Turn(double x) => x - Math.Floor(x / (2 * Math.PI)) * (2 * Math.PI);
+        var waves = Waves.Select((w, i) =>
+        {
+            GerstnerWave o = before.Waves[i];
+            double Along(GerstnerWave v) => v.WavenumberPerMetre * (v.DirEast * eastMetres + v.DirNorth * northMetres);
+            return w with { Phase = Turn(o.Phase + Along(o) - Along(w) + (w.AngularSpeed - o.AngularSpeed) * seconds) };
+        }).ToList();
+        var groups = Groups.Select((g, i) =>
+            g with { Phase = Turn(before.Groups[i].Phase + (g.AngularSpeed - before.Groups[i].AngularSpeed) * seconds) }).ToList();
+        return new OceanWaveSystem(waves, groups, TotalSteepness);
+    }
+
+    /// <summary>
     /// Flattens the field into the four uniform arrays the shader reads. Layout:
     /// waveA = (dir.e, dir.n, k, amplitude); waveB = (omega, Q, phase, group);
     /// groupP = (omega, phase, k, weight); groupD = (dir.e, dir.n).

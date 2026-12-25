@@ -18,6 +18,7 @@ string? savePreset = null;
 var binder = new OptionBinder();
 binder.Add(planetOptions, "Planet");
 binder.Add(renderOptions, "Render");
+binder.Add(renderOptions.Civilization, "Civilization");
 
 // A preset has to be applied before the other switches so explicit flags still win.
 for (int i = 0; i < args.Length; i++)
@@ -36,6 +37,7 @@ for (int i = 0; i < args.Length; i++)
             binder = new OptionBinder();
             binder.Add(planetOptions, "Planet");
             binder.Add(renderOptions, "Render");
+            binder.Add(renderOptions.Civilization, "Civilization");
         }
         catch (Exception ex)
         {
@@ -127,8 +129,21 @@ if (!quiet)
                       $"({planet.PlateIsOceanic.Count(o => o)} oceanic)");
     Console.WriteLine($"  land          {planet.LandFraction:P1}");
     Console.WriteLine($"  elevation     {planet.MinElevation:0.00} .. {planet.MaxElevation:0.00}");
-    Console.WriteLine($"  river reaches {planet.Rivers(renderOptions.RiverThreshold).Count():N0}");
+    Console.WriteLine($"  river reaches {planet.Rivers(renderOptions.RiverThreshold).Count():N0} from {planet.RiverSources.Length:N0} sources");
+    Console.WriteLine($"  lakes         {planet.Lakes.Length:N0}");
     Console.WriteLine($"  generated in  {planet.GenerationTime.TotalMilliseconds:0} ms");
+    if (renderOptions.ShowSettlements || renderOptions.ShowRoads || renderOptions.ShowSeaLanes || renderOptions.ShowRealms)
+    {
+        var people = Inhabitants.For(planet, renderOptions);
+        Console.WriteLine($"  realms        {people.Realms.Count:N0}");
+        Console.WriteLine($"  settlements   {people.Settlements.Count:N0} " +
+                          $"({people.Settlements.Count(s => s.Rank != PlanetGen.Core.Civilization.SettlementRank.Town):N0} cities, " +
+                          $"{people.Settlements.Count(s => s.IsPort):N0} ports)");
+        Console.WriteLine($"  roads         {people.Roads.Count:N0}, {people.Roads.Sum(r => r.LengthKm):N0} km");
+        Console.WriteLine($"  sea lanes     {people.SeaLanes.Count:N0}");
+        Console.WriteLine($"  settled in    {people.StageTimings.Sum(t => t.Elapsed.TotalMilliseconds):0} ms " +
+                          $"({string.Join(", ", people.StageTimings.Select(t => $"{t.Stage} {t.Elapsed.TotalMilliseconds:0}"))})");
+    }
     Console.WriteLine();
 }
 

@@ -1,5 +1,9 @@
 GPU (AMD Radeon RX 9070 XT)
 GPU accelerated: True
-8 000 regions at 1280x720: 1,1 ms/frame (902 fps)
-gpuElevation -0,5532391667366028 octaveCap 15,857161858603451
-frame saved: goldens/baseline/props-savanna.png
+8 000 regions at 1280x720: 5,6 ms/frame (179 fps)
+gpuElevation 0,34767937660217285 octaveCap 15,857161858603451
+ground: land 0, ways 351, fields 9, towns 1, camps 0, swamps 3, shapes 0, models 0, traffic 0, people 0, lights 0 ms; 0 plans, 0 things built, 0 works, 0 patches; 0 parties, 0 vessels under way, 0 fishing, 0 ferries, 0 cattle and sheep, 0 standing or moored; drawn 0 of them, 0 k triangles, queued in 0,0 ms; nature: 1402 tiles sown in 11132 ms of one processor, 227612 plants, drawn 1 models of 0 k triangles and 35261 pictures, picked in 0,2 ms, handed over in 0,2 ms
+gpu ms: ground 1,4, foam 0,0, sky maps 0,0, shadows 0,2, sky 0,0, terrain 2,7, caves 0,0, buildings 0,0, people 0,0, plants 0,2, rivers 0,2, cave water 0,0, sea 0,2, vapour 0,0
+moonTexture ok
+rockTextures ok
+frame saved: sav3.png
