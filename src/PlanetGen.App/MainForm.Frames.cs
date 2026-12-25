@@ -15,6 +15,8 @@ public sealed partial class MainForm
     private double _span = 1.0 / 60, _owed;
     private bool _ran, _moved;
     private bool _wordsStale;
+    private int _pictures;
+    private double _perSecond;   // pictures; 0 while they are only made when something changes
     private readonly Stopwatch _wordsAge = Stopwatch.StartNew();
 
     /// <summary>
@@ -77,6 +79,7 @@ public sealed partial class MainForm
         }
         if (_canvas is not GpuSkiaCanvas canvas) { InvalidateRender(); return; }
         canvas.DrawPaced();
+        _pictures++;
         if (_adaptiveScaling && _ran && _glTerrain is { } terrain && _renderOptions.Projection == ProjectionKind.Surface)
             _sharpness.Saw(terrain.CardMs, terrain.CardKnown, since, 1 / RefreshRate);
     }
@@ -191,6 +194,10 @@ public sealed partial class MainForm
     private void Words()
     {
         if (_wordsAge.ElapsedMilliseconds < 250) return;
+        // Over a second or so, or the number jumps about too much to be read.
+        double rate = _pictures / _wordsAge.Elapsed.TotalSeconds;
+        _perSecond = _pictures < 2 ? 0 : _perSecond == 0 ? rate : _perSecond + (rate - _perSecond) * 0.3;
+        _pictures = 0;
         _wordsAge.Restart();
         string planning = Planning();
         if (_planning.Text != planning) _planning.Text = planning;

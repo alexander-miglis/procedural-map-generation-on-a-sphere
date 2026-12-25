@@ -682,7 +682,7 @@ public sealed partial class MainForm : Form
         p.Section("Export");
         p.IntSlider("PNG size", 400, 8000, () => _exportSize, v => _exportSize = v, () => { }, logarithmic: true);
         p.Buttons(("Save PNG", SavePng), ("Save preset", SavePreset), ("Load preset", LoadPreset));
-        p.Note("Drag rotates; right-drag tilts; wheel zooms. Click\nsomebody to meet them. WASD moves (Shift sprints), E goes up\nand Q down, also into the sea. F5 randomises,\nCtrl+S saves a PNG.");
+        p.Note("Drag rotates; right-drag tilts; wheel zooms. Click\nsomebody to meet them. WASD moves (Shift sprints), E goes up\nand Q down, also into the sea. F11 fills the screen, Esc\nleaves it. F5 randomises, Ctrl+S saves a PNG.");
     }
 
     // ------------------------------------------------------------------ generation
@@ -756,7 +756,9 @@ public sealed partial class MainForm : Form
     {
         if (_planet is null || _seekingCave) return;
 
-        string frame = _lastFrameMs > 0
+        string frame = _perSecond > 0
+            ? $"   {_canvas.Backend}: {_perSecond:0} fps" + (_adaptiveScaling && _renderOptions.Projection == ProjectionKind.Surface && _sharpness.Scale < 0.995 ? $" at {_sharpness.Scale * 100:0}% sharpness" : "")
+            : _lastFrameMs > 0
             ? $"   {_canvas.Backend}: {_lastFrameMs:0.0} ms/frame"
             : $"   {_canvas.Backend}";
 

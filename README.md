@@ -90,7 +90,7 @@ every IDE; they need a Release build of `PlanetGen.App` first.
 ### Interactive app
 
 A window with the map on the left and every control on the right. Drag the map to rotate it,
-scroll to zoom, press `F5` for a new planet and `Ctrl+S` to save a PNG. Generation runs on a background
+scroll to zoom, press `F11` for full screen (`Esc` leaves it), `F5` for a new planet and `Ctrl+S` to save a PNG. Generation runs on a background
 thread and is debounced, so dragging a slider re-renders continuously without freezing the UI.
 Settings can be saved to and loaded from JSON presets.
 
@@ -268,7 +268,7 @@ timings on a loaded machine vary by ±20%.
 ### Rendering backends
 
 The app prefers the GPU and falls back to CPU raster automatically. The status bar shows which one
-is live and the current frame time; `PlanetGen.exe --probe-backend` reports it without opening the
+is live and how many pictures a second it makes; `PlanetGen.exe --probe-backend` reports it without opening the
 window.
 
 Frame times for a full-quality 3510×2160 frame (all overlays on):
@@ -417,8 +417,11 @@ however the fractal detail falls.
   too, panning at the visible scale. F5 randomises the seed; Ctrl+S saves a PNG.
 - **Under water:** over the sea, keep going down with the wheel or **Q** and you dive. **W** then swims the
   way you look, **E** rises and leaves the water at the top, **Q** sinks, and Shift swims faster.
-- While dragging or moving, the renderer drops to the Fast tier **and half resolution**
-  (quartering pixel work), snapping back to a sharp frame on release.
+- **Full screen:** `F11`, `Alt+Enter` or the button in the panel; the same or `Esc` to come back.
+- **One step for every picture** (`MainForm.Frames`): keys, mouse and clock move on together, once each time the
+  screen is refreshed, and by equal steps. Speed eases in and out, and the eye follows the ground smoothly.
+- *Keep it smooth* (`Sharpness`) draws the surface view a little smaller when the graphics card cannot keep up with
+  the screen, down to half, and full size again as soon as it can. It goes by the time the card itself needs.
 - The gesture mapping lives in `CameraController` and is covered by a numeric test harness —
   29 checks: grab tracking, roll decompositions, pole crossing, axis locks, both seam
   transitions mid-gesture, and WASD direction/speed.
@@ -626,7 +629,8 @@ the town, and clicking a line takes you there just before it does.
   In between they roll hoops, fight with wooden swords, dance in a ring and play tag.
 - **Trouble**: some have no home and drift about, a few steal now and then, and guards walk their rounds,
   run after thieves and move beggars on.
-- **Chimneys smoke** when somebody is cooking, and all day when it is cold.
+- **Chimneys smoke** (`TownLife.Fires`) when a fire has just been lit or fed: about one in five at any time of the day,
+  each in spells of its own, more on a winter evening and few at night.
 - **Trade** (`TradeNetwork`): every place sells what its land yields and buys what it lacks. Twenty-six
   goods go by cart, packhorse, drove and ship along the roads and sea lanes. Click a cart to see its load;
   *What is traded* draws the routes on the maps.
