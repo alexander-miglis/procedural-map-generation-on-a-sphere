@@ -126,7 +126,15 @@ internal sealed class NatureRenderer : IDisposable
     private Vec3 _camera, _forward, _right, _up;
     private double _eyeLevel, _tanX, _tanY;
     private readonly List<(Held Held, Vec3 At, double Away, double Radius)> _shown = new();
-    private readonly List<float>[] _fine = Lists(), _coarse = Lists(), _shade = Lists();
+    /// <summary>What one thread has picked: for every model where they are to stand.</summary>
+    private sealed class Basket
+    {
+        public readonly List<float>[] Fine = Lists(), Coarse = Lists(), Shade = Lists();
+    }
+
+    private const int Pickers = 12;
+    private readonly Basket[] _baskets = Enumerable.Range(0, Pickers).Select(_ => new Basket()).ToArray();
+    private readonly List<Tile> _close = new();
     private readonly List<Draw> _nearDraws = new(), _shadeDraws = new();
     private float[] _stream = new float[4096 * NearFloats];
 
@@ -443,8 +451,7 @@ internal sealed class NatureRenderer : IDisposable
     private void Pick(SurfaceQuery surface, double eyeMeters, Vec3 forwardFlat, Vec3 sun)
     {
         _shown.Clear();
-        foreach (var lists in new[] { _fine, _coarse, _shade })
-            foreach (var list in lists) list.Clear();
+        _close.Clear();
 
         // The tiles know the ground without what people have dug and heaped. Under the camera the drawn
         // height is known, and the difference there does for everything close by.
@@ -461,13 +468,21 @@ internal sealed class NatureRenderer : IDisposable
                 double away = Math.Max(0, at.Length - radius);
                 if (away > Reach[layer].To || layer == Wilderness.Afar && away + 2 * radius < Taking.From) continue;
                 _shown.Add((held, at, away, radius));
-                if (layer != Wilderness.Afar && away < Math.Max(1.1 * ModelsTo * t.Tallest * 1.5, ShadowReach[layer] * 1.3)) PickModels(t, off, forwardFlat, sun);
+                if (layer != Wilderness.Afar && away < Math.Max(1.1 * ModelsTo * t.Tallest * 1.5, ShadowReach[layer] * 1.3)) _close.Add(t);
             }
         }
+        // Shared out in their order, so that it does not matter who is done first.
+        Core.Internal.Work.For(Pickers, k =>
+        {
+            Basket into = _baskets[k];
+            foreach (var lists in new[] { into.Fine, into.Coarse, into.Shade })
+                foreach (var list in lists) list.Clear();
+            for (int i = _close.Count * k / Pickers; i < _close.Count * (k + 1) / Pickers; i++) PickModels(_close[i], into, off, forwardFlat, sun);
+        });
         _models = Gather();
     }
 
-    private void PickModels(Tile t, double off, Vec3 forwardFlat, Vec3 sun)
+    private void PickModels(Tile t, Basket into, double off, Vec3 forwardFlat, Vec3 sun)
     {
         Vec3 middle = t.Origin * Geo.Radius - _camera * (Geo.Radius + _eyeLevel);
         double shadowReach = ShadowReach[t.Layer], margin = t.Layer == 0 ? 6 : 1.5;
@@ -489,14 +504,14 @@ internal sealed class NatureRenderer : IDisposable
             Vec3 body = foot + t.Origin * (0.5 * size);
             if (near && Seen(body, 0.8 * size + margin))
             {
-                if (away - margin < 1.1 * FineTo * size) Add(_fine[model]);
-                if (away + margin > 0.9 * FineTo * size) Add(_coarse[model]);
+                if (away - margin < 1.1 * FineTo * size) Add(into.Fine[model]);
+                if (away + margin > 0.9 * FineTo * size) Add(into.Coarse[model]);
             }
             if (shades)
             {
                 Vec3 v = body - forwardFlat * (half * 0.72);
                 v -= sun * v.Dot(sun);
-                if (v.Length < half * 1.42 + size) Add(_shade[model]);
+                if (v.Length < half * 1.42 + size) Add(into.Shade[model]);
             }
 
             void Add(List<float> to)
@@ -515,22 +530,28 @@ internal sealed class NatureRenderer : IDisposable
         _nearDraws.Clear();
         _shadeDraws.Clear();
         int next = 0;
-        void Take(List<float>[] lists, bool fine, List<Draw> draws)
+        void Take(Func<Basket, List<float>[]> which, bool fine, List<Draw> draws)
         {
-            for (int m = 0; m < lists.Length; m++)
+            for (int m = 0; m < which(_baskets[0]).Length; m++)
             {
-                int n = lists[m].Count;
+                int n = 0;
+                foreach (Basket b in _baskets) n += which(b)[m].Count;
                 if (n == 0) continue;
                 if (_stream.Length < next + n) Array.Resize(ref _stream, Math.Max(next + n, _stream.Length * 2));
-                lists[m].CopyTo(_stream, next);
+                int at = next;
+                foreach (Basket b in _baskets)
+                {
+                    which(b)[m].CopyTo(_stream, at);
+                    at += which(b)[m].Count;
+                }
                 // Undergrowth is so little work that its shadow may as well be its own.
-                draws.Add(new Draw(m, fine || lists == _shade && _goods!.Models[m].Plant is >= Plant.Fern and < Plant.Boulder, next / NearFloats, n / NearFloats));
+                draws.Add(new Draw(m, fine || draws == _shadeDraws && _goods!.Models[m].Plant is >= Plant.Fern and < Plant.Boulder, next / NearFloats, n / NearFloats));
                 next += n;
             }
         }
-        Take(_fine, true, _nearDraws);
-        Take(_coarse, false, _nearDraws);
-        Take(_shade, false, _shadeDraws);
+        Take(b => b.Fine, true, _nearDraws);
+        Take(b => b.Coarse, false, _nearDraws);
+        Take(b => b.Shade, false, _shadeDraws);
         _trianglesDrawn = _nearDraws.Sum(d => (long)d.Count * _meshes[d.Model, d.Fine ? 0 : 1].Count / 3);
         _gl.BindBuffer(BufferTargetARB.ArrayBuffer, _instances);
         fixed (float* p = _stream)

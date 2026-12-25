@@ -3821,7 +3821,7 @@ public sealed partial class GlSurfaceRenderer : IDisposable
         _kit ??= new KitRenderer(_gl) { Vapour = _vapour };
         _groundLayer ??= new GroundLayer(_gl, _kit);
         if (options.ShowWorkedLand && _groundLayer.Update(planet, options, position, eyeAlt * PlanetRadiusMeters, WaitForGround))
-            _pyramid.Invalidate();
+            _pyramid.Invalidate(slightly: true);
         if (options.ShowWorkedLand != _groundShown)
         {
             _groundShown = options.ShowWorkedLand;

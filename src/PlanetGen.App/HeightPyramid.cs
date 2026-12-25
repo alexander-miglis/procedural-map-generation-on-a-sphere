@@ -293,7 +293,7 @@ public sealed class HeightPyramid : IDisposable
     {
         if (_program == 0 || !_anchored || level < 0 || level >= Levels || !_levelValid[level]) return NoData;
         Vec3 delta = camera - _anchor;
-        return _echo?.At(level, delta.Dot(east), delta.Dot(north)) ?? ReadHeight(level, camera, east, north);
+        return _echo?.At(delta.Dot(east), delta.Dot(north)) ?? ReadHeight(level, camera, east, north);
     }
 
     /// <summary>
@@ -351,10 +351,11 @@ public sealed class HeightPyramid : IDisposable
     public Vec3 Anchor => _anchor;
 
     /// <summary>Forces a full rebuild (the planet changed under the cache).</summary>
-    public void Invalidate()
+    /// <param name="slightly">What is known of the ground under the camera is still as good as right.</param>
+    public void Invalidate(bool slightly = false)
     {
         Array.Clear(_levelValid);
-        _echo?.Forget();
+        if (!slightly) _echo?.Forget();
     }
 
     private void SetFloat(uint program, string name, float v) => _gl.Uniform1(Location(program, name), v);

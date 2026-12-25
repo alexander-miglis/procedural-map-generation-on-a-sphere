@@ -139,7 +139,8 @@ public sealed partial class SurfaceQuery
     /// </summary>
     public double Lithology(Vec3 direction)
     {
-        Landforms.ComputeAnchors(direction.Normalized(), _planet.Options.Seed, out float[] cell, out float[] frac);
+        Span<float> cell = stackalloc float[Landforms.MacroCount * 3], frac = stackalloc float[Landforms.MacroCount * 3];
+        Landforms.ComputeAnchors(direction.Normalized(), _planet.Options.Seed, cell, frac);
         return GradientNoise(cell[0] + 37, cell[1] + 11, cell[2] + 5, frac[0], frac[1], frac[2]);
     }
 
@@ -377,10 +378,11 @@ public sealed partial class SurfaceQuery
         double rolling = Math.Clamp(1 - (arch.R + arch.G + arch.B + arch.A), 0, 1);
         double rough = Lerp(0.30, 1.35, Smoothstep(-0.05, 0.55, baseElev));
 
-        Landforms.ComputeAnchors(dir, _planet.Options.Seed, out float[] cell, out float[] frac);
-        Noise Macro(int i) => Noised(cell[i * 3], cell[i * 3 + 1], cell[i * 3 + 2],
-                                     frac[i * 3], frac[i * 3 + 1], frac[i * 3 + 2]);
-        Noise n0 = Macro(0), n1 = Macro(1), n2 = Macro(2), n3 = Macro(3);
+        Span<float> cells = stackalloc float[Landforms.MacroCount * 3], fracs = stackalloc float[Landforms.MacroCount * 3];
+        Landforms.ComputeAnchors(dir, _planet.Options.Seed, cells, fracs);
+        static Noise Macro(ReadOnlySpan<float> cell, ReadOnlySpan<float> frac, int i)
+            => Noised(cell[i * 3], cell[i * 3 + 1], cell[i * 3 + 2], frac[i * 3], frac[i * 3 + 1], frac[i * 3 + 2]);
+        Noise n0 = Macro(cells, fracs, 0), n1 = Macro(cells, fracs, 1), n2 = Macro(cells, fracs, 2), n3 = Macro(cells, fracs, 3);
 
         double range = Smoothstep(-0.05, 0.33, n0.v + 0.45 * Math.Max(baseElev, 0));
         double sand = Smoothstep(0.25, 0.60, arch.G);
@@ -414,10 +416,13 @@ public sealed partial class SurfaceQuery
             (1 - arch.R) * (1 - sand) * (1 - 0.7 * arch.A) * (1 + 0.4 * arch.B) * raised.Table);
     }
 
+    /// <summary>How many octaves a question that asks for so many has anything of.</summary>
+    private static int Asked(double octaves) => Math.Clamp((int)Math.Ceiling(octaves), 0, ContinuousTerrain.MaxOctaves);
+
     /// <summary>The slow noise whose gradient bends the detail lattices.</summary>
     private Vec3 WarpAt(Vec3 dir)
     {
-        float[] cell = new float[3], frac = new float[3];
+        Span<float> cell = stackalloc float[3], frac = stackalloc float[3];
         ContinuousTerrain.WarpAnchor(dir, _detailFrequency, _planet.Options.Seed, cell, frac);
         var n = Noised(cell[0], cell[1], cell[2], frac[0], frac[1], frac[2]);
         return new Vec3(n.dx, n.dy, n.dz);
@@ -432,8 +437,10 @@ public sealed partial class SurfaceQuery
     private double CoastElevation(Vec3 dir, double baseElev, in Country k, Vec3 bend, double octaves,
                                   out double damp, out double broad, out double bay)
     {
-        ContinuousTerrain.ComputeAnchors(dir, _detailFrequency, _planet.Options.Seed,
-            out float[] cell, out float[] frac, out _, out _);
+        // On the stack, and no more than was asked for: this is asked a hundred thousand times a second.
+        int asked = Math.Min(Asked(octaves), _coastOctaves) * 3;
+        Span<float> cell = stackalloc float[asked], frac = stackalloc float[asked];
+        ContinuousTerrain.ComputeAnchors(dir, _detailFrequency, _planet.Options.Seed, cell, frac);
 
         // Float, not double, for everything that feeds the lattice. The GPU accumulates dq through
         // its doublings in float, so by the fine octaves its coordinate has ~1e-4 of resolution and
@@ -485,8 +492,9 @@ public sealed partial class SurfaceQuery
     /// </summary>
     private double ShoreNoise(Vec3 dir, Vec3 bend, double octaves, out double wobble)
     {
-        ContinuousTerrain.ComputeAnchors(dir, _detailFrequency, _planet.Options.Seed,
-            out float[] cell, out float[] frac, out _, out _);
+        int asked = Asked(octaves) * 3;
+        Span<float> cell = stackalloc float[asked], frac = stackalloc float[asked];
+        ContinuousTerrain.ComputeAnchors(dir, _detailFrequency, _planet.Options.Seed, cell, frac);
         float qx = (float)(bend.X * Landforms.CoastWarp), qy = (float)(bend.Y * Landforms.CoastWarp),
               qz = (float)(bend.Z * Landforms.CoastWarp);
         double sum = 0;
@@ -663,7 +671,8 @@ public sealed partial class SurfaceQuery
     /// </summary>
     private double DuneHeight(Vec3 dir, double sway, double finest)
     {
-        Landforms.ComputeDuneAnchors(dir, _planet.Options.Seed, out float[] cell, out float[] frac);
+        Span<float> cell = stackalloc float[Landforms.Dunes.Length * 3], frac = stackalloc float[Landforms.Dunes.Length * 3];
+        Landforms.ComputeDuneAnchors(dir, _planet.Options.Seed, cell, frac);
         double eq = Math.Max(Math.Sqrt(dir.X * dir.X + dir.Y * dir.Y), 1e-5), turn = 2 * Math.PI * Landforms.DuneTrain;
         double sum = 0, open = 1;
         for (int i = 0; i < Landforms.Dunes.Length; i++)
@@ -720,8 +729,9 @@ public sealed partial class SurfaceQuery
     /// </summary>
     private Ground GroundAt(Vec3 dir, in Country k, Vec3 bend, double octaves, double start, Vec3 rise, double wear)
     {
-        ContinuousTerrain.ComputeAnchors(dir, _detailFrequency, _planet.Options.Seed,
-            out float[] cell, out float[] frac, out _, out _);
+        int asked = Asked(octaves) * 3;
+        Span<float> cell = stackalloc float[asked], frac = stackalloc float[asked];
+        ContinuousTerrain.ComputeAnchors(dir, _detailFrequency, _planet.Options.Seed, cell, frac);
         float qx = (float)(bend.X * Landforms.GroundWarp), qy = (float)(bend.Y * Landforms.GroundWarp),
               qz = (float)(bend.Z * Landforms.GroundWarp);
 

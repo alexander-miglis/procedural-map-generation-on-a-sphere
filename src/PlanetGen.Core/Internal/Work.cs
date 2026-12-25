@@ -54,6 +54,39 @@ public static class Work
     {
         _first = true;
         Thread.CurrentThread.Priority = ThreadPriority.AboveNormal;
+        _ = Porter.Only;
+    }
+
+    /// <summary>
+    /// Starts something that takes a while on a thread of its own, without holding up the caller. Whoever starts a
+    /// thread is made to wait until it runs, and with every processor at work that took a tenth of a second: a frozen
+    /// picture for a window that wanted to know about some deer.
+    /// </summary>
+    public static Task<T> Aside<T>(Func<T> job, CancellationToken stop = default)
+        => Task.Factory.StartNew(job, stop, TaskCreationOptions.HideScheduler, Porter.Only);
+
+    /// <inheritdoc cref="Aside{T}(Func{T}, CancellationToken)"/>
+    public static Task Aside(Action job, CancellationToken stop = default)
+        => Task.Factory.StartNew(job, stop, TaskCreationOptions.HideScheduler, Porter.Only);
+
+    /// <summary>Has one thread that starts all the others.</summary>
+    private sealed class Porter : TaskScheduler
+    {
+        public static readonly Porter Only = new();
+        private readonly BlockingCollection<Task> _jobs = new();
+
+        private Porter()
+        {
+            new Thread(() =>
+            {
+                foreach (Task job in _jobs.GetConsumingEnumerable())
+                    new Thread(() => TryExecuteTask(job)) { IsBackground = true, Name = "Aside" }.Start();
+            }) { IsBackground = true, Priority = ThreadPriority.AboveNormal, Name = "Porter" }.Start();
+        }
+
+        protected override void QueueTask(Task task) => _jobs.Add(task);
+        protected override bool TryExecuteTaskInline(Task task, bool queued) => false;
+        protected override IEnumerable<Task> GetScheduledTasks() => _jobs.ToArray();
     }
 
     /// <summary>Threads that wait for the loops of one other thread, and do nothing else.</summary>

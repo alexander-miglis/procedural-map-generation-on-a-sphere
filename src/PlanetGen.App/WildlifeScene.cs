@@ -147,7 +147,7 @@ public sealed partial class WildlifeScene
             foreach (Layer l in due) Survey(l, ground, worked, eye, dive);
         }
         if (wait) Look();
-        else _looking = Task.Factory.StartNew(Look, CancellationToken.None, TaskCreationOptions.LongRunning, TaskScheduler.Default);
+        else _looking = Core.Internal.Work.Aside(Look);
     }
 
     private static void Survey(Layer l, SurfaceQuery ground, WorkedLand? worked, Vec3 eye, double dive)

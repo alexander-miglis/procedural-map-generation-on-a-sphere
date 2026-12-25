@@ -173,7 +173,7 @@ public sealed class WeatherMap
     {
         double season = _season;
         if (!_moments.ContainsKey(step))
-            _moments[step] = Task.Factory.StartNew(() => Moment(step, season, hurry: false), default, TaskCreationOptions.LongRunning, TaskScheduler.Default);
+            _moments[step] = Core.Internal.Work.Aside(() => Moment(step, season, hurry: false));
     }
 
     /// <summary>

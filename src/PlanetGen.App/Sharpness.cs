@@ -26,22 +26,24 @@ internal sealed class Sharpness
         _known = known;
         // The first few after a change are still from before it.
         if (_seen++ < 8) { (_card, _late) = (card, 0); return; }
-        _card += (card - _card) * 0.1;
-        // Counts up while they come late, and down again somewhat faster than chance would make it go up.
-        bool late = between > 1.4 * refresh;
-        _late = Math.Clamp(_late + (late ? 1 : -0.25), 0, 12);
-        _calm = _late > 2 || _card > 0.86e3 * refresh ? 0 : _calm + between;
+        // Now and then there is one with new land to take in. That is no reason to draw the rest any smaller.
+        _card += (Math.Min(card, 1.5 * _card) - _card) * 0.1;
+        // Goes up while the card is short of time, one frame after the other, and down with every one that is in time.
+        // The desktop needs some of it too, to put the pictures up.
+        bool pressed = card > 0.86e3 * refresh || between > 1.4 * refresh && card > 0.7e3 * refresh;
+        _late = Math.Clamp(_late + (pressed ? 1 : -1), 0, 20);
+        _calm = _late > 2 ? 0 : _calm + between;
 
-        if (_late > 5 && _card > 0.8e3 * refresh && _step < Steps.Length - 1)
+        if (_late > 14 && _step < Steps.Length - 1)
         {
             // Far enough down to stay there, by what the pixels cost.
-            double pixels = 0.78e3 * refresh / _card * Scale * Scale;
+            double pixels = 0.74e3 * refresh / _card * Scale * Scale;
             do _step++; while (_step < Steps.Length - 1 && Scale * Scale > pixels);
             // If it had only just gone up, that was too soon.
             _patience = _risen ? Math.Min(60, _patience * 2) : _patience;
             Settle(false);
         }
-        else if (_step > 0 && _calm > _patience && _card * Math.Pow(Steps[_step - 1] / Scale, 2) < 0.95e3 * refresh)
+        else if (_step > 0 && _calm > _patience && _card * Math.Pow(Steps[_step - 1] / Scale, 2) < 0.8e3 * refresh)
         {
             _step--;
             Settle(true);

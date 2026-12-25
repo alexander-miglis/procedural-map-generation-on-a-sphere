@@ -165,18 +165,19 @@ public sealed class GpuSkiaCanvas : SkiaCanvasBase
         return module == IntPtr.Zero ? IntPtr.Zero : GetProcAddress(module, name);
     }
 
+    private readonly ScreenBeat _beat = new();
     private IntPtr _drawn, _drawnBefore;
     private long _shown;
 
     /// <summary>
-    /// Draws one of a row of pictures, and returns when the desktop has taken it up: once for every time that the
-    /// screen is refreshed, and no more often than that.
+    /// Draws one of a row of pictures, and returns when the screen goes on to the next: once for every time that it
+    /// is refreshed, and no more often than that.
     /// </summary>
     public void DrawPaced()
     {
         Invalidate();
         Update();
-        if (DwmFlush() != 0)
+        if (!_beat.Wait(Handle) && DwmFlush() != 0)
         {
             // Nobody to follow, as over a remote connection.
             double left = 15 - System.Diagnostics.Stopwatch.GetElapsedTime(_shown).TotalMilliseconds;
@@ -332,7 +333,11 @@ public sealed class GpuSkiaCanvas : SkiaCanvasBase
 
     protected override void Dispose(bool disposing)
     {
-        if (disposing) ReleaseGpu();
+        if (disposing)
+        {
+            ReleaseGpu();
+            _beat.Dispose();
+        }
         base.Dispose(disposing);
     }
 

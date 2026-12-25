@@ -557,7 +557,7 @@ public sealed class KitRenderer : IDisposable
             }
             GenerateMipmaps();
             for (KitMaterial skin = WildlifeSkins.First; skin <= WildlifeSkins.Last; skin++) _tile[(int)skin] = WildlifeSkins.Metres(skin);
-            _skins = Task.Factory.StartNew(() =>
+            _skins = Core.Internal.Work.Aside(() =>
             {
                 var drawn = new (KitMaterial, byte[], byte[])[WildlifeSkins.Last - WildlifeSkins.First + 1];
                 for (int i = 0; i < drawn.Length; i++)
@@ -567,7 +567,7 @@ public sealed class KitRenderer : IDisposable
                     drawn[i] = (skin, albedo, normal);
                 }
                 return drawn;
-            }, CancellationToken.None, TaskCreationOptions.LongRunning, TaskScheduler.Default);
+            });
         }
         catch (Exception ex) when (ex is IOException or JsonException or KeyNotFoundException or InvalidOperationException)
         {

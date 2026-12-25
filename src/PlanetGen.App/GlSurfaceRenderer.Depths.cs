@@ -50,8 +50,7 @@ public sealed partial class GlSurfaceRenderer
         if (_look is not { } look || !ReferenceEquals(look.Planet, planet) || look.Key != key)
         {
             RenderOptions copy = options.Clone();
-            _look = look = (planet, key, Task.Factory.StartNew(() => new SurfaceQuery(planet, copy, copy.RiverThreshold),
-                                                               CancellationToken.None, TaskCreationOptions.LongRunning, TaskScheduler.Default));
+            _look = look = (planet, key, Core.Internal.Work.Aside(() => new SurfaceQuery(planet, copy, copy.RiverThreshold)));
         }
         return WaitForGround || look.Work.IsCompletedSuccessfully ? look.Work.Result : null;
     }

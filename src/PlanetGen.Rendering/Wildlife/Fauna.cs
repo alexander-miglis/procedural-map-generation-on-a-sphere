@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using PlanetGen.Rendering.Medieval;
 
 namespace PlanetGen.Rendering.Wildlife;
@@ -39,7 +40,13 @@ public static class Fauna
     };
 
     /// <summary>Metres covered in one cycle by a grown one. For a motion on the spot: 0.</summary>
-    public static float Stride(Species species, Motion motion) => species switch
+    public static float Stride(Species species, Motion motion) => Strides.GetOrAdd((species, motion), Paced);
+
+    /// <summary>It is asked for every animal in every frame, and to know it a whole bird has to be put together.</summary>
+    private static readonly ConcurrentDictionary<(Species, Motion), float> Strides = new();
+
+    private static float Paced((Species Species, Motion Motion) of) => Paced(of.Species, of.Motion);
+    private static float Paced(Species species, Motion motion) => species switch
     {
         <= Species.Capybara => Mammals.Stride(species, motion),
         <= Species.Butterfly => Birds.Stride(species, motion),

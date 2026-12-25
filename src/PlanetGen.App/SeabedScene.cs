@@ -67,7 +67,7 @@ public sealed class SeabedScene
             Volatile.Write(ref _shown, shown.ToArray());
         }
         if (wait) Run();
-        else _sowing = Task.Factory.StartNew(Run, CancellationToken.None, TaskCreationOptions.LongRunning, TaskScheduler.Default);
+        else _sowing = Core.Internal.Work.Aside(Run);
     }
 
     public void Queue(KitRenderer kit, double seconds, Vec3 eye, double range)

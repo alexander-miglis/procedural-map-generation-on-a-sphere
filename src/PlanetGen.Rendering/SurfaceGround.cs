@@ -118,7 +118,7 @@ public static class Inhabitants
                 _plan = plan = new Plan(planet, key);
                 CancellationToken stop = plan.Stop.Token;
                 // A thread of its own: those of the pool are needed for the work itself.
-                plan.Work = Task.Factory.StartNew(() => Settle(planet, copy, stop), stop, TaskCreationOptions.LongRunning, TaskScheduler.Default);
+                plan.Work = Core.Internal.Work.Aside(() => Settle(planet, copy, stop), stop);
                 plan.Work.ContinueWith(_ => { lock (Gate) if (_plan == plan) _plan = null; }, TaskContinuationOptions.NotOnRanToCompletion);
             }
         }

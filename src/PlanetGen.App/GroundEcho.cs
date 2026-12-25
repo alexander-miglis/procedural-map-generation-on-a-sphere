@@ -86,11 +86,14 @@ internal sealed class GroundEcho : IDisposable
         _gl.BindBuffer(BufferTargetARB.PixelPackBuffer, 0);
     }
 
-    /// <summary>The height at an offset from the anchor of the pyramid, as the shaders read it, or null when that is not known here.</summary>
-    public float? At(int level, double east, double north)
+    /// <summary>
+    /// The height at an offset from the anchor of the pyramid, as the shaders read it, or null when that is not known here.
+    /// Just after going up or down it is still that of another level, which is close enough for a few frames.
+    /// </summary>
+    public float? At(double east, double north)
     {
-        if (_known is not { } p || p.Level != level) return null;
-        double ext = HeightPyramid.ExtentOf(level);
+        if (_known is not { } p) return null;
+        double ext = HeightPyramid.ExtentOf(p.Level);
         double u = ((east - p.MiddleE) / (2 * ext) + 0.5) * HeightPyramid.Res - 0.5 - p.X, v = ((north - p.MiddleN) / (2 * ext) + 0.5) * HeightPyramid.Res - 0.5 - p.Y;
         int x = (int)Math.Floor(u), y = (int)Math.Floor(v);
         if (x < 0 || y < 0 || x >= Side - 1 || y >= Side - 1) return null;

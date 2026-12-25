@@ -1,3 +1,4 @@
+using System.Buffers;
 using PlanetGen.Core.Landscape;
 using PlanetGen.Core.Maths;
 
@@ -137,9 +138,13 @@ public sealed class Wilderness
     {
         public required LocalFrame Frame;
         public required double Half;
-        public readonly List<(Sown Item, float Height, double Order)> Items = new();
+        public required List<(Sown Item, float Height, double Order)> Items;
         public double Tallest;
     }
+
+    // Tiles are sown by the hundred while anybody walks: what is only needed while one is made stays with the thread.
+    [ThreadStatic] private static List<(Sown Item, float Height, double Order)>? _heap;
+    [ThreadStatic] private static Node[,]? _grid;
 
     public Tile Sow(int layer, long id)
     {
@@ -165,7 +170,7 @@ public sealed class Wilderness
         double octaves = Landforms.OctaveForCell(_surface.DetailFrequency, lenU / grid * 1.2) + 1;
         octaves = Math.Max(octaves, _surface.ShorelineOctaves);
         var noise = new WoodNoise(_surface, middle);
-        var nodes = new Node[grid + 1, grid + 1];
+        if (_grid is not { } nodes || nodes.GetLength(0) != grid + 1) _grid = nodes = new Node[grid + 1, grid + 1];
         double low = double.MaxValue, high = double.MinValue;
         for (int j = 0; j <= grid; j++)
         for (int i = 0; i <= grid; i++)
@@ -181,7 +186,10 @@ public sealed class Wilderness
             };
         }
 
-        var bed = new Bed { Frame = frame, Half = half };
+        var heap = _heap ?? [];
+        _heap = null;
+        heap.Clear();
+        var bed = new Bed { Frame = frame, Half = half, Items = heap };
         if (high > -3)
         {
             for (int j = 0; j <= grid; j++)
@@ -232,11 +240,20 @@ public sealed class Wilderness
             if (layer == 1) Vineyards(bed, near, Centre, Mine);
         }
 
-        var ordered = bed.Items.OrderBy(i => i.Order).ToArray();
+        // Those that go first when there are too many come last; equals stay in the order they were sown in.
+        int count = heap.Count;
+        (double Order, int Index)[] order = ArrayPool<(double, int)>.Shared.Rent(count);
+        for (int i = 0; i < count; i++) order[i] = (heap[i].Order, i);
+        order.AsSpan(0, count).Sort(static (a, b) => a.Order != b.Order ? a.Order.CompareTo(b.Order) : a.Index.CompareTo(b.Index));
+        var items = new Sown[count];
+        var heights = new float[count];
+        for (int i = 0; i < count; i++) (items[i], heights[i], _) = heap[order[i].Index];
+        ArrayPool<(double, int)>.Shared.Return(order);
+        _heap = heap;
         return new Tile
         {
             Layer = layer, Id = id, Origin = frame.Origin, X = frame.X, Y = frame.Y, Half = half,
-            Items = ordered.Select(i => i.Item).ToArray(), Heights = ordered.Select(i => i.Height).ToArray(),
+            Items = items, Heights = heights,
             Lowest = low, Highest = high, Tallest = bed.Tallest, Sure = Knows(frame.Origin, half)
         };
     }

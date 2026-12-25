@@ -12,7 +12,17 @@
     <ApplicationHighDpiMode>PerMonitorV2</ApplicationHighDpiMode>
     <!-- Raw GL interop: framebuffer readback and texture uploads use pointers. -->
     <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+    <!-- While towns and woods are being made in the background there is a lot to clear away, and the picture stands
+         still for as long as that takes. This way it is let pile up for longer, up to half a gigabyte, and several
+         processors clear it together: hardly ever instead of every few seconds. -->
+    <ServerGarbageCollection>true</ServerGarbageCollection>
+    <ConcurrentGarbageCollection>true</ConcurrentGarbageCollection>
   </PropertyGroup>
+
+  <ItemGroup>
+    <RuntimeHostConfigurationOption Include="System.GC.HeapCount" Value="8" />
+    <RuntimeHostConfigurationOption Include="System.GC.NoAffinitize" Value="true" />
+  </ItemGroup>
 
   <ItemGroup>
     <!-- See the note in PlanetGen.Rendering.csproj for why this is not on 4.x. -->
