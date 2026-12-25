@@ -26,9 +26,7 @@ dotnet run --project src/PlanetGen.App -c Release          # interactive app
 dotnet run --project src/PlanetGen.Cli -c Release -- --help # command line renderer
 ```
 
-Everything the app draws with is in the repo. The first build of `PlanetGen.App` still fetches an older
-set of scanned plants (61 MB) through `tools/fetch-assets.ps1`, which nothing draws any more: build with
-`-p:FetchAssets=false` to skip it. See [assets/README.md](assets/README.md).
+Everything the app draws with is in the repo. Where it comes from is in [assets/README.md](assets/README.md).
 
 Any of Visual Studio 2026, JetBrains Rider and VS Code will open this repo and build it; the
 shared configuration each one needs (`.editorconfig`, `.vsconfig`, `.run/`, `.vscode/`) is

@@ -25,12 +25,6 @@
 *.png       binary
 *.jpg       binary
 *.jpeg      binary
-*.glb       binary
-*.gltf      -text
 *.bin       binary
-# Wavefront models are ASCII, but leave them byte-for-byte alone rather than risk an
-# end-of-line rewrite inside a mesh.
-*.obj       -text
-*.mtl       -text
 *.dll       binary
 *.exe       binary
