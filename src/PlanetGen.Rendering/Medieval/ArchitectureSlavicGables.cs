@@ -104,7 +104,8 @@ public static partial class Architecture
         }
         else top.AddRange(SlavicCurve(SlavicArch.Keel, 2 * hw - 0.1f, rise + 0.9f, m.Pick(7, 4, 2)).Reverse());
 
-        float proud = m.Near ? 0.022f : 0.02f, mid = (proud - thick) / 2;
+        const float proud = 0.004f;
+        float mid = (proud - thick) / 2;
         bool tiled = c.Roof.Material == KitMaterial.RoofTile;
         KitMaterial cap = tiled ? KitMaterial.RoofTile : c.TrimWork;
         uint capTint = tiled ? Times(c.Roof.Tint, 0.92f) : c.Trim;
@@ -118,7 +119,6 @@ public static partial class Architecture
             float low = screen ? 0 : 0.06f, p = Math.Min(a.Y - 0.01f, Math.Max(screen ? 0 : -0.04f, Line(a.X) - low)), q = Math.Min(b.Y - 0.01f, Math.Max(screen ? 0 : -0.04f, Line(b.X) - low));
             m.Quad(coat.Wall, coat.Tint, f.At(a.X, p, proud), f.At(b.X, q, proud), f.At(b, proud), f.At(a, proud));
             m.Quad(coat.Wall, coat.Tint, f.At(b.X, q, -thick), f.At(a.X, p, -thick), f.At(a, -thick), f.At(b, -thick));
-            if (m.Near) m.Quad(coat.Wall, coat.Tint, f.At(a.X, p, 0), f.At(b.X, q, 0), f.At(b.X, q, proud), f.At(a.X, p, proud));
             if (m.Middle || kind == SlavicPeak.Keel) m.Quad(cap, capTint, f.At(a, proud), f.At(b, proud), f.At(b, -thick), f.At(a, -thick));
         }
         Riser(top[0].X, 0, top[0].Y);
@@ -142,7 +142,7 @@ public static partial class Architecture
         {
             foreach (Opening o in open)
                 if (MathF.Abs(o.X - x) < (o.W + w) / 2 + o.Frame + 0.12f && o.Y - o.Frame < y1) y0 = Math.Max(y0, o.Top + o.Frame + 0.22f);
-            if (y1 - y0 < w * 1.15f || m.Middle && (y1 - y0) * w < 0.35f) return;
+            if (y1 - y0 < w * 1.15f || m.Middle && (y1 - y0) * w < 0.45f) return;
             if (m.Near && y1 - y0 > w * 5.2f)
             {
                 float room = y1 - y0;

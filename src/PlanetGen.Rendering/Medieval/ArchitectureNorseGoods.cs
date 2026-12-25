@@ -246,7 +246,7 @@ public static partial class Architecture
         bool stone = work is KitMaterial.Ashlar or KitMaterial.Rubble or KitMaterial.Brick;
         if (m.Near || size > 0.3f) m.Block(stone ? work : KitMaterial.Ashlar, stone ? tint : Rgb(0.9f, 0.88f, 0.84f), x, y, z, size * 1.5f, 0.28f, size * 1.5f);
         else (y, h) = (y - 0.28f, h + 0.28f);
-        if (round) m.Lathe(work, tint, x, z, m.Pick(8, 5, 0), [new(size * 0.6f, y + 0.28f), new(size * 0.44f, y + h * 0.5f), new(size * 0.5f, y + h * 0.86f), new(size * 0.8f, y + h - 0.12f), new(size * 0.8f, y + h)]);
+        if (round) m.Lathe(work, tint, x, z, m.Pick(8, 5, 0), m.Middle ? [new(size * 0.55f, y + 0.28f), new(size * 0.46f, y + h * 0.86f), new(size * 0.8f, y + h)] : [new(size * 0.6f, y + 0.28f), new(size * 0.44f, y + h * 0.5f), new(size * 0.5f, y + h * 0.86f), new(size * 0.8f, y + h - 0.12f), new(size * 0.8f, y + h)]);
         else
         {
             m.Block(work, tint, x, y + 0.28f, z, size, h - 0.28f, size, Sides.Bottom | Sides.Top);

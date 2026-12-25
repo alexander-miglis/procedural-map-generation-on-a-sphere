@@ -230,7 +230,7 @@ public static partial class Architecture
             for (int i = 0; i < n; i++)
             {
                 float x = a + 0.12f + (b - a - 0.24f) * i / (n - 1);
-                m.Box(KitMaterial.Timber, post, new(x - 0.08f, Y - 0.2f, d - 0.02f), new(x + 0.08f, Y + 0.002f, Z1 - 0.05f), Sides.Top | Sides.Back, Vector3.UnitZ);
+                m.Box(KitMaterial.Timber, post, new(x - 0.08f, Y - 0.207f, d - 0.02f), new(x + 0.08f, Y + 0.002f, Z1 - 0.05f), Sides.Top | Sides.Back, Vector3.UnitZ);
             }
         }
 
@@ -272,7 +272,7 @@ public static partial class Architecture
                 if (row) foreach (int t in (ReadOnlySpan<int>)[-1, 1]) m.Slab(f, SlavicPaintwork, Look.Paint, t * (half - 0.12f) - 0.115f, t * (half - 0.12f) + 0.115f, 0.01f, h - 0.006f, 0.05f, default, -0.11f);
                 // They lie on a beam, for they are round below.
                 if (m.Middle && row && f.Origin.Y > 0.5f) m.Quad(KitMaterial.Timber, c.Tint, f.At(-half, 0), f.At(half, 0), f.At(half, 0, -0.013f), f.At(-half, 0, -0.013f), f.Right);
-                if (m.Near && f.Origin.Y > 0.5f) m.Slab(f, SlavicPaintwork, Look.Accent, 0.012f - half, half - 0.012f, -0.05f, 0.10f, 0.02f, f.Right, -0.14f);
+                if (m.Near && f.Origin.Y > 0.5f) m.Slab(f, SlavicPaintwork, Look.Accent, 0.012f - half, half - 0.012f, -0.05f - s % 2 * 0.004f, 0.10f + s % 2 * 0.004f, 0.02f, f.Right, -0.14f);
                 return;
             }
             if (c.Stuff == NorseStuff.Logs && m.Near && s != 2)
@@ -389,10 +389,10 @@ public static partial class Architecture
                 Facade f = Side(s, Y);
                 NorseCoat g = Blind(s) ? gable.Plain : gable;
                 // Boards over logs stand where the logs meet.
-                if (_logs && gable.Stuff == NorseStuff.Boards)
+                if (_logs && gable.Stuff == NorseStuff.Boards && !Blind(s))
                 {
                     f = new(f.At(0, 0, -0.09f), f.Right);
-                    if (m.Middle) m.Quad(g.Material, g.Tint, f.At(-half, 0, 0.09f), f.At(half, 0, 0.09f), f.At(half, 0), f.At(-half, 0), f.Right);
+                    if (m.Middle) m.Both(g.Material, g.Tint, f.At(-half, 0, 0.09f), f.At(half, 0, 0.09f), f.At(half, 0), f.At(-half, 0));
                 }
                 List<Opening> open = Blind(s) && Y < Clear || holes == null ? [] : [.. holes(s)];
                 if (m.Far) { if (open.Count > 0) m.Wall(f, NorseNothing, open, g.Material, g.Tint, false); continue; }

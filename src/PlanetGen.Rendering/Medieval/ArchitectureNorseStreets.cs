@@ -465,6 +465,26 @@ public static partial class Architecture
         return m.Mesh;
     }
 
+    /// <summary>The wall of arches that carries a house over a covered walk between two depths, open at both ends of the walk.</summary>
+    private static void NorseArches(Mason m, float hw, float z0, float z1, float h, int bays, KitMaterial wall, uint wash, Head head, KitMaterial frame, uint frameTint)
+    {
+        const float thick = 0.45f;
+        Opening arch = new(0, 0, 2 * hw / bays - 0.8f, h - 0.65f, head, Fill.Open) { FrameMaterial = frame, FrameTint = frameTint, Frame = m.Middle ? 0 : 0.2f, Depth = thick };
+        var f = new Facade(new(0, 0, z1), Vector3.UnitX);
+        m.Wall(f, 2 * hw, h, m.Far ? [new Opening(0, 0, 6.6f, 2.3f, Head.Flat, Fill.Dark) { Landmark = true }] : Row(bays, 2 * hw, arch), wall, wash, false);
+        if (m.Far)
+        {
+            foreach (int s in (ReadOnlySpan<int>)[1, 3]) m.Wall(Facade.Around(s, -hw, hw, z0, z1), z1 - z0, h, [], wall, wash, false);
+            return;
+        }
+        m.Wall(new Facade(new(0, 0, z1 - thick), -Vector3.UnitX), 2 * hw, h, Row(bays, 2 * hw, arch with { Frame = 0, Depth = 0 }), wall, Times(wash, 0.8f), false);
+        foreach (int s in (ReadOnlySpan<int>)[-1, 1])
+        {
+            m.Box(wall, wash, new(s > 0 ? hw - 0.35f : -hw + 0.004f, h - 0.55f, z0), new(s > 0 ? hw - 0.004f : -hw + 0.35f, h, z1 - thick), Sides.Front | Sides.Back | Sides.Top);
+            m.Wall(Facade.Around(s > 0 ? 1 : 3, -hw, hw, z1 - thick, z1), thick, h, [], wall, wash, false);
+        }
+    }
+
     /// <summary>
     /// A house whose upper floors reach out over a walk along the street, on squared posts, on carved ones, on pillars of
     /// stone, or on arches; the shops are at the back of it.
@@ -488,19 +508,8 @@ public static partial class Architecture
         NorseSoffit(m, -hw, hw, z1 - deep - 0.02f, z1, ground + 0.004f, c.Look.Post);
         if (walk == 3)
         {
-            // Arches cut in a wall, and one more at each end of the walk.
-            const float thick = 0.45f;
-            uint wash = seed % 8 < 4 ? c.Look.Stone : Rgb(0.98f, 0.95f, 0.88f);
-            KitMaterial wall = seed % 8 < 4 ? KitMaterial.Rubble : KitMaterial.Plaster;
-            Opening arch = new(0, 0, 1.85f, 2.45f, Head.Round, Fill.Open) { FrameMaterial = KitMaterial.Ashlar, FrameTint = c.Look.Dressed, Frame = m.Middle ? 0 : 0.2f, Depth = thick };
-            var f = new Facade(new(0, 0, z1), Vector3.UnitX);
-            m.Wall(f, 2 * hw, ground, m.Far ? [new Opening(0, 0, 6.6f, 2.3f, Head.Flat, Fill.Dark) { Landmark = true }] : Row(bays, 2 * hw, arch), wall, wash, false);
-            if (!m.Far) m.Wall(new Facade(new(0, 0, z1 - thick), -Vector3.UnitX), 2 * hw, ground, Row(bays, 2 * hw, arch with { Frame = 0, Depth = 0 }), wall, Times(wash, 0.8f), false);
-            if (m.Far) foreach (int s in (ReadOnlySpan<int>)[1, 3]) m.Wall(Facade.Around(s, -hw, hw, z1 - deep, z1), deep, ground, [], wall, wash, false);
-            else foreach (int s in (ReadOnlySpan<int>)[-1, 1]) {
-                m.Box(wall, wash, new(s > 0 ? hw - 0.35f : -hw + 0.004f, ground - 0.55f, z1 - deep), new(s > 0 ? hw - 0.004f : -hw + 0.35f, ground, z1 - thick), Sides.Front | Sides.Back | Sides.Top);
-                m.Wall(Facade.Around(s > 0 ? 1 : 3, -hw, hw, z1 - thick, z1), thick, ground, [], wall, wash, false);
-            }
+            bool rough = seed % 8 < 4;
+            NorseArches(m, hw, z1 - deep, z1, ground, bays, rough ? KitMaterial.Rubble : KitMaterial.Plaster, rough ? c.Look.Stone : Rgb(0.98f, 0.95f, 0.88f), Head.Round, KitMaterial.Ashlar, c.Look.Dressed);
         }
         else
         {
