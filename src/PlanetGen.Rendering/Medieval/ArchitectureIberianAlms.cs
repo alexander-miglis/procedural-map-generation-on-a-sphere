@@ -25,8 +25,8 @@ public static partial class Architecture
         new(3, C.Gold, C.Gold, 0, S.None, 0),
         new(1, C.Ochre, C.White, 2, S.Posts, 0),
         new(3, C.Toledo, C.Toledo, 1, S.None, 2),
-        new(1, C.White, C.White, 0, S.Moorish, 1),
-        new(0, C.Rose, C.White, 3, S.None, 2),
+        new(1, C.White, C.White, 0, S.Moorish, 0),
+        new(0, C.Rose, C.White, 3, S.None, 1),
         new(2, C.Rubble, C.Gold, 0, S.None, 0),
         new(1, C.Rubble, C.Rubble, 0, S.Columns, 2)
     ];

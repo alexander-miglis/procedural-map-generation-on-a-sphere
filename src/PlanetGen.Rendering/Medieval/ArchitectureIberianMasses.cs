@@ -41,9 +41,9 @@ public static partial class Architecture
     private readonly record struct IberianCover(KitMaterial Pan, uint Under, KitMaterial Pipe, uint Over)
     {
         /// <summary>For what is small and has no pipes: a hood, a chimney.</summary>
-        public uint Clay => Pan == KitMaterial.RoofTile ? Under : Pan == KitMaterial.Slate ? Rgb(0.62f, 0.60f, 0.52f) : Rgb(1, 0.98f, 0.86f);
+        public uint Clay => Pan == KitMaterial.RoofTile ? Under : Pan == KitMaterial.Thatch ? Rgb(0.80f, 0.74f, 0.70f) : Pan == KitMaterial.Slate ? Rgb(0.62f, 0.60f, 0.52f) : Rgb(1, 0.98f, 0.86f);
 
-        /// <param name="sort">0 the red of the place, 1 old and brown, 2 bleached like straw, 3 grown over with lichen, 4 glazed green, for the rich.</param>
+        /// <param name="sort">0 the red of the place, 1 old and brown, 2 bleached like straw, 3 grown over with lichen, 4 glazed green, for the rich, 5 no tiles but thatch.</param>
         public static IberianCover Of(int sort, Rng rng)
         {
             uint clay = IberianClay(rng);
@@ -58,6 +58,7 @@ public static partial class Architecture
             };
             return sort switch
             {
+                5 => new(KitMaterial.Thatch, Times(Rgb(0.95f, 0.88f, 0.72f), worn), KitMaterial.Thatch, Times(Rgb(0.80f, 0.72f, 0.56f), worn)),
                 2 => new(KitMaterial.Plaster, Times(tint, 0.84f), KitMaterial.Plaster, tint),
                 4 => new(KitMaterial.Slate, Mix(tint, Rgb(0.5f, 1, 0.6f), 0.5f), KitMaterial.Plaster, tint),
                 _ => new(KitMaterial.RoofTile, tint, KitMaterial.RoofTile, tint)
@@ -86,13 +87,14 @@ public static partial class Architecture
     {
         IberianPitch p = r;
         IberianCover cover = c;
-        bool fore = r.Front - r.Ridge > 0.05f, aft = r.Ridge - r.Back > 0.05f;
+        bool fore = r.Front - r.Ridge > 0.05f, straw = c.Pan == KitMaterial.Thatch, aft = r.Ridge - r.Back > 0.05f;
         // Where there is one slope the ridge lies on a wall and cannot sink. It stands a little out of it.
         float sag = fore && aft ? r.Sag : 0, crest = r.Ridge + (m.Far ? 0 : !aft ? -0.012f : !fore ? 0.012f : 0);
         int n = sag > 0.01f ? m.Pick(4, 2, 1) : 1;
-        float thick = m.Far ? 0 : 0.12f, seat = m.Far ? 0 : 0.01f, v0 = m.Far ? 0 : r.Verge0, v1 = m.Far ? 0 : r.Verge1;
+        float thick = m.Far ? 0 : straw ? 0.3f : 0.12f, seat = m.Far ? 0 : 0.01f, v0 = m.Far ? 0 : r.Verge0, v1 = m.Far ? 0 : r.Verge1;
         float s1 = fore ? (r.Top - r.Low1) / (r.Front - r.Ridge) : 0, s0 = aft ? (r.Top - r.Low0) / (r.Ridge - r.Back) : 0;
-        uint dim = Times(cover.Clay, 0.6f), board = Rgb(0.62f, 0.56f, 0.5f);
+        KitMaterial edge = straw ? KitMaterial.Thatch : KitMaterial.RoofTile;
+        uint dim = straw ? cover.Over : Times(cover.Clay, 0.6f), board = Rgb(0.62f, 0.56f, 0.5f);
         float X(int i) => p.X0 - v0 + (p.X1 + v1 - p.X0 + v0) * i / n;
         float Drop(int i) { float t = 2f * i / n - 1; return sag * (1 - t * t); }
         Vector3 F(int i, float up) => new(X(i), p.Low1 - p.Eave1 * s1 - Drop(i) * 0.3f - seat + up, p.Front + p.Eave1);
@@ -111,12 +113,12 @@ public static partial class Architecture
             }
             m.Quad(KitMaterial.Planks, board, R(i, 0), R(j, 0), foot(j, 0), foot(i, 0), grain);
             m.Quad(cover.Pan == KitMaterial.Slate ? KitMaterial.Timber : cover.Pan, cover.Pan == KitMaterial.Plaster ? Times(cover.Under, 0.6f) : dim, foot(i, 0), foot(j, 0), b, a);
-            IberianPipes(m, a, b, e, d, cover.Over, p.Pitch, cover.Pipe);
+            if (!straw) IberianPipes(m, a, b, e, d, cover.Over, p.Pitch, cover.Pipe);
         }
         void End(Func<int, float, Vector3> foot, int i, bool ridgeFirst)
         {
-            if (ridgeFirst) m.Quad(KitMaterial.RoofTile, dim, R(i, 0), foot(i, 0), foot(i, thick), R(i, thick));
-            else m.Quad(KitMaterial.RoofTile, dim, foot(i, 0), R(i, 0), R(i, thick), foot(i, thick));
+            if (ridgeFirst) m.Quad(edge, dim, R(i, 0), foot(i, 0), foot(i, thick), R(i, thick));
+            else m.Quad(edge, dim, foot(i, 0), R(i, 0), R(i, thick), foot(i, thick));
         }
         for (int i = 0; i < n; i++)
         {
@@ -124,12 +126,12 @@ public static partial class Architecture
             if (aft) Slope(B, i + 1, i, p.Back, p.Low0);
             if (m.Far) continue;
             // Where there is one slope its upper edge shows.
-            if (!aft) m.Quad(KitMaterial.RoofTile, dim, R(i + 1, 0), R(i, 0), R(i, thick), R(i + 1, thick));
-            if (!fore) m.Quad(KitMaterial.RoofTile, dim, R(i, 0), R(i + 1, 0), R(i + 1, thick), R(i, thick));
+            if (!aft) m.Quad(edge, dim, R(i + 1, 0), R(i, 0), R(i, thick), R(i + 1, thick));
+            if (!fore) m.Quad(edge, dim, R(i, 0), R(i + 1, 0), R(i + 1, thick), R(i, thick));
             // Coarse pipes are open at their upper end, and somebody may look at them from there.
-            if (m.Middle && !(fore && aft) && cover.Pipe != KitMaterial.RoofTile) m.Both(cover.Pipe, cover.Over, R(i, thick), R(i + 1, thick), R(i + 1, thick + 0.12f), R(i, thick + 0.12f));
+            if (m.Middle && !(fore && aft) && cover.Pipe != KitMaterial.RoofTile && !straw) m.Both(cover.Pipe, cover.Over, R(i, thick), R(i + 1, thick), R(i + 1, thick + 0.12f), R(i, thick + 0.12f));
             Vector3 lift = new(0, 0.03f, 0), inset = new(i == 0 ? 0.02f : 0, 0, 0), outset = new(i == n - 1 ? 0.02f : 0, 0, 0);
-            if (m.Near) m.Beam(cover.Pipe, Times(cover.Over, 0.85f), R(i, thick) + lift + inset, R(i + 1, thick) + lift - outset, 0.26f, 0.17f);
+            if (m.Near) m.Beam(cover.Pipe, Times(cover.Over, 0.85f), R(i, thick) + lift + inset, R(i + 1, thick) + lift - outset, straw ? 0.5f : 0.26f, straw ? 0.24f : 0.17f);
         }
         if (m.Far) return;
         if (fore) { End(F, 0, true); End(F, n, false); }
@@ -289,12 +291,11 @@ public static partial class Architecture
                     if (h < 0.6f) continue;
                     Facade g = new(f.At(0, y), f.Right);
                     if (!party) Framing(m, g, 2 * half - (side == 2 ? 0.16f : 0), h, openings.Where(o => o.Y >= y - 0.02f && o.Y < y + h).Select(o => o with { Y = o.Y - y }).ToList(), Math.Max(2, (int)MathF.Round(half / (b.Wide > 8 ? 0.95f : 0.75f))), (side + (int)(b.X1 * 7)) % 3 == 0 && b.Wide < 8 ? 2 : 0, skin.Studs, true, side % 2 != 0 || side == 2 && b.Wide > 8);
-                    if (!party && m.Near && side % 2 != 0)
+                    // From before and behind one looks along the wall, between it and its last post.
+                    if (!party && side % 2 != 0) foreach (int s in (ReadOnlySpan<int>)[-1, 1])
                     {
-                        // From behind one looks along the wall, between it and its last post.
-                        float e = side == 1 ? half : -half;
-                        Vector3 a0 = g.At(e, 0), a1 = g.At(e, 0, 0.041f), up1 = new(0, h, 0);
-                        if (side == 3) m.Quad(KitMaterial.Timber, skin.Studs, a0, a1, a1 + up1, a0 + up1); else m.Quad(KitMaterial.Timber, skin.Studs, a1, a0, a0 + up1, a1 + up1);
+                        Vector3 a0 = g.At(s * half, 0), a1 = g.At(s * half, 0, 0.041f), up1 = new(0, h, 0);
+                        m.Both(KitMaterial.Timber, skin.Studs, a0, a1, a1 + up1, a0 + up1);
                     }
                     if (!party && m.Near && side == 2 && b.Wide > 8)
                         foreach (int s in (ReadOnlySpan<int>)[-1, 1])
@@ -371,14 +372,14 @@ public static partial class Architecture
         {
             case IberianCap.Eaves:
                 IberianTiled(m, new(b.X0, b.X1, b.Z0, z1, zc + (z1 - b.Z0) / 2 * b.Off, b.High - b.Drop, b.High, peak) { Eave0 = b.Eave, Eave1 = b.Eave, Verge0 = b.Verge, Verge1 = b.Verge, Sag = b.Sag }, b.Cover);
-                IberianRafters(m, b.Front(b.High), -b.Wide / 2, b.Wide / 2, b.High - 0.1f, b.Eave, b.Oak, 0.62f);
+                IberianRafters(m, b.Front(b.High), -b.Wide / 2, b.Wide / 2, b.High - 0.1f, Math.Min(b.Eave, 0.5f), b.Oak, 0.62f);
                 break;
             case IberianCap.Fore:
                 IberianTiled(m, new(b.X0, b.X1, b.Z0, z1, z1, b.High, peak, peak) { Eave0 = b.Eave, Verge0 = b.Verge, Verge1 = b.Verge, Sag = b.Sag }, b.Cover);
                 break;
             case IberianCap.Shed:
                 IberianTiled(m, new(b.X0, b.X1, b.Z0, z1, b.Z0, peak, b.High, peak) { Eave1 = b.Eave, Verge0 = b.Verge, Verge1 = b.Verge, Sag = b.Sag }, b.Cover);
-                IberianRafters(m, b.Front(b.High), -b.Wide / 2, b.Wide / 2, b.High - 0.1f, b.Eave, b.Oak, 0.62f);
+                IberianRafters(m, b.Front(b.High), -b.Wide / 2, b.Wide / 2, b.High - 0.1f, Math.Min(b.Eave, 0.5f), b.Oak, 0.62f);
                 break;
             case IberianCap.Gable or IberianCap.Left or IberianCap.Right:
                 // Turned a quarter, so that what was left is now the front.

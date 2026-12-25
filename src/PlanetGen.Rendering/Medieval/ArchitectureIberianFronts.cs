@@ -121,7 +121,7 @@ public static partial class Architecture
                 if (awning == 1) IberianAwning(m, f, x - w / 2 - 0.25f, x + w / 2 + 0.25f, over, dye);
                 else if (awning == 2) Pentice2(f, x - w / 2 - 0.25f, x + w / 2 + 0.25f, over + 0.15f);
             });
-            void Pentice2(Facade f, float x0, float x1, float y) => IberianLean(m, f, x0, x1, y + 0.05f, y - 0.24f, 0.7f, body.Cover.Clay, 0.4f);
+            void Pentice2(Facade f, float x0, float x1, float y) => IberianLean(m, new(f.At(0, 0, -0.004f), f.Right), x0, x1, y + 0.05f, y - 0.24f, 0.7f, body.Cover.Clay, 0.4f);
         }
 
         /// <summary>The closed wooden box behind whose lattice one sees the street and is not seen.</summary>
