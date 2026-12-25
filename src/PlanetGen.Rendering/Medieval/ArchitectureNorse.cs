@@ -42,6 +42,9 @@ public static partial class Architecture
         new(Structure.ArcadeHouse, (s, _, l) => NorseArcadeHouse(s, l), 3600, 700, 110),
         new(Structure.Tenement, (s, _, l) => NorseTenement(s, l), 3600, 700, 110),
         new(Structure.CourtyardHouse, (s, _, l) => NorseCourtyardHouse(s, l), 7000, 1500, 260),
+        new(Structure.Bakery, (s, _, l) => NorseBakery(s, l), 3600, 700, 110),
+        new(Structure.Workshop, (s, _, l) => NorseWorkshop(s, l), 3600, 700, 110),
+        new(Structure.Brewery, (s, _, l) => NorseBrewery(s, l), 4200, 900, 160),
     ];
 
     // ---- What it is painted with ------------------------------------------------------------------

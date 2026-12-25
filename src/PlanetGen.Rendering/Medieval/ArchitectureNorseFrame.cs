@@ -259,7 +259,7 @@ public static partial class Architecture
             if (c.Stuff == NorseStuff.Logs && m.Near && s != 2)
             {
                 NorseFace(m, NorseWall.Logs, f, shape, open, c.Tint, s % 2 == 1);
-                foreach (int t in (ReadOnlySpan<int>)[-1, 1]) m.Slab(f, KitMaterial.Timber, c.Post, t * (half - 0.104f) - 0.11f, t * (half - 0.104f) + 0.11f, 0, h, 0.13f, Vector3.UnitY, -0.02f);
+                foreach (int t in (ReadOnlySpan<int>)[-1, 1]) m.Slab(f, KitMaterial.Timber, c.Post, t * (half - 0.104f) - 0.11f, t * (half - 0.104f) + 0.11f, 0, h - 0.01f, 0.13f, Vector3.UnitY, -0.02f);
                 return;
             }
             if (s != 2) NorseSurround(m, f, open, f.Origin.Y < (front ? 6 : 3.4f) && (front || Blank == Sides.None));
@@ -351,7 +351,7 @@ public static partial class Architecture
                 List<Opening> open = Blind(s) && Y < Clear || holes == null ? [] : [.. holes(s)];
                 if (m.Far) { if (open.Count > 0) m.Wall(f, NorseNothing, open, g.Material, g.Tint, false); continue; }
                 float at = sign * lean, h = rise * (1 - t);
-                Vector2[] shape = t <= 0 ? [new(-half, 0), new(half, 0), new(at, rise)] : [new(-half, 0), new(half, 0), new(half * t, h), new(-half * t, h)];
+                Vector2[] shape = t <= 0 ? [new(-half, 0), new(half, 0), new(at, rise)] : [new(-half, 0), new(half, 0), new(half * t + at * (1 - t), h), new(at * (1 - t) - half * t, h)];
                 NorseSurround(m, f, open);
                 m.Wall(f, shape, open, g.Material, g.Tint, false);
                 if (g.Timbered && t <= 0) GableFraming(m, f, 2 * half, 0, rise, g.Post);
@@ -377,6 +377,8 @@ public static partial class Architecture
         public void Dormer(float x, float set, float w, float h, float rise, NorseCoat c, NorseCover cover, IReadOnlyList<Opening> open, bool shed = false, float verge = 0.2f)
         {
             float z = Z1 - set, foot = Y + set * Slope + _lift - (set > 0 ? 0.14f : _lift), hw = w / 2, back = (Y + set * Slope + _lift - foot + h) / Slope;
+            // It must not look over the ridge, for it has no back.
+            rise = Math.Min(rise, Ridge - 0.25f - foot - h);
             float deep = (h + (shed ? 0 : rise)) / Slope + 0.1f;
             var f = new Facade(new(x, foot, z), Vector3.UnitX);
             if (m.Far) { m.Wall(f, NorseNothing, open, c.Material, c.Tint, false); if (w < 2.4f) return; }

@@ -69,10 +69,15 @@ public static partial class Architecture
         if (m.Far) return;
         using var _ = m.Within((lying ? Matrix4x4.CreateRotationX(MathF.PI / 2) * Matrix4x4.CreateTranslation(0, r, -h / 2) : Matrix4x4.Identity) * Matrix4x4.CreateTranslation(x, y, z));
         float end = r * 0.82f;
-        if (m.Middle) { m.Lathe(KitMaterial.Planks, wood, 0, 0, 5, [new(end, 0), new(r, h / 2), new(end, h), new(0.01f, h)]); return; }
+        if (m.Middle) { m.Lathe(KitMaterial.Planks, wood, 0, 0, 5, lying ? [new(0.01f, 0), new(r * 0.9f, 0), new(r * 0.9f, h), new(0.01f, h)] : [new(end, 0), new(r, h / 2), new(end, h), new(0.01f, h)]); return; }
         if (lying) m.Lathe(KitMaterial.Planks, Times(wood, 0.8f), 0, 0, 8, [new(0.01f, 0.03f), new(end, 0)]);
         m.Lathe(KitMaterial.Planks, wood, 0, 0, 8, [new(end, 0), new(r, h * 0.5f), new(end, h), new(end - 0.03f, h - 0.03f), new(0.01f, h - 0.03f)]);
-        foreach (float t in (ReadOnlySpan<float>)[0.2f, 0.8f]) m.Lathe(KitMaterial.Iron, Wrought, 0, 0, 8, [new(end + (r - end) * 0.42f, h * t - 0.035f), new(end + (r - end) * 0.46f + 0.012f, h * t + 0.035f)]);
+        foreach (float t in (ReadOnlySpan<float>)[0.2f, 0.8f])
+        {
+            // Close about the staves, or one sees through between.
+            Vector2 At(float y) => new(end + (r - end) * (1 - MathF.Abs(1 - 2 * y / h)) + 0.005f, y);
+            m.Lathe(KitMaterial.Iron, Wrought, 0, 0, 8, [At(h * t - 0.035f), At(h * t + 0.035f)]);
+        }
     }
 
     private static void NorseSack(Mason m, float x, float y, float z, float r, uint cloth)
@@ -91,7 +96,7 @@ public static partial class Architecture
         for (int i = 0; i < across; i++)
             for (int j = 0; j < up; j++)
             {
-                float r = 0.11f + (float)m.Trim.Range(0, 0.03), cx = x0 + (x1 - x0) * (i + 0.5f + j % 2 * 0.4f) / (across + 0.4f), cy = y + h * (j + 0.5f) / up, cz = z + deep + (float)m.Trim.Range(-0.02, 0.05);
+                float r = 0.11f + (float)m.Trim.Range(0, 0.03), cx = x0 + (x1 - x0) * (i + 0.5f + j % 2 * 0.4f) / (across + 0.4f), cy = y + (h - 0.12f) * (j + 0.5f) / up, cz = z + deep - 0.04f + (float)m.Trim.Range(0, 0.025);
                 uint tint = Times(Rgb(1, 0.90f, 0.74f), (float)m.Trim.Range(0.75, 1));
                 m.Poly(KitMaterial.Timber, tint, [new(cx - r, cy - r, cz), new(cx + r, cy - r * 0.8f, cz), new(cx + r * 0.8f, cy + r, cz), new(cx - r * 0.6f, cy + r, cz)]);
             }
@@ -105,7 +110,7 @@ public static partial class Architecture
         Vector3 out_ = Vector3.Normalize(Vector3.Cross(b - a, Vector3.UnitY)) * 0.05f;
         if (m.Near) for (int i = 0; i < 4; i++) m.Beam(KitMaterial.Rope, White, At(i / 4f), At((i + 1) / 4f), 0.025f, 0.025f, false);
         ReadOnlySpan<uint> dyes = [Rgb(1, 0.97f, 0.9f), Rgb(0.80f, 0.30f, 0.24f), Rgb(0.95f, 0.92f, 0.84f), Rgb(0.36f, 0.46f, 0.66f), Rgb(0.90f, 0.76f, 0.42f), Rgb(0.85f, 0.82f, 0.76f), Rgb(0.45f, 0.55f, 0.36f)];
-        int n = Math.Max(2, (int)(Vector3.Distance(a, b) / 0.75f));
+        int n = Math.Max(2, (int)(Vector3.Distance(a, b) / (m.Near ? 0.75f : 1.1f)));
         for (int i = 0; i < n; i++)
         {
             float t0 = (i + 0.14f) / n, t1 = (i + 0.86f) / n, long_ = drop * (0.55f + (seed * 7 + i * 5) % 6 * 0.09f);
@@ -153,11 +158,11 @@ public static partial class Architecture
         if (!solid) NorseSkin(m, KitMaterial.Planks, Times(wood, 0.6f), -Vector3.UnitY, [new(x0 + way * 0.3f, y0, z0), new(x1, y1 - 0.3f, z0), new(x1, y1 - 0.3f, z1), new(x0 + way * 0.3f, y0, z1)], Vector3.UnitZ);
         if (!solid) NorseSkin(m, KitMaterial.Planks, Times(wood, 0.6f), new(way, 0, 0), [new(x1, y1 - 0.3f, z0), new(x1, y1 - 0.3f, z1), new(x1, y1, z1), new(x1, y1, z0)]);
         if (rail == 0 || !m.Near) return;
-        m.Beam(KitMaterial.Timber, rail, new(x0, y0 + 1.05f, z1 - 0.04f), new(x1, y1 + 0.98f, z1 - 0.04f), 0.08f, 0.09f);
+        m.Beam(KitMaterial.Timber, rail, new(x0, y0 + 1.05f, z1 - 0.055f), new(x1, y1 + 0.98f, z1 - 0.055f), 0.08f, 0.09f);
         for (int i = 0; i <= 3; i++)
         {
             float t = i / 3f, x = x0 + (x1 - x0) * (0.05f + 0.9f * t), y = y0 + high * (0.05f + 0.9f * t);
-            m.Beam(KitMaterial.Timber, rail, new(x, y, z1 - 0.04f), new(x, y + 1.0f, z1 - 0.04f), 0.07f, 0.07f, false);
+            m.Beam(KitMaterial.Timber, rail, new(x, y, z1 - 0.055f), new(x, y + 1.0f, z1 - 0.055f), 0.07f, 0.07f, false);
         }
     }
 
@@ -239,7 +244,8 @@ public static partial class Architecture
     {
         if (m.Far) { m.Block(work, tint, x, y, z, size, h + 0.23f, size, Sides.Bottom | Sides.Top); return; }
         bool stone = work is KitMaterial.Ashlar or KitMaterial.Rubble or KitMaterial.Brick;
-        m.Block(stone ? work : KitMaterial.Ashlar, stone ? tint : Rgb(0.9f, 0.88f, 0.84f), x, y, z, size * 1.5f, 0.28f, size * 1.5f);
+        if (m.Near || size > 0.3f) m.Block(stone ? work : KitMaterial.Ashlar, stone ? tint : Rgb(0.9f, 0.88f, 0.84f), x, y, z, size * 1.5f, 0.28f, size * 1.5f);
+        else (y, h) = (y - 0.28f, h + 0.28f);
         if (round) m.Lathe(work, tint, x, z, m.Pick(8, 5, 0), [new(size * 0.6f, y + 0.28f), new(size * 0.44f, y + h * 0.5f), new(size * 0.5f, y + h * 0.86f), new(size * 0.8f, y + h - 0.12f), new(size * 0.8f, y + h)]);
         else
         {
@@ -323,12 +329,13 @@ public static partial class Architecture
     {
         if (m.Far) return;
         const float half = 0.3f, wall = 0.07f, high = 0.55f;
+        float level = m.Near ? high - 0.1f : high - 0.004f;
         m.Box(KitMaterial.Timber, wood, new(x0, 0, z - half), new(x1, high, z + half), Sides.Bottom | Sides.Top, Vector3.UnitX);
-        m.Quad(KitMaterial.Plaster, fill, new(x0, high - 0.1f, z + half), new(x1, high - 0.1f, z + half), new(x1, high - 0.1f, z - half), new(x0, high - 0.1f, z - half));
+        m.Quad(KitMaterial.Plaster, fill, new(x0, level, z + half), new(x1, level, z + half), new(x1, level, z - half), new(x0, level, z - half));
         if (!m.Near) return;
         foreach (int s in (ReadOnlySpan<int>)[-1, 1])
         {
-            m.Box(KitMaterial.Timber, wood, new(x0, high - 0.14f, z + (s > 0 ? half - wall : -half - 0.004f)), new(x1, high, z + (s > 0 ? half + 0.004f : wall - half)), Sides.Bottom, Vector3.UnitX);
+            m.Box(KitMaterial.Timber, wood, new(x0 - 0.003f, high - 0.14f, z + (s > 0 ? half - wall : -half - 0.004f)), new(x1 + 0.003f, high, z + (s > 0 ? half + 0.004f : wall - half)), Sides.Bottom, Vector3.UnitX);
             float x = s > 0 ? x1 : x0;
             m.Box(KitMaterial.Timber, wood, new(x - (s > 0 ? 0.1f : 0.004f), high - 0.14f, z - half + wall), new(x + (s > 0 ? 0.004f : 0.1f), high - 0.005f, z + half - wall), Sides.Bottom, Vector3.UnitZ);
         }

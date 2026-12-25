@@ -69,11 +69,11 @@ public static partial class Architecture
                     for (int j = 0; j < 3; j++)
                     {
                         float y = 0.45f + j * 0.62f, z = z0 + 0.6f;
-                        m.Box(KitMaterial.Planks, wood, new(x - 0.75f, y - 0.05f, z - 0.2f), new(x + 0.75f, y, z + 0.25f), Sides.Back, Vector3.UnitX);
-                        for (int i = 0; i < (m.Near ? 4 : 2); i++) Pot(x - 0.55f + i * (m.Near ? 0.37f : 0.9f), y, z, 0.13f + (i + j + seed) % 3 * 0.02f, (i + j) % 3 == 0 ? Rgb(0.44f, 0.52f, 0.34f) : Rgb(0.76f, 0.44f, 0.28f));
+                        m.Box(KitMaterial.Planks, wood, new(x - 0.75f, y - 0.05f, z - 0.2f), new(x + 0.75f, y, z + 0.25f), m.Near ? Sides.None : Sides.Back, Vector3.UnitX);
+                        for (int i = 0; i < (m.Near ? 4 : 1); i++) Pot(x - 0.55f + i * 0.37f, y, z, 0.13f + (i + j + seed) % 3 * 0.02f, (i + j) % 3 == 0 ? Rgb(0.44f, 0.52f, 0.34f) : Rgb(0.76f, 0.44f, 0.28f));
                     }
                 }
-                for (int i = 0; i < 3; i++) Pot(x0 + 0.5f + i * 0.5f, 0, z1 + 0.1f + i % 2 * 0.15f, 0.22f - i * 0.03f, i == 1 ? Rgb(0.42f, 0.50f, 0.32f) : Rgb(0.74f, 0.42f, 0.27f));
+                for (int i = 0; i < m.Pick(3, 2, 0); i++) Pot(x0 + 0.5f + i * 0.5f, 0, z1 + 0.1f + i % 2 * 0.15f, 0.22f - i * 0.03f, i == 1 ? Rgb(0.42f, 0.50f, 0.32f) : Rgb(0.74f, 0.42f, 0.27f));
                 break;
             case NorseTrade.Cooper:
                 for (int i = 0; i < 3; i++) NorseCask(m, x0 + 0.65f + i * 0.82f, 0, z1 - 0.05f - i % 2 * 0.3f, 0.36f, 0.95f, Rgb(1, 0.9f, 0.76f));
@@ -84,7 +84,7 @@ public static partial class Architecture
                     float a = MathF.Tau * i / 9;
                     m.Beam(KitMaterial.Timber, Rgb(1, 0.92f, 0.78f), new(xc + 0.9f + MathF.Sin(a) * 0.3f, 0, zc + MathF.Cos(a) * 0.3f), new(xc + 0.9f + MathF.Sin(a) * 0.52f, 1.05f, zc + MathF.Cos(a) * 0.52f), 0.17f, 0.04f, m.Near, new(MathF.Sin(a), 0, MathF.Cos(a)));
                 }
-                if (m.Near) for (int i = 0; i < 4; i++) m.Lathe(KitMaterial.Timber, Rgb(0.8f, 0.6f, 0.4f), x1 - 0.7f, z0 + 0.5f, 10, [new(0.46f, 1.1f + i * 0.12f), new(0.48f, 1.15f + i * 0.12f)]);
+                if (m.Near) for (int i = 0; i < 4; i++) m.Lathe(KitMaterial.Timber, Rgb(0.8f, 0.6f, 0.4f), x1 - 0.7f, z0 + 0.5f, 8, [new(0.46f, 1.1f + i * 0.12f), new(0.48f, 1.15f + i * 0.12f), new(0.455f, 1.1f + i * 0.12f)]);
                 break;
             default:
                 // A beam on trestles, planks against the wall, a wheel.
@@ -108,7 +108,7 @@ public static partial class Architecture
             if (m.Near) m.Lathe(KitMaterial.Iron, Wrought, x, z, 10, [new(r * 0.965f, high * 0.55f), new(r * 0.985f, high * 0.63f)]);
         }
         void Pot(float x, float y, float z, float r, uint clay) =>
-            m.Lathe(KitMaterial.Plaster, clay, x, z, m.Pick(7, 4, 0), [new(r * 0.55f, y), new(r, y + r * 1.0f), new(r * 0.5f, y + r * 1.9f), new(r * 0.62f, y + r * 2.2f), new(0.01f, y + r * 1.8f)]);
+            m.Lathe(KitMaterial.Plaster, clay, x, z, m.Pick(7, 4, 0), m.Middle ? [new(r * 0.7f, y), new(r, y + r), new(0.01f, y + r * 2)] : [new(r * 0.55f, y), new(r, y + r * 1.0f), new(r * 0.5f, y + r * 1.9f), new(r * 0.62f, y + r * 2.2f), new(0.01f, y + r * 1.8f)]);
     }
 
     /// <summary>
@@ -125,7 +125,7 @@ public static partial class Architecture
             float a = x0 + (x1 - x0) * (i + 0.06f) / n, b = x0 + (x1 - x0) * (i + 0.94f) / n, long_ = drop * (0.72f + (i * 5 + seed) % 4 * 0.09f);
             uint tint = trade switch { NorseTrade.Dyer => dyes[(seed + i) % dyes.Length], NorseTrade.Tanner => (i + seed) % 2 == 0 ? Rgb(0.95f, 0.76f, 0.58f) : Rgb(0.72f, 0.50f, 0.38f), _ => i % 2 == 0 ? Rgb(1, 0.97f, 0.88f) : dyes[(seed + i) % dyes.Length] };
             KitMaterial cloth = trade == NorseTrade.Tanner ? KitMaterial.Hide : KitMaterial.Cloth;
-            if (m.Far) { if (trade == NorseTrade.Dyer && i < 4) m.Quad(cloth, tint, new(a, y - long_, z), new(b, y - long_, z), new(b, y, z), new(a, y, z)); continue; }
+            if (m.Far) { if (trade == NorseTrade.Dyer && i < 4) m.Both(cloth, tint, new(a, y - long_, z), new(b, y - long_, z), new(b, y, z), new(a, y, z)); continue; }
             // It falls in two leaves over the pole.
             m.Both(cloth, tint, new(a, y - long_, z + 0.1f), new(b, y - long_, z + 0.1f), new(b, y + 0.04f, z), new(a, y + 0.04f, z));
             if (m.Near) m.Both(cloth, Times(tint, 0.85f), new(b, y - long_ * 0.8f, z - 0.1f), new(a, y - long_ * 0.8f, z - 0.1f), new(a, y + 0.04f, z), new(b, y + 0.04f, z));
