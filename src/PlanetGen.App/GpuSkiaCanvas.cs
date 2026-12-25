@@ -123,8 +123,8 @@ public sealed class GpuSkiaCanvas : SkiaCanvasBase
             _gl = GL.GetApi(new LamdaNativeContext(ResolveGlFunction));
             _renderer = _gl.GetStringS(StringName.Renderer) ?? "unknown";
 
-            // Frames are drawn on demand, not in a continuous loop, so waiting for the vertical
-            // blank in SwapBuffers would just block the UI thread and add latency to each drag step.
+            // Pictures in a row are paced by Draw. The driver's own way of waiting for the screen costs a window
+            // every second picture, however quickly they are made.
             IntPtr swapInterval = ResolveGlFunction("wglSwapIntervalEXT");
             if (swapInterval != IntPtr.Zero)
                 Marshal.GetDelegateForFunctionPointer<WglSwapInterval>(swapInterval)(0);
@@ -165,6 +165,46 @@ public sealed class GpuSkiaCanvas : SkiaCanvasBase
         return module == IntPtr.Zero ? IntPtr.Zero : GetProcAddress(module, name);
     }
 
+    private IntPtr _drawn, _drawnBefore;
+    private long _shown;
+
+    /// <summary>
+    /// Draws one of a row of pictures, and returns when the desktop has taken it up: once for every time that the
+    /// screen is refreshed, and no more often than that.
+    /// </summary>
+    public void DrawPaced()
+    {
+        Invalidate();
+        Update();
+        if (DwmFlush() != 0)
+        {
+            // Nobody to follow, as over a remote connection.
+            double left = 15 - System.Diagnostics.Stopwatch.GetElapsedTime(_shown).TotalMilliseconds;
+            if (left > 0) Thread.Sleep((int)left + 1);
+        }
+        _shown = System.Diagnostics.Stopwatch.GetTimestamp();
+    }
+
+    /// <summary>
+    /// Waits until the graphics card has at most one picture to do besides the one that is about to be made. Left to
+    /// itself the driver takes on three, and then the mouse is that far ahead of what one sees.
+    /// </summary>
+    private void KeepUp()
+    {
+        if (_drawnBefore == IntPtr.Zero) return;
+        _gl!.ClientWaitSync(_drawnBefore, SyncObjectMask.Bit, 200_000_000);
+        _gl.DeleteSync(_drawnBefore);
+        _drawnBefore = IntPtr.Zero;
+    }
+
+    private void Present()
+    {
+        SwapBuffers(_deviceContext);
+        if (_drawnBefore != IntPtr.Zero) _gl!.DeleteSync(_drawnBefore);
+        _drawnBefore = _drawn;
+        _drawn = _gl!.FenceSync(SyncCondition.SyncGpuCommandsComplete, SyncBehaviorFlags.None);
+    }
+
     protected override void OnPaint(PaintEventArgs e)
     {
         int width = Width, height = Height;
@@ -177,6 +217,7 @@ public sealed class GpuSkiaCanvas : SkiaCanvasBase
         }
 
         wglMakeCurrent(_deviceContext, _glContext);
+        KeepUp();
         _gl.Viewport(0, 0, (uint)width, (uint)height);
 
         if (RawFrame != null && RawFrame(_gl, width, height))
@@ -186,7 +227,7 @@ public sealed class GpuSkiaCanvas : SkiaCanvasBase
                 CaptureNextFrameTo = null;
                 SaveFramebuffer(path, width, height);
             }
-            SwapBuffers(_deviceContext);
+            Present();
             _skiaStateDirty = true;
             return;
         }
@@ -212,7 +253,7 @@ public sealed class GpuSkiaCanvas : SkiaCanvasBase
 
         surface.Canvas.Flush();
         _grContext.Flush();
-        SwapBuffers(_deviceContext);
+        Present();
         _skiaDrew = true;
     }
 
@@ -269,6 +310,7 @@ public sealed class GpuSkiaCanvas : SkiaCanvasBase
         _grContext = null;
         _glInterface?.Dispose();
         _glInterface = null;
+        _drawn = _drawnBefore = IntPtr.Zero; // They go with the context.
         _gl?.Dispose();
         _gl = null;
 
@@ -331,6 +373,8 @@ public sealed class GpuSkiaCanvas : SkiaCanvasBase
 
     [DllImport("user32.dll")] private static extern IntPtr GetDC(IntPtr hWnd);
     [DllImport("user32.dll")] private static extern int ReleaseDC(IntPtr hWnd, IntPtr hDC);
+
+    [DllImport("dwmapi.dll")] private static extern int DwmFlush();
 
     [DllImport("gdi32.dll")] private static extern int ChoosePixelFormat(IntPtr hdc, ref PixelFormatDescriptor pfd);
     [DllImport("gdi32.dll")] private static extern bool SetPixelFormat(IntPtr hdc, int format, ref PixelFormatDescriptor pfd);

@@ -1211,8 +1211,10 @@ public sealed partial class GlSurfaceRenderer : IDisposable
         /// mesh and the sky pass derive it the same way from the same texel, so they cannot disagree
         /// about where the horizon is.
         uniform float uCaveOver;   // the eye's altitude while it is in a cave, where no ground is under it; else 0
+        uniform float uEyeOver;    // the same where it is known: it follows the ground without its every bump; else 0
         float cameraAltitude() {
             if (uCaveOver > 0.0) return uCaveOver;
+            if (uEyeOver > 0.0) return uEyeOver;
             return max(pyrElev(pyrAnchorOff, pyrLodBase), 0.0) * heightScale + eyeAlt;
         }
         """;
@@ -3811,7 +3813,7 @@ public sealed partial class GlSurfaceRenderer : IDisposable
             _pyramidPlanet = planet;
             _pyramidShape = shape;
         }
-        _clock ??= new FrameClock(_gl) { On = WaitForGround };
+        _clock ??= new FrameClock(_gl) { Waits = WaitForGround };
         _clock.Mark("ground");
         _vapour ??= new Vapour(_gl);
         _kit ??= new KitRenderer(_gl) { Vapour = _vapour };
@@ -3826,7 +3828,7 @@ public sealed partial class GlSurfaceRenderer : IDisposable
         _natureMap ??= new NatureMap(_gl, CommonGlsl);
         Action<uint> generatorUniforms = prog =>
         {
-            int L(string n) => _gl.GetUniformLocation(prog, n);
+            int L(string n) => _generatorAt.TryGetValue((prog, n), out int at) ? at : _generatorAt[(prog, n)] = _gl.GetUniformLocation(prog, n);
             BindTerrainTextures(L);
             _gl.Uniform3(L("camPos"), (float)position.X, (float)position.Y, (float)position.Z);
             _gl.Uniform3(L("camLow"), LandmarkField.Split(position.X).Low, LandmarkField.Split(position.Y).Low,
@@ -3861,7 +3863,7 @@ public sealed partial class GlSurfaceRenderer : IDisposable
 
         // Ground under the camera, for the coordinate readout (and the same number the shader's
         // cameraAltitude() derives, so status bar and horizon agree).
-        float groundElev = _pyramid.ReadHeight(lodBase, position, east, north);
+        float groundElev = WaitForGround ? _pyramid.ReadHeight(lodBase, position, east, north) : _pyramid.HeightHere(lodBase, position, east, north);
         if (groundElev > -1e19f)
         {
             GroundMetersAboveSea = Math.Max(groundElev, 0) * 9000.0 * relief;
@@ -3877,6 +3879,8 @@ public sealed partial class GlSurfaceRenderer : IDisposable
         // Of whatever goes by how far the eye is from what it looks at.
         double overGround = _dive > 0 ? Math.Clamp(SeaDepth - _dive, 2, 60) : eyeAlt * PlanetRadiusMeters;
         var (lamp, clarity, frozen) = DiverSees(planet, options, position);
+        double footing = Footing(position, Math.Max(groundElev > -1e19f ? groundElev : 0, 0) * 9000.0 * relief, eyeAlt * PlanetRadiusMeters, dtSeconds);
+        float eyeOver = WaitForGround || _dive > 0 ? 0f : (float)(footing / PlanetRadiusMeters + eyeAlt);
 
         EnsureFramebuffer(rw, rh);
         _gl.BindFramebuffer(FramebufferTarget.Framebuffer, _fbo);
@@ -4053,6 +4057,7 @@ public sealed partial class GlSurfaceRenderer : IDisposable
             p.SetFloat("ambient", (float)Math.Pow(options.Ambient, 1.3));
             p.SetFloat("iceTemp", (float)Biomes.IceTemperature);
             p.SetFloat("eyeAlt", (float)eyeAlt);
+            p.SetFloat("uEyeOver", eyeOver);
             _gl.Uniform4(p.L("uDiver"), (float)_dive, (float)lamp, (float)clarity, 0f);
             p.SetVec3("uLampDir", forward);
             p.SetInt("uOctCap", MaxOctaves);
@@ -4074,7 +4079,8 @@ public sealed partial class GlSurfaceRenderer : IDisposable
             // Reload if the texture has stopped being one. Belt and braces after a stray delete in
             // EnsureFramebuffer cost a long hunt: a dangling name samples black in total silence,
             // and one glIsTexture a frame is cheaper than that failure mode ever being possible.
-            if (!_moonTried || (_texMoon != 0 && !_gl.IsTexture(_texMoon)))
+            // Not for every program, though: the driver has to catch up with everything before it can answer.
+            if (!_moonTried || (_texMoon != 0 && _moonSeen++ % 4096 == 0 && !_gl.IsTexture(_texMoon)))
             {
                 _moonTried = true;
                 _texMoon = LoadMoonTexture();
@@ -4213,7 +4219,7 @@ public sealed partial class GlSurfaceRenderer : IDisposable
 
         // ---- what stands on the ground: find it, then see where the sun does not reach ----
         float[] viewProjection = ViewProjection(right, up, forward, tanHalf, aspect);
-        double eyeLevel = Math.Max(groundElev > -1e19f ? groundElev : 0, 0) * 9000.0 * relief + eyeAlt * PlanetRadiusMeters;
+        double eyeLevel = footing + eyeAlt * PlanetRadiusMeters;
         if (_caves is { } caves)
         {
             if (caves.Inside != null) eyeLevel = caves.EyeLevel;
@@ -4224,6 +4230,7 @@ public sealed partial class GlSurfaceRenderer : IDisposable
         bool towns = options.ShowWorkedLand && _groundLayer.Scene is not null, wild = LookForWildlife(planet, options, position, eyeAlt * PlanetRadiusMeters);
         bool kitShown = (towns || wild) && _kitProgram is not null;
         PersonRenderer people = PeopleBegin(position, eyeLevel, forward, right, up, tanHalf, aspect, pixAng);
+        _clock.Mark(FrameClock.Aside);
         if (kitShown)
         {
             long began = System.Diagnostics.Stopwatch.GetTimestamp();
@@ -4558,6 +4565,29 @@ public sealed partial class GlSurfaceRenderer : IDisposable
     }
 
     private bool _groundShown = true;
+    private uint _moonSeen;
+    private readonly Dictionary<(uint Program, string Name), int> _generatorAt = new();
+
+    private double _footing;
+    private Vec3 _footed;
+
+    /// <summary>Milliseconds the graphics card has worked on the last frame of which that is known, or 0.</summary>
+    public double CardMs => _clock?.Last ?? 0;
+
+    /// <summary>
+    /// The level the eye is carried over, metres above the sea. Somebody who walks does not go up and down with every
+    /// stone, and whoever flies over a town does not jump over its roofs: it follows the ground a little late, and the
+    /// later the higher one is.
+    /// </summary>
+    private double Footing(Vec3 position, double ground, double height, double dt)
+    {
+        double went = (position - _footed).Length * PlanetRadiusMeters;
+        _footed = position;
+        if (WaitForGround || _dive > 0 || _caves?.Inside != null || went > Math.Max(30, height)) return _footing = ground;
+        double high = Math.Clamp(Math.Log10(Math.Max(1, height / 2)) / 1.4, 0, 1), late = 0.10 + 0.40 * high, slack = 0.25 * height;
+        _footing = ground + (_footing - ground) * Math.Exp(-Math.Clamp(dt, 0, 0.1) / late);
+        return _footing = Math.Clamp(_footing, ground - slack, ground + slack);
+    }
 
     /// <summary>
     /// The ground maps, and a place to measure from that does not move with the camera. Rows of

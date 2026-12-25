@@ -192,6 +192,7 @@ public sealed partial class MainForm
         if (double.IsNaN(_followedAt)) { _renderOptions.HeadingDegrees = f.Heading * 180 / Math.PI + 14; _renderOptions.PitchDegrees = -8; }
         _followedAt = Now.Hours;
         Vec3 at = Geo.Offset(f.At, _renderOptions.HeadingDegrees * Math.PI / 180 + Math.PI, back);
+        _camera.Halt();
         (_renderOptions.CameraLatitude, _renderOptions.CameraLongitude) = (at.Latitude * 180 / Math.PI, at.Longitude * 180 / Math.PI);
     }
 

@@ -257,6 +257,7 @@ public sealed partial class MainForm
     private void TravelTo(double latitude, double longitude)
     {
         _renderOptions.WindClock((_renderOptions.CameraLongitude - longitude) / 15);
+        _camera.Halt();
         (_renderOptions.CameraLatitude, _renderOptions.CameraLongitude) = (latitude, longitude);
         _renderOptions.DiveMeters = 0;
     }

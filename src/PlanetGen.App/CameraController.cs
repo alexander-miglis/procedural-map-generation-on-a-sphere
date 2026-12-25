@@ -18,6 +18,8 @@ namespace PlanetGen.App;
 /// globe and keeps zooming out in the same motion. Right-drag horizontal (axis-locked) rolls.
 /// WASD walks/strafes at a speed proportional to eye height; Shift sprints; E rises and Q sinks. Where there
 /// is sea under the camera, going down does not end at the surface: then W swims the way one looks.
+///
+/// Keys and wheel only say what is wanted. <see cref="Step"/> gets there, once for every picture, without a jerk.
 /// </summary>
 public sealed class CameraController
 {
@@ -109,6 +111,57 @@ public sealed class CameraController
     }
 
     public bool Dragging => _button != MouseButtons.None;
+
+    // How fast it goes now, as a share of full speed, how much of that is running, and what the wheel still owes.
+    private double _goRight, _goForward, _goRise, _hurry, _notches;
+
+    /// <summary>Whether it is still on its way, be it only coming to rest.</summary>
+    public bool Moving => _goRight != 0 || _goForward != 0 || _goRise != 0 || _notches != 0;
+
+    /// <summary>Stands still at once, for whoever is put down somewhere else.</summary>
+    public void Halt() => _goRight = _goForward = _goRise = _hurry = _notches = 0;
+
+    /// <summary>
+    /// One picture's worth of moving: <paramref name="right"/>, <paramref name="forward"/> and <paramref name="rise"/>
+    /// are what the keys ask for, -1 to 1. Returns true when the camera went anywhere.
+    /// </summary>
+    public bool Step(double right, double forward, double rise, bool sprint, double dt, RenderOptions options)
+    {
+        // Two keys at once are a direction, not twice the speed.
+        double length = Math.Sqrt(right * right + forward * forward);
+        if (length > 1) { right /= length; forward /= length; }
+
+        // On foot one is off in a stride; from the air everything has more weight.
+        double height = options.Projection == ProjectionKind.Surface ? options.EyeHeightMeters : 1000;
+        double weight = 0.09 + 0.13 * Math.Clamp(Math.Log10(Math.Max(1, height / 4)) / 2, 0, 1);
+        double hurry = Ease(ref _hurry, sprint && (length > 0 || rise != 0) ? 1 : 0, 0.18, dt);
+        bool moved = Nudge(Ease(ref _goRight, right, weight, dt), Ease(ref _goForward, forward, weight, dt), dt, hurry, options);
+        moved |= Rise(Ease(ref _goRise, rise, weight, dt), dt, hurry, options);
+        return moved | Turn(dt, options);
+    }
+
+    /// <summary>Lets a speed go towards what is wanted, and returns what it was on average on the way.</summary>
+    private static double Ease(ref double speed, double wanted, double time, double dt)
+    {
+        if (dt <= 0) return 0;
+        double left = Math.Exp(-dt / time), mean = wanted + (speed - wanted) * (1 - left) * time / dt;
+        speed = wanted + (speed - wanted) * left;
+        if (Math.Abs(speed - wanted) < 0.002) speed = wanted;
+        return mean;
+    }
+
+    /// <summary>What the wheel was turned, a share of it at a time.</summary>
+    private bool Turn(double dt, RenderOptions options)
+    {
+        if (_notches == 0) return false;
+        double share = Math.Abs(_notches) < 0.5 ? _notches : _notches * (1 - Math.Exp(-dt / 0.08));
+        _notches -= share;
+        bool high = options.EyeHeightMeters > MinEyeMeters * 1.02, under = options.DiveMeters > 0;
+        bool turned = Roll(share, options);
+        // The surface of the sea is where one stops: it takes another turn to go through it.
+        if (high && options.EyeHeightMeters <= MinEyeMeters * 1.02 || under && options.DiveMeters <= 0) _notches = 0;
+        return turned;
+    }
 
     /// <summary>Applies a drag update. Returns true when anything changed.</summary>
     public bool Move(Point position, Size canvas, RenderOptions options)
@@ -220,7 +273,8 @@ public sealed class CameraController
     /// applied for <paramref name="dtSeconds"/>. Speed scales with eye height (surface) or with
     /// the visible extent (globe), so travel always feels the same on screen.
     /// </summary>
-    public bool Nudge(double rightUnits, double forwardUnits, double dtSeconds, bool sprint, RenderOptions options)
+    /// <param name="hurry">From 0, walking, to 1, running.</param>
+    private bool Nudge(double rightUnits, double forwardUnits, double dtSeconds, double hurry, RenderOptions options)
     {
         if (rightUnits == 0 && forwardUnits == 0) return false;
 
@@ -231,7 +285,7 @@ public sealed class CameraController
         {
             double pitch = options.PitchDegrees * Math.PI / 180;
             headingRad = options.HeadingDegrees * Math.PI / 180.0;
-            metersPerSecond = SwimSpeed(sprint, options);
+            metersPerSecond = SwimSpeed(hurry, options);
             // Up is a way to go like any other, but the surface only gives way to somebody who means it.
             Sink(-forwardUnits * Math.Sin(pitch) * metersPerSecond * dtSeconds, options, surface: false);
             forwardUnits *= Math.Cos(pitch);
@@ -240,13 +294,13 @@ public sealed class CameraController
         {
             options.DiveMeters = 0;
             headingRad = options.HeadingDegrees * Math.PI / 180.0;
-            metersPerSecond = Math.Max(3, options.EyeHeightMeters) * 1.2 * (sprint ? 5 : 1);
+            metersPerSecond = Math.Max(3, options.EyeHeightMeters) * 1.2 * (1 + 4 * hurry);
         }
         else if (options.Projection == ProjectionKind.Globe)
         {
             // Screen-up on the globe is north rotated by -roll.
             headingRad = -options.CameraRoll * Math.PI / 180.0;
-            metersPerSecond = 6_371_000.0 * 1.5 / Math.Max(0.2, options.Zoom) * (sprint ? 4 : 1);
+            metersPerSecond = 6_371_000.0 * 1.5 / Math.Max(0.2, options.Zoom) * (1 + 3 * hurry);
         }
         else return false;
 
@@ -271,8 +325,8 @@ public sealed class CameraController
     private const double Shallowest = 0.75;
 
     /// <summary>At a diver's pace near the bottom or the surface, and faster with nothing around but water.</summary>
-    private double SwimSpeed(bool sprint, RenderOptions options)
-        => (2.4 + 0.05 * Math.Min(options.DiveMeters, Math.Max(0, DeepestDive - options.DiveMeters))) * (sprint ? 4 : 1);
+    private double SwimSpeed(double hurry, RenderOptions options)
+        => (2.4 + 0.05 * Math.Min(options.DiveMeters, Math.Max(0, DeepestDive - options.DiveMeters))) * (1 + 3 * hurry);
 
     private void Sink(double meters, RenderOptions options, bool surface)
     {
@@ -281,12 +335,12 @@ public sealed class CameraController
     }
 
     /// <summary>Straight up or down, <paramref name="units"/> from -1 to 1: through the air by a share of the height, in the sea by the metre.</summary>
-    public bool Rise(double units, double dtSeconds, bool sprint, RenderOptions options)
+    private bool Rise(double units, double dtSeconds, double hurry, RenderOptions options)
     {
         if (units == 0 || options.Projection != ProjectionKind.Surface) return false;
-        if (options.DiveMeters > 0 && DeepestDive > 0) Sink(-units * SwimSpeed(sprint, options) * dtSeconds, options, surface: true);
+        if (options.DiveMeters > 0 && DeepestDive > 0) Sink(-units * SwimSpeed(hurry, options) * dtSeconds, options, surface: true);
         else if (units < 0 && options.EyeHeightMeters <= MinEyeMeters * 1.02 && DeepestDive > 0) options.DiveMeters = Math.Min(DeepestDive, Shallowest * 1.4);
-        else options.EyeHeightMeters = Math.Clamp(options.EyeHeightMeters * Math.Exp(units * (sprint ? 3 : 1) * dtSeconds), MinEyeMeters, MaxEyeMeters);
+        else options.EyeHeightMeters = Math.Clamp(options.EyeHeightMeters * Math.Exp(units * (1 + 2 * hurry) * dtSeconds), MinEyeMeters, MaxEyeMeters);
         return true;
     }
 
@@ -309,8 +363,17 @@ public sealed class CameraController
         return true;
     }
 
-    /// <summary>Applies a wheel update. Returns true when anything changed.</summary>
+    /// <summary>Takes a turn of the wheel, which <see cref="Step"/> then follows. Returns true when that will change anything.</summary>
     public bool Wheel(int delta, RenderOptions options)
+    {
+        if (options.Projection is not (ProjectionKind.Surface or ProjectionKind.Globe)) return false;
+        // Turned the other way, it does not first finish what it was doing.
+        if (delta < 0 != _notches < 0) _notches = 0;
+        _notches += delta;
+        return true;
+    }
+
+    private bool Roll(double delta, RenderOptions options)
     {
         // The wheel is the whole descent, orbit to ground, and it crosses the renderer seam on its
         // own. Nothing to trigger and nothing to enable: zoom in far enough and you are standing on

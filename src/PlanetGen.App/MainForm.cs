@@ -48,14 +48,6 @@ public sealed partial class MainForm : Form
         return (float)Math.Clamp(Math.Sqrt(MotionBudgetMs / _lastFullFrameMs), 0.5, 1.0);
     }
 
-    // The world's time transport: one timer that, while playing, advances the day/night clock at
-    // its multiplier, advances the wave field at nature's pace, and keeps frames coming. Pause
-    // freezes the whole world -- sun, sea, everything time-based that gets added later. Wall-clock
-    // deltas rather than tick counts, so a busy UI thread slows the frame rate but never time.
-    private readonly System.Windows.Forms.Timer _timeTimer = new() { Interval = 16 };
-    private readonly System.Diagnostics.Stopwatch _wordsAge = System.Diagnostics.Stopwatch.StartNew();
-    private DateTime _timeLastTick = DateTime.UtcNow;
-
     /// <summary>
     /// The wave field's time axis, seconds. Deliberately NOT multiplied by the clock speed: the
     /// multiplier exists to watch the day pass, and water at 360x is a strobe, not a sea. Waves
@@ -64,13 +56,11 @@ public sealed partial class MainForm : Form
     /// </summary>
     private double _waveSeconds;
 
-    /// <summary>Seconds the sea advanced on the last tick: the foam field integrates over this.</summary>
+    /// <summary>Seconds the sea advanced for this picture: the foam field integrates over this.</summary>
     private double _waveDelta = 1.0 / 60.0;
 
-    // WASD flythrough: keys held are applied every movement tick, speed scaled by eye height.
+    // WASD flythrough: keys held are applied for every picture, speed scaled by eye height.
     private readonly HashSet<Keys> _moveKeys = new();
-    private readonly System.Windows.Forms.Timer _moveTimer = new() { Interval = 16 };
-    private long _movedAt;
     private bool MovementActive => _moveKeys.Count > 0;
 
     private GlSurfaceRenderer? _glTerrain;
@@ -103,10 +93,9 @@ public sealed partial class MainForm : Form
     private void TogglePlay()
     {
         _renderOptions.ClockRunning = !_renderOptions.ClockRunning;
-        _timeLastTick = DateTime.UtcNow;
         _panel.RefreshAll();
         UpdateStatus();
-        _canvas.Invalidate();
+        AskForPicture();
     }
 
     /// <summary>Scrubs the time of day by whole hours (the transport's step buttons).</summary>
@@ -232,16 +221,14 @@ public sealed partial class MainForm : Form
                     // release. The cached pyramid has since made the terrain tier-independent, but
                     // the rule stands: whatever is under the camera stays put while moving, and
                     // resolution scale is the only motion concession.
-                    bool moving = _camera.Dragging || MovementActive;
+                    bool moving = _camera.Dragging || MovementActive || _camera.Moving;
                     float scale = moving ? MovementScale() : 1f;
 
                     var clock = System.Diagnostics.Stopwatch.StartNew();
                     bool drawn = _glTerrain.Render(_planet, _renderOptions, w, h, scale, _waveSeconds, _waveDelta);
-                    // GL is asynchronous, so without this the stopwatch would time command
-                    // submission rather than the frame, and MovementScale would be deciding on a
-                    // number several times too small.
-                    gl.Finish();
-                    double ms = clock.Elapsed.TotalMilliseconds;
+                    // The card is still at it. What the frame costs there is known a few frames later, and to wait
+                    // for that here would cost far more than knowing it is worth.
+                    double ms = Math.Max(clock.Elapsed.TotalMilliseconds, _glTerrain.CardMs);
                     RecordFrameTime(ms);
                     if (scale >= 0.999f) _lastFullFrameMs = ms;
                     if (_glTerrain.Prepared is { } used && drawn && used.Suits(_planet, _renderOptions.RiverThreshold))
@@ -272,6 +259,7 @@ public sealed partial class MainForm : Form
         var canvasHost = new Panel { Dock = DockStyle.Fill, BackColor = Color.FromArgb(18, 20, 26) };
         canvasHost.Controls.Add(_canvas);
         BuildCard(canvasHost);
+        BuildHint(canvasHost);
 
         _status = new Label
         {
@@ -285,7 +273,7 @@ public sealed partial class MainForm : Form
             Text = "Starting..."
         };
 
-        var sidebar = new Panel
+        _sidebar = new Panel
         {
             Dock = DockStyle.Right,
             Width = 330,
@@ -294,9 +282,9 @@ public sealed partial class MainForm : Form
 
         Controls.Add(canvasHost);
         Controls.Add(_status);
-        Controls.Add(sidebar);
+        Controls.Add(_sidebar);
 
-        BuildControls(sidebar);
+        BuildControls(_sidebar);
 
         _debounce = new System.Windows.Forms.Timer { Interval = 180 };
         _debounce.Tick += (_, _) => { _debounce.Stop(); StartGeneration(); };
@@ -304,82 +292,7 @@ public sealed partial class MainForm : Form
         _refine = new System.Windows.Forms.Timer { Interval = 140 };
         _refine.Tick += (_, _) => { _refine.Stop(); StartFullRender(); };
 
-        _timeTimer.Tick += (_, _) =>
-        {
-            var now = DateTime.UtcNow;
-            double dt = (now - _timeLastTick).TotalSeconds;
-            _timeLastTick = now;
-            // Four times a second is as often as anybody reads. Words and sliders cost more than they look.
-            bool words = _wordsAge.ElapsedMilliseconds >= 250;
-            if (words)
-            {
-                _wordsAge.Restart();
-                string planning = Planning();
-                if (_planning.Text != planning) _planning.Text = planning;
-                _planning.Visible = planning.Length > 0;
-            }
-            if (!_renderOptions.ClockRunning)
-            {
-                // Paused means paused. Leaving the last delta in place let the foam field keep
-                // integrating against a frozen wave field, so it crept to equilibrium and settled
-                // instead of holding the instant it was stopped at.
-                _waveDelta = 0;
-                if (_aim != null)
-                {
-                    AimAtBeast(dt);
-                    _canvas.Invalidate();
-                }
-                return;
-            }
-            if (_renderOptions.Projection == ProjectionKind.Surface && Preparing is not null)
-            {
-                // Time waits for the picture: the maps are made for this very moment.
-                _canvas.Invalidate();
-                return;
-            }
-
-            _waveSeconds += dt;
-            _waveDelta = dt;
-            // Also with the sun held still by hand: people go by the clock, not by the light.
-            _renderOptions.WindClock(dt * _renderOptions.ClockSpeed / 3600.0);
-            Follow();
-            AimAtBeast(dt);
-            RefreshCard();
-            RefreshCrier();
-            if (words)
-            {
-                _panel.RefreshAll();
-                UpdateStatus();
-            }
-
-            // The surface view animates (waves and sun); other projections only care when the
-            // clock moves their lighting. GL redraws whole frames; the Skia paths cache and need
-            // the caches marked stale.
-            bool redraw = _renderOptions.Projection == ProjectionKind.Surface || _renderOptions.SunFromClock;
-            if (!redraw) return;
-            if (_canvas.IsGpuAccelerated) _canvas.Invalidate();
-            else InvalidateRender();
-        };
-        _timeTimer.Start();
-
-        _moveTimer.Tick += (_, _) =>
-        {
-            double right = (_moveKeys.Contains(Keys.D) ? 1 : 0) - (_moveKeys.Contains(Keys.A) ? 1 : 0);
-            double forward = (_moveKeys.Contains(Keys.W) ? 1 : 0) - (_moveKeys.Contains(Keys.S) ? 1 : 0);
-            bool sprint = (ModifierKeys & Keys.Shift) != 0;
-            double rise = (_moveKeys.Contains(Keys.E) ? 1 : 0) - (_moveKeys.Contains(Keys.Q) ? 1 : 0);
-            // The timer comes when it can, often half as often as it is asked to, so go by the clock.
-            double since = System.Diagnostics.Stopwatch.GetElapsedTime(_movedAt).TotalSeconds, step = since < 0.15 ? since : _moveTimer.Interval / 1000.0;
-            _movedAt = System.Diagnostics.Stopwatch.GetTimestamp();
-            _camera.DeepestDive = _glTerrain?.DeepestDive ?? 0;
-            if (!(_camera.Nudge(right, forward, step, sprint, _renderOptions) | _camera.Rise(rise, step, sprint, _renderOptions))) return;
-
-            _refine.Stop();
-            _previewDirty = true;
-            _fullDirty = true;
-            UpdateStatus();
-            _canvas.Invalidate();
-        };
+        StartFrames();
         KeyUp += OnKeyUp;
 
         KeyDown += OnKeyDown;
@@ -663,6 +576,7 @@ public sealed partial class MainForm : Form
         p.Slider("River width", 0.2, 8, () => _renderOptions.RiverWidth, v => _renderOptions.RiverWidth = v, Redraw, "0.0");
 
         p.Section("View");
+        p.Buttons(("Full screen (F11)", ToggleFullScreen));
         p.Choice("Projection", () => _renderOptions.Projection, v => _renderOptions.Projection = v, Redraw);
         p.Choice("Colour by", () => _renderOptions.ColorMode, v => _renderOptions.ColorMode = v, Redraw);
         p.Slider("Latitude", -90, 90, () => _renderOptions.CameraLatitude, v => _renderOptions.CameraLatitude = v, Redraw, "0.0");
@@ -701,7 +615,7 @@ public sealed partial class MainForm : Form
             ("-1 h", () => NudgeClock(-1)),
             ("+1 h", () => NudgeClock(1)),
             ("+1 day", () => NudgeClock(24)));
-        p.Check("Playing", () => _renderOptions.ClockRunning, v => { _renderOptions.ClockRunning = v; _timeLastTick = DateTime.UtcNow; }, Redraw);
+        p.Check("Playing", () => _renderOptions.ClockRunning, v => _renderOptions.ClockRunning = v, Redraw);
         p.Slider("Time of day (h)", 0, 24, () => _renderOptions.ClockHours, v => _renderOptions.ClockHours = v, Redraw, "0.00");
         p.Slider("Time of year (0 = northern spring)", 0, 1, () => _renderOptions.Season, v => _renderOptions.Season = v, Redraw, "0.00");
         p.Slider("Day speed (x real time)", 1, 21600, () => _renderOptions.ClockSpeed, v => _renderOptions.ClockSpeed = v, () => { }, "0", logarithmic: true);
@@ -857,8 +771,7 @@ public sealed partial class MainForm : Form
     private void RecordFrameTime(double milliseconds)
     {
         _lastFrameMs = _lastFrameMs <= 0 ? milliseconds : _lastFrameMs * 0.8 + milliseconds * 0.2;
-        // While time runs, its timer keeps the line up to date.
-        if (!_camera.Dragging && !_renderOptions.ClockRunning) UpdateStatus();
+        _wordsStale = true;
     }
 
     private void UpdateStatus()
@@ -930,7 +843,7 @@ public sealed partial class MainForm : Form
         // even though it was drawn from the settings that just changed.
         _fullToken++;
         WantLand();
-        _canvas.Invalidate();
+        AskForPicture();
     }
 
     private void OnPaintSurface(object? sender, SkiaPaintEventArgs e)
@@ -1131,7 +1044,7 @@ public sealed partial class MainForm : Form
     /// <summary>Render settings for the interactive pass: overlays that cost per-edge work go.</summary>
     private RenderOptions InteractiveOptions()
     {
-        if (!(_camera.Dragging || MovementActive)) return _renderOptions;
+        if (!(_camera.Dragging || MovementActive || _camera.Moving)) return _renderOptions;
 
         var options = _renderOptions.Clone();
         options.ShowRivers = false;
@@ -1147,7 +1060,7 @@ public sealed partial class MainForm : Form
     // ------------------------------------------------------------------ interaction
 
     // FPS-style look: while the left button is held in the surface view, the pointer is hidden
-    // and recentred every move, so turning is unbounded and driven by raw deltas.
+    // and recentred for every picture, so turning is unbounded and driven by raw deltas.
     private bool _fpsLook;
     private Point _lookRestore;
 
@@ -1171,42 +1084,22 @@ public sealed partial class MainForm : Form
 
     private void OnCanvasMouseMove(object? sender, MouseEventArgs e)
     {
-        if (_fpsLook)
-        {
-            Point center = LookCenterScreen();
-            Point now = Cursor.Position;
-            int dx = now.X - center.X, dy = now.Y - center.Y;
-            if (dx == 0 && dy == 0) return; // the recentring itself
-            Cursor.Position = center;
-            _dragged += Math.Abs(dx) + Math.Abs(dy);
-
-            if (!_camera.Look(dx, dy, _canvas.Size, _renderOptions)) return;
-
-            _panel.RefreshAll();
-            UpdateStatus();
-            _refine.Stop();
-            _previewDirty = true;
-            _fullDirty = true;
-            _canvas.Invalidate();
-            return;
-        }
-
-        if (!_camera.Move(e.Location, _canvas.Size, _renderOptions)) return;
-
-        _panel.RefreshAll();
-        UpdateStatus();
+        // Looking around is done picture by picture, not by every word from the mouse, which can come a thousand times a second.
+        if (_fpsLook || !_camera.Move(e.Location, _canvas.Size, _renderOptions)) return;
+        _wordsStale = true;
 
         // Only the preview is worth producing mid-drag; the sharp frame waits for the drag to end.
         _refine.Stop();
         _previewDirty = true;
         _fullDirty = true;
-        _canvas.Invalidate();
+        AskForPicture();
     }
 
     private void OnCanvasMouseUp(object? sender, MouseEventArgs e)
     {
         if (_fpsLook && e.Button == MouseButtons.Left)
         {
+            Turned();
             _fpsLook = false;
             _canvas.Capture = false;
             Cursor.Position = _lookRestore;
@@ -1221,19 +1114,16 @@ public sealed partial class MainForm : Form
 
     private void OnCanvasMouseWheel(object? sender, MouseEventArgs e)
     {
-        _camera.DeepestDive = _glTerrain?.DeepestDive ?? 0;
-        if (!_camera.Wheel(e.Delta, _renderOptions)) return;
-        _panel.RefreshAll();
-        InvalidateRender();
+        _camera.Wheel(e.Delta, _renderOptions);
     }
 
     private void OnKeyDown(object? sender, KeyEventArgs e)
     {
-        // WASD moves the camera (see CameraController.Nudge); the old R/S hotkeys moved to
+        // WASD moves the camera (see CameraController.Step); the old R/S hotkeys moved to
         // F5/Ctrl+S so movement keys stay clean.
         if (e.KeyCode is Keys.W or Keys.A or Keys.S or Keys.D or Keys.Q or Keys.E && !e.Control)
         {
-            if (_moveKeys.Add(e.KeyCode) && _moveKeys.Count == 1) _moveTimer.Start();
+            _moveKeys.Add(e.KeyCode);
             e.Handled = true;
             return;
         }
@@ -1253,6 +1143,12 @@ public sealed partial class MainForm : Form
             case Keys.S when e.Control:
                 SavePng();
                 break;
+            case Keys.F11:
+            case Keys.Enter when e.Alt:
+            case Keys.Escape when _fullScreen:
+                ToggleFullScreen();
+                e.Handled = e.SuppressKeyPress = true;
+                break;
         }
     }
 
@@ -1261,18 +1157,21 @@ public sealed partial class MainForm : Form
         if (e.KeyCode is Keys.W or Keys.A or Keys.S or Keys.D or Keys.Q or Keys.E)
         {
             _moveKeys.Remove(e.KeyCode);
-            if (_moveKeys.Count == 0)
-            {
-                _moveTimer.Stop();
-                InvalidateRender(); // sharp frame after movement stops
-            }
         }
+    }
+
+    /// <summary>Somebody who goes to another window lets go of the keys there, and this one never hears of it.</summary>
+    protected override void OnDeactivate(EventArgs e)
+    {
+        _moveKeys.Clear();
+        base.OnDeactivate(e);
     }
 
     protected override void Dispose(bool disposing)
     {
         if (disposing)
         {
+            StopFrames();
             _fullToken++; // orphan any in-flight render so its result is discarded
             _preview?.Dispose();
             _full?.Dispose();
