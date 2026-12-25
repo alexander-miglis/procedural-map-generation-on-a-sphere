@@ -47,6 +47,12 @@ internal static partial class Doings
             case Doing.Cower: Cower(o, p, i); break;
             case Doing.Fall: Fall(o, k, i); break;
             case Doing.Dead: Fall(o, k, 7); break;
+            case Doing.Scrub: Scrub(o, k, p); break;
+            case Doing.Rub: Rub(o, k, p); break;
+            case Doing.Wave: WaveTo(o, k, p); break;
+            case Doing.Eat: Eat(o, k, p); break;
+            case Doing.Point: Point(o, k, p); break;
+            case Doing.Dance: Dance(o, k, p); break;
             case >= Doing.Ring: Childish(o, k, doing, i, p); break;
             default: Stand(o, k, p, false); break;
         }
@@ -787,6 +793,127 @@ internal static partial class Doings
             else o.Reach(i, 0.21f, 0.12f + 0.05f * up, 0.20f, V(0.8f, -0.3f, -0.9f));
         }
         if (Stands(k.Right)) o.Arms[1].Below = Grip(k.Right);
+    }
+
+    // ---- short things, done with the hands ----
+
+    /// <summary>Whatever they had in their hands stands or lies beside them.</summary>
+    private static void SetDown(Pose o, Dress k)
+    {
+        LayBeside(o, k, 0.48f);
+        for (int i = 0; i < 2; i++)
+        {
+            float stands = (i == 0 ? k.Left : k.Right) switch { Thing.Basket => 0.31f, Thing.Pail => 0.44f, Thing.Jug => 0.17f, _ => 0 };
+            if (stands == 0) continue;
+            (o.Arms[i].Axis, o.Arms[i].Face) = (Vector3.UnitY, Vector3.UnitZ);
+            o.Arms[i].Put = V(i == 0 ? 0.48f : -0.48f, stands, 0.12f);
+        }
+    }
+
+    /// <summary>The hand that can be spared: the right one if there is nothing in it.</summary>
+    private static int Spare(Dress k) => k.Right == Thing.None || k.Left != Thing.None ? 1 : 0;
+
+    private static void Scrub(Pose o, Dress k, float p)
+    {
+        // On their knees with the weight on the left hand, while the right goes round in front of them.
+        float w = Sin(p), c = Cos(p);
+        KneelDown(o);
+        o.Hip = V(0.015f * c, 0.425f, -0.165f + 0.015f * w);
+        o.Turn = V(0.45f, 0, 0);
+        o.Back = V(0.74f + 0.04f * w, 0.05f * c, 0.03f * c);
+        o.Head = V(-0.36f - 0.04f * w, 0.06f * c, 0);
+        o.Breath = 0.5f + 0.5f * w;
+        o.ReachTo(0, V(0.19f, 0.075f, 0.44f), V(0.9f, 0.3f, -0.5f)).Fingers = V(-0.15f, -0.30f, 1);
+        o.ReachTo(1, V(-0.05f + 0.13f * c, 0.075f, 0.47f + 0.08f * w), V(0.9f, 0.4f, -0.4f)).Fingers = V(0.25f, -0.30f, 1);
+        o.Arms[0].Open = o.Arms[1].Open = true;
+        SetDown(o, k);
+    }
+
+    private static void Rub(Pose o, Dress k, float p)
+    {
+        // Two strokes a round, from the hips.
+        float w = Sin(2 * p);
+        o.Hip = V(0, 0.852f, -0.02f + 0.025f * w);
+        o.Turn = V(0.12f, 0.02f * w, 0);
+        o.Back = V(0.24f + 0.07f * w, 0, 0);
+        o.Head = V(0.18f - 0.05f * w, 0.05f * Sin(p), 0);
+        o.Breath = 0.5f + 0.5f * w;
+        o.Plant(0, 0.12f, 0.17f, 0.15f);
+        o.Plant(1, 0.13f, -0.15f, 0.40f);
+        for (int i = 0; i < 2; i++)
+            o.ReachTo(i, V(i == 0 ? 0.08f : -0.06f, 0.93f + 0.012f * i, 0.42f + k.Belly + (0.115f - 0.02f * i) * w), V(0.8f, -0.3f, -0.6f)).Fingers = V(i == 0 ? -0.4f : 0.4f, -0.45f, 0.8f);
+        SetDown(o, k);
+    }
+
+    private static void WaveTo(Pose o, Dress k, float p)
+    {
+        Stand(o, k, p, false);
+        int hand = Spare(k);
+        float s = hand == 0 ? 1 : -1, w = Sin(2 * p);
+        o.Head = V(-0.06f, 0.08f * Sin(p), 0.05f * s);
+        o.Back.Z -= 0.05f * s;
+        Pose.Arm arm = o.Reach(hand, 0.30f + 0.075f * w, 0.735f - 0.012f * w * w, 0.13f, V(1, -0.6f, 0.1f));
+        arm.Fingers = V(s * (0.10f + 0.42f * w), 1, 0.1f);
+        arm.Open = true;
+        if (!Stands(hand == 0 ? k.Left : k.Right)) return;
+        // With both hands full a spear is lifted for a greeting.
+        o.Reach(hand, 0.27f, 0.50f + 0.05f * w, 0.24f, V(0.9f, -0.6f, -0.2f)).Fingers = null;
+        arm.Axis = V(s * 0.04f, 1, 0.05f);
+        arm.Open = false;
+    }
+
+    private static void Eat(Pose o, Dress k, float p)
+    {
+        Stand(o, k, p, false);
+        // Up to the mouth in the first half, and down again to break off the next piece.
+        float up = 0.5f - 0.5f * Cos(p);
+        up = up * up * (3 - 2 * up);
+        int hand = Spare(k), other = 1 - hand;
+        o.Head = V(0.16f - 0.10f * up, 0.05f * Sin(p), 0);
+        o.Back.X += 0.03f;
+        o.Reach(hand, 0.06f + 0.03f * up, 0.24f + 0.335f * up, 0.255f - 0.075f * up + k.Belly * (1 - up), V(0.85f, -0.9f + 0.4f * up, -0.3f)).Fingers =
+            V((hand == 0 ? -1 : 1) * (0.8f - 0.25f * up), 0.1f + 0.65f * up, 0.4f - 0.75f * up);
+        if ((other == 0 ? k.Left : k.Right) == Thing.None)
+            o.Reach(other, 0.03f, 0.22f, 0.25f + k.Belly, V(0.85f, -0.8f, -0.4f)).Fingers = V(other == 0 ? -0.7f : 0.7f, 0.1f, 0.6f);
+    }
+
+    private static void Point(Pose o, Dress k, float p)
+    {
+        Stand(o, k, p, false);
+        // At something ahead and to one side, with a jab at it now and then and the face turned the same way.
+        int hand = Spare(k);
+        float s = hand == 0 ? 1 : -1, jab = MathF.Max(0, Sin(2 * p));
+        o.Back.Y += 0.12f * s;
+        o.Head = V(-0.05f, 0.24f * s + 0.05f * Sin(p), 0);
+        Pose.Arm arm = o.Reach(hand, 0.29f, 0.49f + 0.025f * jab, 0.455f + 0.04f * jab, V(0.7f, -1, -0.2f));
+        arm.Fingers = V(s * 0.22f, 0.08f, 1);
+        arm.Open = true;
+        if (!Stands(hand == 0 ? k.Left : k.Right)) return;
+        // With both hands full it is the spear that shows the way.
+        o.Reach(hand, 0.27f, 0.24f + 0.02f * jab, 0.24f + 0.07f * jab, V(0.7f, -0.6f, -0.8f)).Fingers = null;
+        arm.Axis = V(s * 0.12f, 0.55f, 1);
+        arm.Open = false;
+    }
+
+    private static void Dance(Pose o, Dress k, float p)
+    {
+        // A hop on one foot and a hop on the other, a hand on the hip and the other in the air, turn about.
+        float w = Sin(p), hop = MathF.Abs(Sin(2 * p));
+        o.Hip = V(-0.045f * w, 0.838f + 0.045f * hop, 0);
+        o.Turn = V(0, 0.16f * w, 0.05f * w);
+        o.Back = V(0.02f, -0.10f * w, -0.10f * w);
+        o.Head = V(-0.06f, 0.20f * w, 0.08f * w);
+        o.Wind = V(0, 0.02f * hop, -0.03f);
+        o.Breath = 0.5f + 0.5f * Sin(2 * p);
+        for (int i = 0; i < 2; i++)
+        {
+            float s = i == 0 ? 1 : -1, own = MathF.Max(0, s * w), rest = MathF.Max(0, -s * w);
+            o.Plant(i, 0.10f, 0.02f + (k.Gown ? 0.12f : 0.20f) * own, 0.25f, -0.35f * own - 0.12f * hop * rest, (k.Gown ? 0.11f : 0.20f) * own + 0.03f * hop * rest);
+            float air = 0.5f - 0.5f * s * Cos(p);
+            Pose.Arm arm = o.Reach(i, float.Lerp(0.20f * k.Broad + k.Belly, 0.27f, air), float.Lerp(0.10f, 0.76f, air), float.Lerp(0.05f, 0.13f, air), V(1, -0.2f, -0.35f + 0.4f * air));
+            arm.Fingers = Vector3.Lerp(V(s * -0.5f, -0.45f, 0.75f), V(s * -0.25f, 1, 0.1f), air);
+        }
+        SetDown(o, k);
     }
 
     // ---- quarrels ----
