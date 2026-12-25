@@ -436,7 +436,7 @@ public static partial class Architecture
         if (m.Middle) { m.Box(KitMaterial.Timber, Times(bark, 0.8f), new(x0, 0, 0), new(x1, high, deep), Sides.Bottom | Sides.Back, Vector3.UnitZ); return; }
         int wide = (int)((x1 - x0) / (2 * r)), tall = (int)(high / (1.75f * r));
         // The logs are only seen from their ends, against the dark of the pile.
-        m.Box(KitMaterial.Timber, Times(bark, 0.45f), new(x0 + 0.04f, 0, 0), new(x1 - 0.04f, high - r, deep), Sides.Bottom | Sides.Back, Vector3.UnitZ);
+        m.Box(KitMaterial.Timber, Times(bark, 0.45f), new(x0 + 0.01f, 0, 0), new(x0 + 2 * r * wide - 0.01f, r * (1.75f * tall - 0.3f), deep), Sides.Bottom | Sides.Back, Vector3.UnitZ);
         for (int j = 0; j < tall; j++)
             for (int i = 0; i < wide - j % 2; i++)
             {

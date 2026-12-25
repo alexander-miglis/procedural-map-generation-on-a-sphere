@@ -29,7 +29,8 @@ public static partial class Architecture
     }
 
     /// <summary>One house as it is drawn from the deck: its front, how many storeys, its roof and what covers it.</summary>
-    private readonly record struct FrenchPlan(FrenchFace Face, int Floors, EnglishTop Top, int Cover, EnglishTimber Frame = EnglishTimber.Studs);
+    /// <param name="Pitch">Height of the roof for each metre of half its span, or 0 for as steep as they are in the north.</param>
+    private readonly record struct FrenchPlan(FrenchFace Face, int Floors, EnglishTop Top, int Cover, EnglishTimber Frame = EnglishTimber.Studs, float Pitch = 0);
 
     /// <summary>
     /// The coverings of a town. About half of it lies under blue slate; the rest is what the country around has.
@@ -169,7 +170,7 @@ public static partial class Architecture
         var house = new EnglishHouse
         {
             X0 = -hw, X1 = hw, Z0 = -d / 2 + 0.1f, Z1 = front, Storeys = storeys, Free = free, Top = p.Top, Oak = oak, Dressed = dressed, Cover = t.Cover, CoverTint = t.Slate,
-            Pitch = p.Top == EnglishTop.Eaves ? Draw(rng, 1.05f, 1.35f) : Draw(rng, 1.45f, 1.85f), Clip = Draw(rng, 0.35f, 0.6f), Lean = 0.6f, Sag = wealth == 2 ? 0 : Draw(rng, 0.02f, 0.13f), Brackets = bays + 1,
+            Pitch = p.Pitch > 0 ? p.Pitch : p.Top == EnglishTop.Eaves ? Draw(rng, 1.05f, 1.35f) : Draw(rng, 1.45f, 1.85f), Clip = Draw(rng, 0.35f, 0.6f), Lean = 0.6f, Sag = wealth == 2 ? 0 : Draw(rng, 0.02f, 0.13f), Brackets = bays + 1,
             Verge = masonry ? 0.12f : 0.32f,
             Holes = Openings
         };
@@ -206,6 +207,7 @@ public static partial class Architecture
                 List<Opening> holes = FrenchLights(face, t, s, look, k, wide, high, bays);
                 if (k < floors - 1) return holes;
                 float half = p.Top == EnglishTop.Twin ? wide / 4 : 0;
+                if (half > 0 && p.Pitch > 0) return holes;
                 if (p.Top is EnglishTop.Gable or EnglishTop.HalfHip or EnglishTop.Stepped or EnglishTop.Coped or EnglishTop.Twin)
                     foreach (int e in half > 0 ? (ReadOnlySpan<int>)[-1, 1] : [1])
                         holes.Add(masonry ? FrenchOgive(e * half, high + 0.55f, 0.8f, 1.35f, t, 0) with { Levels = 0, Frame = 0.14f }
@@ -255,7 +257,8 @@ public static partial class Architecture
         house.Stack(m, side * 0.86f, house.Across ? Draw(rng, -0.35f, -0.1f) : Draw(rng, -0.6f, -0.2f), Draw(rng, 0.7f, 1.3f), house.Across ? 0.7f : 0.62f, Draw(rng, 1.0f, 1.5f), stackOf, stack);
         if (bays > 3 && !m.Far) house.Stack(m, -side * 0.86f, house.Across ? 0.12f : 0.1f, Draw(rng, 0.6f, 1.1f), 0.7f, 1.0f, stackOf, stack);
         else if (bays > 3) { var (x, z, _) = house.Spot(-side * 0.86f, house.Across ? 0.12f : 0.1f); m.Anchor("chimney", new(Math.Clamp(x, house.Left + 0.45f, house.Right - 0.45f), house.Ridge + Draw(rng, 0.6f, 1.1f) + 0.3f, z), Vector3.UnitY); }
-        float wide = width / Math.Max(1, bays);
+        // Nobody can stand up under a flat one.
+        if (p.Pitch > 0) return;
         if (house.Across)
         {
             int look = (n / 3 + bays) % 4, count = bays < 3 ? 1 : look == 1 ? 1 : Math.Min(3, bays - 1);

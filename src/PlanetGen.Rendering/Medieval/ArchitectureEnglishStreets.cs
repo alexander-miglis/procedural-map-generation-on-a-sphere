@@ -597,7 +597,7 @@ public static partial class Architecture
     {
         bool hoist = kind == EnglishLucam.Hoist;
         Opening window = like ?? (hoist ? new Opening(0, 0.12f, Math.Min(1.1f, w - 0.5f), h - 0.2f, Head.Flat, Fill.Door) { Tint = Times(oak, 0.9f), FrameTint = oak, Frame = 0.09f, Depth = 0.1f }
-                                        : new Opening(0, 0.34f, w - 0.46f, h - 0.46f) { FrameTint = oak, Frame = 0.08f, Depth = 0.1f, Uprights = w > 1.5f ? 2 : 1, Levels = 1 });
+                                        : new Opening(0, 0.34f, w - 0.46f, h - (kind == EnglishLucam.Hipped ? 0.54f : 0.46f)) { FrameTint = oak, Frame = 0.08f, Depth = 0.1f, Uprights = w > 1.5f ? 2 : 1, Levels = 1 });
         // A hatch in a roof is not a way in.
         if (window.Fill == Fill.Door) window = window with { Fill = Fill.Boards };
         using var _ = m.At(x, foot - 0.1f, front);
