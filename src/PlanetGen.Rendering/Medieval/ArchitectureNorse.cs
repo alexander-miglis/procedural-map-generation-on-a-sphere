@@ -17,7 +17,7 @@ public static partial class Architecture
         new(Structure.Palace, (s, _, l) => NorsePalace(s, l), 14000, 3000, 500),
         new(Structure.TownHall, (s, _, l) => NorseTownHall(s, l), 9000, 2000, 350),
         new(Structure.TownHouse, (s, _, l) => NorseTownHouse(s, 6.5f, 10, false, l), 2700, 600, 60),
-        new(Structure.TerracedHouse, (s, _, l) => NorseTownHouse(s, 5.5f, 10, true, l), 2700, 600, 60),
+        new(Structure.TerracedHouse, (s, _, l) => NorseTerracedHouse(s, l), 2700, 600, 60),
         new(Structure.MerchantHouse, (s, _, l) => NorseMerchant(s, l), 4200, 720, 160),
         new(Structure.Cottage, (s, _, l) => NorseCottage(s, l), 2700, 600, 60),
         new(Structure.Longhouse, (s, _, l) => NorseLonghouse(s, 18, 6, l), 2700, 600, 60),
@@ -35,6 +35,13 @@ public static partial class Architecture
         new(Structure.WaysideCross, (s, _, l) => NorseWayside(s, l), 1500, 350, 60),
         new(Structure.TriumphalArch, (s, _, l) => NorseTriumph(s, l), 3000, 1150, 290),
         new(Structure.Lighthouse, (s, _, l) => NorseBeacon(s, l), 4000, 1000, 200),
+        new(Structure.NarrowHouse, (s, _, l) => NorseNarrowHouse(s, l), 2200, 450, 50),
+        new(Structure.WideHouse, (s, _, l) => NorseWideHouse(s, l), 3600, 700, 110),
+        new(Structure.CornerHouse, (s, _, l) => NorseCornerHouse(s, l), 3600, 700, 110),
+        new(Structure.TowerHouse, (s, _, l) => NorseTowerHouse(s, l), 3600, 700, 110),
+        new(Structure.ArcadeHouse, (s, _, l) => NorseArcadeHouse(s, l), 3600, 700, 110),
+        new(Structure.Tenement, (s, _, l) => NorseTenement(s, l), 3600, 700, 110),
+        new(Structure.CourtyardHouse, (s, _, l) => NorseCourtyardHouse(s, l), 7000, 1500, 260),
     ];
 
     // ---- What it is painted with ------------------------------------------------------------------
