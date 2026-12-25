@@ -18,42 +18,61 @@ public sealed class SettlementScene
     /// <summary>How far these are drawn, metres. Beyond it they are thinner than a pixel.</summary>
     private const double HedgeRange = 1500, StoneRange = 700, FenceRange = 320;
 
-    private sealed class Item
+    // These are rows in a few arrays and not objects of their own. A city has a hundred thousand of them, and every
+    // object that is still in use has to be moved, with everything halted, when memory is cleared.
+    private struct Item
     {
-        public required KitModel Model;
-        public required KitPlace Place;
-        public required double Range;
+        public KitModel Model;
+        public KitPlace Place;
+        public double Range;
         public double Spin;          // turns about its own front, radians a second
-        public Core.Society.TownLife? Home;     // whose house it is, and which of theirs
+    }
+
+    /// <summary>What may have a fire in it.</summary>
+    private struct House
+    {
+        public KitModel Model;
+        public KitPlace Place;
+        public Core.Society.TownLife? Home;     // whose it is, and which of theirs
         public int Building;
-        public float[] Fires = [];   // under each of its chimneys
-        public double Lit = double.NaN;
+        public float[]? Fires;       // under each of its chimneys
+        public double Lit;
     }
 
     private sealed class Patch
     {
         public Vec3 Middle;
         public double Level, Radius, Range;
-        public readonly List<Item> Items = new();
+        /// <summary>What was put there, until it is packed.</summary>
+        public List<Item> Items = new();
 
-        /// <summary>The same as arrays, those that are drawn farthest first: a fence is soon too small to see.</summary>
+        /// <summary>The same, those that are drawn farthest first: a fence is soon too small to see.</summary>
         public Standing[] Standing = [];
         public float[] Described = [];
-        public Item[] Of = [], Turning = [];
+        /// <summary>The first of them again, without the fences.</summary>
+        public House[] Houses = [];
+        public Item[] Turning = [];
 
         public void Pack()
         {
-            Of = Items.Where(i => i.Spin == 0).OrderByDescending(i => i.Range).ToArray();
+            Item[] still = Items.Where(i => i.Spin == 0).OrderByDescending(i => i.Range).ToArray();
             Turning = Items.Where(i => i.Spin != 0).ToArray();
-            Described = new float[Of.Length * KitRenderer.InstanceFloats];
-            for (int i = 0; i < Of.Length; i++) KitRenderer.Describe(Of[i].Place, Described.AsSpan(i * KitRenderer.InstanceFloats, KitRenderer.InstanceFloats));
-            Standing = Of.Select(i => PlanetGen.App.Standing.Of(i.Model, i.Place, i.Range)).ToArray();
+            Described = GC.AllocateUninitializedArray<float>(still.Length * KitRenderer.InstanceFloats, pinned: true);
+            Standing = new Standing[still.Length];
+            Houses = new House[still.Count(i => i.Range > HedgeRange)];
+            for (int i = 0; i < still.Length; i++)
+            {
+                KitRenderer.Describe(still[i].Place, Described.AsSpan(i * KitRenderer.InstanceFloats, KitRenderer.InstanceFloats));
+                Standing[i] = PlanetGen.App.Standing.Of(still[i].Model, still[i].Place, still[i].Range);
+                if (i < Houses.Length) Houses[i] = new House { Model = still[i].Model, Place = still[i].Place, Lit = double.NaN };
+            }
+            Items = [];
         }
     }
 
     private readonly List<Patch> _patches = new();
 
-    public int Count => _patches.Sum(p => p.Items.Count);
+    public int Count => _patches.Sum(p => p.Items.Count + p.Standing.Length + p.Turning.Length);
 
     /// <summary>Tells the houses who lives in them, so that there is smoke when somebody feeds a fire.</summary>
     public void Kindle(IReadOnlyList<Core.Society.Inhabited> places)
@@ -61,8 +80,9 @@ public sealed class SettlementScene
         var homes = new Dictionary<Vec3, (Core.Society.TownLife, int)>();
         foreach (var place in places)
             for (int i = 0; i < place.Buildings.Count; i++) homes.TryAdd(place.Buildings[i].At, (place.Life, i));
-        foreach (Item item in _patches.SelectMany(p => p.Items))
-            if (homes.TryGetValue(item.Place.At, out var home)) (item.Home, item.Building) = home;
+        foreach (Patch patch in _patches)
+            foreach (ref House house in patch.Houses.AsSpan())
+                if (homes.TryGetValue(house.Place.At, out var home)) (house.Home, house.Building) = home;
     }
 
     /// <summary>How many houses may look after their fires in one picture. All of a city at once can be felt.</summary>
@@ -83,18 +103,19 @@ public sealed class SettlementScene
             {
                 ref readonly Standing it = ref standing[k];
                 if (distance - patch.Radius > it.Range) break;
-                if (it.Model.Shines || near && it.Model.Chimneys.Length > 0)
+                if (k < patch.Houses.Length && (it.Model.Shines || near && it.Model.Chimneys.Length > 0))
                 {
-                    Item item = patch.Of[k];
-                    if (near && item.Home != null && stoking > 0
-                        && (item.Fires.Length != item.Model.Chimneys.Length || !(Math.Abs(now.Hours - item.Lit) < 0.02)))
+                    ref House house = ref patch.Houses[k];
+                    float[] fires = house.Fires ?? [];
+                    if (near && house.Home != null && stoking > 0
+                        && (fires.Length != house.Model.Chimneys.Length || !(Math.Abs(now.Hours - house.Lit) < 0.02)))
                     {
                         stoking--;
-                        if (item.Fires.Length != item.Model.Chimneys.Length) item.Fires = new float[item.Model.Chimneys.Length];
-                        for (int i = 0; i < item.Fires.Length; i++) item.Fires[i] = (float)item.Home.Smoke(item.Building, i, now, chill);
-                        item.Lit = now.Hours;
+                        if (fires.Length != house.Model.Chimneys.Length) house.Fires = fires = new float[house.Model.Chimneys.Length];
+                        for (int i = 0; i < fires.Length; i++) fires[i] = (float)house.Home.Smoke(house.Building, i, now, chill);
+                        house.Lit = now.Hours;
                     }
-                    kit.Burn(item.Model, item.Place, item.Fires);
+                    kit.Burn(house.Model, house.Place, fires);
                 }
                 kit.Add(it, patch.Described.AsSpan(k * KitRenderer.InstanceFloats, KitRenderer.InstanceFloats), inside);
             }
@@ -317,11 +338,11 @@ public sealed class SettlementScene
         Parallel.ForEach(_patches, patch =>
         {
             double level = double.NaN;
-            for (int i = 0; i < patch.Items.Count; i++)
+            foreach (ref Item item in System.Runtime.InteropServices.CollectionsMarshal.AsSpan(patch.Items))
             {
-                if (!double.IsNaN(patch.Items[i].Place.Level)) continue;
+                if (!double.IsNaN(item.Place.Level)) continue;
                 if (double.IsNaN(level)) level = ground.At(patch.Middle, 30).HeightMeters;
-                patch.Items[i].Place = patch.Items[i].Place with { Level = level };
+                item.Place.Level = level;
             }
             if (double.IsNaN(patch.Level)) patch.Level = double.IsNaN(level) ? 0 : level;
             patch.Radius = patch.Items.Max(i => Geo.Meters(patch.Middle, i.Place.At) + Math.Abs(patch.Level - i.Place.Level) + i.Model.Radius) + 15;

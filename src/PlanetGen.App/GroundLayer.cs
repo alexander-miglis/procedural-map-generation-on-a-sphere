@@ -333,34 +333,35 @@ public sealed class GroundLayer : IDisposable
     {
         private const double Cell = 1000;
         private readonly int _floats;
-        private readonly Dictionary<(int Layer, int X, int Y), (List<float[]> Items, double Radius)> _cells = new();
+        private readonly Dictionary<(int Layer, int X, int Y), (List<float> Items, double Radius)> _cells = new();
 
         /// <summary>What is added from now on is drawn over everything in the layers below.</summary>
         public int Layer { get; set; }
 
         public Pile(int floats) => _floats = floats;
 
-        public int Count => _cells.Values.Sum(c => c.Items.Count);
+        public int Count => _cells.Values.Sum(c => c.Items.Count) / _floats;
 
         public void Add(LocalFrame frame, Vec3 at, double extent, float[] item)
         {
             if (item.Length != _floats) throw new ArgumentException($"{item.Length} numbers where {_floats} belong", nameof(item));
             var (x, y) = frame.ToLocal(at);
             var key = (Layer, (int)Math.Floor(x / Cell), (int)Math.Floor(y / Cell));
-            var (items, radius) = _cells.TryGetValue(key, out var cell) ? cell : (new List<float[]>(), 0.0);
-            items.Add(item);
+            var (items, radius) = _cells.TryGetValue(key, out var cell) ? cell : (new List<float>(), 0.0);
+            items.AddRange(item);
             _cells[key] = (items, Math.Max(radius, extent + Cell * 0.71));
         }
 
         public (float[] Data, List<Run> Runs) Sorted()
         {
-            var data = new float[Math.Max(1, _cells.Values.Sum(c => c.Items.Count)) * _floats];
+            var data = new float[Math.Max(1, Count) * _floats];
             var runs = new List<Run>();
             int next = 0;
             foreach (var (key, cell) in _cells.OrderBy(c => c.Key))
             {
-                runs.Add(new Run((key.X + 0.5) * Cell, (key.Y + 0.5) * Cell, cell.Radius, next, cell.Items.Count));
-                foreach (float[] item in cell.Items) item.CopyTo(data, _floats * next++);
+                runs.Add(new Run((key.X + 0.5) * Cell, (key.Y + 0.5) * Cell, cell.Radius, next, cell.Items.Count / _floats));
+                cell.Items.CopyTo(data, _floats * next);
+                next += cell.Items.Count / _floats;
             }
             return (data, runs);
         }

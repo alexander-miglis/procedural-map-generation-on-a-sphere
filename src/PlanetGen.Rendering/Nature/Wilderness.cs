@@ -254,8 +254,9 @@ public sealed class Wilderness
         (double Order, int Index)[] order = ArrayPool<(double, int)>.Shared.Rent(count);
         for (int i = 0; i < count; i++) order[i] = (heap[i].Order, i);
         order.AsSpan(0, count).Sort(static (a, b) => a.Order != b.Order ? a.Order.CompareTo(b.Order) : a.Index.CompareTo(b.Index));
-        var items = new Sown[count];
-        var heights = new float[count];
+        // Set apart from what is moved about when memory is cleared: these come by the thousand, and stay a while.
+        Sown[] items = GC.AllocateUninitializedArray<Sown>(count, pinned: true);
+        float[] heights = GC.AllocateUninitializedArray<float>(count, pinned: true);
         for (int i = 0; i < count; i++) (items[i], heights[i], _) = heap[order[i].Index];
         ArrayPool<(double, int)>.Shared.Return(order);
         _heap = heap;
