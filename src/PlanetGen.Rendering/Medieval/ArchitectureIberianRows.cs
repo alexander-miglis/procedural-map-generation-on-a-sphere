@@ -392,6 +392,6 @@ public static partial class Architecture
     {
         if (!loft) return;
         IberianSkin skin = body.Above;
-        front.Later(() => IberianSolana(m, new Facade(new(0, 0, body.Face), Vector3.UnitX), body.Wide / 2, attic, eaves - attic, 1.6f, arches ? wide ? body.Wide > 9 ? 7 : 5 : thin ? 3 : 5 : wide ? 4 : thin ? 2 : 3, arches, skin.Wall, skin.Tint, oak, new IberianOrder(IberianHead.Round, skin.Wall, skin.Tint, skin.Frame, skin.Frame)));
+        front.Later(() => IberianSolana(m, new Facade(new(body.Middle, 0, body.Face), Vector3.UnitX), body.Wide / 2, attic, eaves - attic, 1.6f, arches ? wide ? body.Wide > 9 ? 7 : 5 : thin ? 3 : 5 : wide ? 4 : thin ? 2 : 3, arches, skin.Wall, skin.Tint, oak, new IberianOrder(IberianHead.Round, skin.Wall, skin.Tint, skin.Frame, skin.Frame)));
     }
 }

@@ -143,12 +143,15 @@ public static partial class Architecture
     private static void IberianSolana(Mason m, in Facade f, float half, float y, float h, float deep, int bays, bool arches, KitMaterial wall, uint tint, uint oak, in IberianOrder o)
     {
         const float rail = 0.85f, thick = 0.3f;
-        if (m.Far) bays = 1;
         m.Anchor("window", f.At(0, y + (rail + h) / 2, 0.02f), f.Out);
         float foot = y + rail, top = y + h, cheek = arches ? 0.36f : 0.02f;
-        if (arches || m.Far)
-            IberianArcade(m, f, -half + cheek, half - cheek, foot, foot + (h - rail) * 0.42f, top, bays, thick, o with { Wall = wall, Tint = tint, Band = 0, Shaft = 0.085f, Plain = true, Steps = (1, 2) }, cheek);
-        if (m.Far) return;
+        if (m.Far)
+        {
+            m.Quad(wall, tint, f.At(-half, foot), f.At(half, foot), f.At(half, top), f.At(-half, top));
+            m.Quad(KitMaterial.Plaster, Rgb(0.34f, 0.27f, 0.22f), f.At(-half * 0.92f, foot + 0.05f, 0.04f), f.At(half * 0.92f, foot + 0.05f, 0.04f), f.At(half * 0.92f, top - 0.25f, 0.04f), f.At(-half * 0.92f, top - 0.25f, 0.04f));
+            return;
+        }
+        if (arches) IberianArcade(m, f, -half + cheek, half - cheek, foot, foot + (h - rail) * 0.42f, top, bays, thick, o with { Wall = wall, Tint = tint, Band = 0, Shaft = 0.085f, Plain = true, Steps = (1, 2) }, cheek);
         Facade rear = new(f.At(0, 0, -deep), f.Right);
         uint dim = Times(tint, 0.88f);
         m.Quad(wall, dim, rear.At(-half, y), rear.At(half, y), rear.At(half, top), rear.At(-half, top));

@@ -78,6 +78,8 @@ public static partial class Architecture
         /// <summary>How far the ridge has sunk in the middle.</summary>
         public float Sag { get; init; }
         public float Pitch { get; init; } = 0.44f;
+        /// <summary>One walks under it, so that its underside shows even from afar.</summary>
+        public bool Open { get; init; }
     }
 
     private static void IberianTiled(Mason m, in IberianPitch r, in IberianCover c)
@@ -103,7 +105,8 @@ public static partial class Architecture
             m.Quad(cover.Pan, cover.Under, a, b, e, d, grain);
             if (m.Far)
             {
-                if (MathF.Abs(a.Z - wall) > 0.05f) m.Quad(KitMaterial.Planks, board, new(a.X, low, wall), new(b.X, low, wall), b, a, grain);
+                if (p.Open) m.Quad(KitMaterial.Planks, board, b, a, d, e, grain);
+                else if (MathF.Abs(a.Z - wall) > 0.05f) m.Quad(KitMaterial.Planks, board, new(a.X, low, wall), new(b.X, low, wall), b, a, grain);
                 return;
             }
             m.Quad(KitMaterial.Planks, board, R(i, 0), R(j, 0), foot(j, 0), foot(i, 0), grain);

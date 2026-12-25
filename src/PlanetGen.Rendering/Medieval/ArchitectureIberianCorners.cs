@@ -56,7 +56,7 @@ public static partial class Architecture
             }
             foreach (int s in (ReadOnlySpan<int>)[1, 3])
             {
-                if (s == 1 ? !right : !left) continue;
+                if ((s == 1 ? !right : !left) || party.HasFlag(IberianSides[s])) continue;
                 Facade f = Facade.Around(s, b.X0, b.X1, inner, b.Z1);
                 m.Quad(KitMaterial.Plaster, IberianDim, f.At(-r.Deep / 2 + 0.3f, 0, 0.04f), f.At(r.Deep / 2 - 0.3f, 0, 0.04f), f.At(r.Deep / 2 - 0.3f, top, 0.04f), f.At(-r.Deep / 2 + 0.3f, top, 0.04f));
             }

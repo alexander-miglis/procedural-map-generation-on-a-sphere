@@ -9,7 +9,7 @@ namespace PlanetGen.Rendering.Medieval;
 // What hangs on the front of an Iberian house: doors, shops, balconies, latticed boxes, awnings, signs, and the marks of its age.
 public static partial class Architecture
 {
-    private enum IberianTrade { None, Baker, Potter, Weaver, Shoemaker, Smith, Vintner, Fishmonger, Barber, Spicer, Cooper, Tanner }
+    private enum IberianTrade { None, Baker, Potter, Weaver, Shoemaker, Smith, Vintner, Fishmonger, Barber, Spicer, Cooper, Tanner, Carpenter, Dyer }
 
     /// <summary>
     /// Plans the openings of one wall, and what is hung on them once the wall is there. The same calls
@@ -115,7 +115,7 @@ public static partial class Architecture
                 if (m.Far) return;
                 if (flush) { IberianWares(m, new Facade(f.At(0, 0, -0.42f), f.Right), x, sill, w, trade, dye); return; }
                 m.Slab(f, KitMaterial.Planks, oak, x - w / 2 - 0.1f, x + w / 2 + 0.1f, sill - 0.08f, sill + 0.02f, 0.5f, f.Right);
-                if (m.Near) foreach (int s in (ReadOnlySpan<int>)[-1, 1]) m.Beam(KitMaterial.Timber, oak, f.At(x + s * w * 0.36f, sill - 0.55f, -0.02f), f.At(x + s * w * 0.36f, sill - 0.1f, 0.4f), 0.07f, 0.07f, false);
+                if (m.Near) foreach (int s in (ReadOnlySpan<int>)[-1, 1]) m.Beam(KitMaterial.Timber, oak, f.At(x + s * w * 0.36f, sill - 0.55f, -0.02f), f.At(x + s * w * 0.36f, sill - 0.1f, 0.4f), 0.07f, 0.07f);
                 IberianWares(m, f, x, sill + 0.02f, w, trade, dye);
                 float over = sill + h + (arch ? 0.24f : 0.2f);
                 if (awning == 1) IberianAwning(m, f, x - w / 2 - 0.25f, x + w / 2 + 0.25f, over, dye);
@@ -187,7 +187,7 @@ public static partial class Architecture
     private static uint IberianGood(IberianTrade trade, int i) => trade switch
     {
         IberianTrade.Baker => (i % 2) == 0 ? Rgb(0.86f, 0.58f, 0.30f) : Rgb(0.94f, 0.70f, 0.40f),
-        IberianTrade.Weaver => (i % 4) switch { 0 => Rgb(0.78f, 0.24f, 0.18f), 1 => Rgb(0.26f, 0.38f, 0.64f), 2 => Rgb(0.92f, 0.74f, 0.30f), _ => Rgb(0.36f, 0.54f, 0.36f) },
+        IberianTrade.Weaver or IberianTrade.Dyer => (i % 4) switch { 0 => Rgb(0.78f, 0.24f, 0.18f), 1 => Rgb(0.26f, 0.38f, 0.64f), 2 => Rgb(0.92f, 0.74f, 0.30f), _ => Rgb(0.36f, 0.54f, 0.36f) },
         IberianTrade.Potter => (i % 3) switch { 0 => Rgb(0.80f, 0.46f, 0.30f), 1 => Rgb(0.36f, 0.60f, 0.46f), _ => Rgb(0.96f, 0.92f, 0.84f) },
         IberianTrade.Fishmonger => (i % 2) == 0 ? Rgb(0.62f, 0.70f, 0.76f) : Rgb(0.80f, 0.62f, 0.54f),
         IberianTrade.Spicer => (i % 4) switch { 0 => Rgb(0.90f, 0.62f, 0.16f), 1 => Rgb(0.70f, 0.24f, 0.14f), 2 => Rgb(0.50f, 0.56f, 0.24f), _ => Rgb(0.94f, 0.84f, 0.60f) },
@@ -348,7 +348,7 @@ public static partial class Architecture
         void Cut(uint tint, float at, params Vector2[] p)
         {
             var a = new Vector3[p.Length];
-            at *= 0.4f;
+            at *= 0.2f;
             for (int i = 0; i < p.Length; i++) a[i] = g.At(p[i], at);
             m.Poly(KitMaterial.Plaster, tint, a);
             for (int i = 0; i < p.Length; i++) a[i] = g.At(p[^(i + 1)], -at);
@@ -387,6 +387,15 @@ public static partial class Architecture
             case IberianTrade.Shoemaker or IberianTrade.Tanner:
                 Cut(Rgb(0.50f, 0.28f, 0.16f), 0.02f, new(-0.16f, -0.52f), new(0.24f, -0.52f), new(0.25f, -0.42f), new(0.02f, -0.34f), new(-0.16f, -0.34f));
                 Cut(Rgb(0.50f, 0.28f, 0.16f), 0.021f, new(-0.16f, -0.34f), new(0.02f, -0.34f), new(0.04f, -0.05f), new(-0.17f, -0.05f));
+                break;
+            case IberianTrade.Dyer:
+                // Three hanks of yarn.
+                for (int i = 0; i < 3; i++) Cut(IberianDyed(i, trade), 0.02f, new(-0.24f + i * 0.17f, -0.50f), new(-0.10f + i * 0.17f, -0.50f), new(-0.13f + i * 0.17f, -0.05f), new(-0.21f + i * 0.17f, -0.05f));
+                break;
+            case IberianTrade.Carpenter:
+                // A saw.
+                Cut(iron, 0.02f, new(-0.26f, -0.22f), new(0.12f, -0.38f), new(0.12f, -0.14f), new(-0.26f, -0.14f));
+                Cut(Rgb(0.60f, 0.38f, 0.22f), 0.03f, new(0.10f, -0.42f), new(0.27f, -0.42f), new(0.27f, -0.10f), new(0.10f, -0.10f));
                 break;
             case IberianTrade.Smith:
                 Bar(iron, 0.02f, -0.2f, -0.48f, 0.12f, -0.12f, 0.07f);
