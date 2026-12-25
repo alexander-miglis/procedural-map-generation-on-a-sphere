@@ -136,29 +136,6 @@ public static partial class Architecture
         return m.Mesh;
     }
 
-    /// <summary>A smooth low dome, as over a bath or a public oven, with rows of small holes for light and steam.</summary>
-    /// <param name="flat">Its height as a part of its radius.</param>
-    /// <param name="rows">Rows of holes near by; 0 for none.</param>
-    private static void IberianVault(Mason m, float x, float z, float r, float y, float flat, KitMaterial coat, uint tint, int rows)
-    {
-        int sides = m.Pick(14, 8, 6), steps = m.Pick(5, 3, 2);
-        var cap = new Vector2[steps + 1];
-        for (int i = 0; i <= steps; i++) { float a = QuarterTurn * i / steps; cap[i] = new(Math.Max(0.02f, r * MathF.Cos(a)), y + r * flat * MathF.Sin(a)); }
-        m.Lathe(coat, tint, x, z, sides, cap);
-        if (!m.Near) return;
-        for (int j = 0; j < rows; j++)
-            for (int i = 0; i < 8 - j * 3; i++)
-            {
-                // A star of glass in a collar of clay.
-                float t = MathF.Tau * (i + 0.5f * j) / (8 - j * 3), a = 0.62f + 0.42f * j;
-                Vector3 n = Vector3.Normalize(new(MathF.Sin(t) * MathF.Cos(a) * flat, MathF.Sin(a), MathF.Cos(t) * MathF.Cos(a) * flat)), p = new(x + MathF.Sin(t) * r * MathF.Cos(a), y + r * flat * MathF.Sin(a), z + MathF.Cos(t) * r * MathF.Cos(a));
-                m.Beam(KitMaterial.Plaster, Rgb(0.84f, 0.56f, 0.40f), p - n * 0.1f, p + n * 0.1f, 0.24f, 0.24f);
-                Vector3 u = Vector3.Normalize(Vector3.Cross(Vector3.UnitY, n)) * 0.075f, v = Vector3.Cross(n, u), c = p + n * 0.106f;
-                m.Quad(KitMaterial.Glass, White, c - u - v, c + u - v, c + u + v, c - u + v);
-            }
-        m.Lathe(coat, Times(tint, 0.94f), x, z, 7, [new(0.16f, y + r * flat - 0.04f), new(0.13f, y + r * flat + 0.18f), new(0.01f, y + r * flat + 0.26f)]);
-    }
-
     // ---- The workshop -------------------------------------------------------------------------------
 
     /// <param name="Plan">0 the ground floor open to the street, 1 a shed on posts before the house, 2 a yard beside it.</param>

@@ -538,7 +538,7 @@ public static partial class Architecture
         if (skin.Wall == KitMaterial.Plaster && skin.Studs == 0)
         {
             uint core = skin.Core == KitMaterial.Earth ? Rgb(1, 0.86f, 0.66f) : skin.Core == KitMaterial.Brick ? Rgb(1, 0.90f, 0.78f) : Rgb(1, 0.94f, 0.80f);
-            for (int s = 1; s < 4 && blank; s += 2) if ((kind + s) % 4 != 0) IberianScar(m, b.Wall(s), (s - 2) * b.Deep * 0.16f, b.High * 0.76f, 2.6f, 1.7f, skin.Core, core, skin.Tint);
+            for (int s = 1; s < 4 && blank && (b.Foot == 0 || b.High - b.Foot > 2.4f); s += 2) if ((kind + s) % 4 != 0) IberianScar(m, b.Wall(s), (s - 2) * b.Deep * 0.16f, b.High * 0.76f, Math.Min(2.6f, b.Deep * 0.4f), 1.7f, skin.Core, core, skin.Tint);
             if (kind % 2 == 1)
             {
                 Vector2[] spots = [new(side * (hw - 0.55f), ground + 0.15f), new(-side * (hw - 0.6f), 0.95f), new(0.1f, ground + 0.3f), new(-side * (hw - 0.5f), street.High - 0.8f)];
@@ -550,6 +550,6 @@ public static partial class Architecture
                 }
             }
         }
-        if (kind == 4 && b.Jetty == 0 && w > 5) IberianCreeper(m, front.Plane(0), side * (hw - 0.3f), Math.Min(street.High - 0.4f, 5.5f), 1.0f, hw, bloom);
+        if (kind == 4 && b.Jetty == 0 && b.Foot == 0 && w > 5) IberianCreeper(m, front.Plane(0), side * (hw - 0.3f), Math.Min(street.High - 0.4f, 5.5f), 1.0f, hw, bloom);
     }
 }

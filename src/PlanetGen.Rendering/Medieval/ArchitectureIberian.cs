@@ -36,6 +36,7 @@ public static partial class Architecture
         new(Structure.Bakery, (s, _, l) => IberianBakery(s, l), 3600, 700, 110),
         new(Structure.Workshop, (s, _, l) => IberianWorkshop(s, l), 3600, 700, 110),
         new(Structure.Brewery, (s, _, l) => IberianBrewery(s, l), 4200, 900, 160),
+        new(Structure.Bathhouse, (s, _, l) => IberianBathhouse(s, l), 4200, 900, 160),
         new(Structure.TowerHouse, (s, _, l) => IberianTowerHouse(s, l), 3600, 700, 110),
         new(Structure.ArcadeHouse, (s, _, l) => IberianRowHouse("iberian arcade house", s, l, 8, 12, IberianArcadePack, 110), 3600, 700, 110),
         new(Structure.PlasterHouse, (s, _, l) => IberianRowHouse("iberian plaster house", s, l, 7.8f, 9, IberianPlasterPack, 60), 2700, 600, 60),
@@ -818,7 +819,8 @@ public static partial class Architecture
 
     /// <summary>A half-orange dome on an eight-sided drum, with a ball on top. Gilded, tiled or scaled.</summary>
     /// <param name="point">How much taller than half round.</param>
-    private static void IberianDome(Mason m, float x, float z, float r, float y, float drum, KitMaterial wall, uint tint, KitMaterial cover, uint coat, uint dressed, float point = 1.05f, bool lantern = false)
+    /// <param name="plain">Its lantern is there for the steam: low, dark, and without gold.</param>
+    private static void IberianDome(Mason m, float x, float z, float r, float y, float drum, KitMaterial wall, uint tint, KitMaterial cover, uint coat, uint dressed, float point = 1.05f, bool lantern = false, bool plain = false)
     {
         int sides = 8;
         m.Lathe(wall, tint, x, z, sides, [new(r, y), new(r, y + drum)], false, 0.5f);
@@ -841,7 +843,7 @@ public static partial class Architecture
                 float t = MathF.Tau * (k + 0.5f) / sides;
                 Vector3 way = new(MathF.Sin(t), 0, MathF.Cos(t));
                 for (int i = 0; i + 1 < steps; i++)
-                    m.Beam(cover, Times(coat, 0.8f), new Vector3(x, cap[i].Y, z) + way * cap[i].X, new Vector3(x, cap[i + 1].Y, z) + way * cap[i + 1].X, r * (i % 2 == 0 ? 0.07f : 0.063f), r * 0.06f, !lantern && i % 2 == 0, way);
+                    m.Beam(cover, Times(coat, 0.8f), new Vector3(x, cap[i].Y, z) + way * cap[i].X, new Vector3(x, cap[i + 1].Y, z) + way * cap[i + 1].X, r * (i % 2 == 0 ? 0.07f : 0.063f), r * 0.06f, plain || !lantern && i % 2 == 0, way);
             }
         }
         if (!m.Far)
@@ -852,19 +854,27 @@ public static partial class Architecture
                 float t = MathF.Tau * k / sides, flat = r * MathF.Cos(MathF.PI / sides);
                 Vector3 way = new(MathF.Sin(t), 0, MathF.Cos(t));
                 var f = new Facade(new Vector3(x, y, z) + way * flat, new(way.Z, 0, -way.X));
-                float w = r * 0.15f, h = drum * 0.72f, l = drum * 0.2f;
-                if (m.Near) m.Poly(KitMaterial.Ashlar, dressed, [f.At(-w - 0.12f, l - 0.1f, 0.012f), f.At(w + 0.12f, l - 0.1f, 0.012f), f.At(w + 0.12f, h - w, 0.012f), f.At(0, h + 0.14f, 0.012f), f.At(-w - 0.12f, h - w, 0.012f)]);
-                m.Poly(KitMaterial.Glass, White, [f.At(-w, l, 0.03f), f.At(w, l, 0.03f), f.At(w, h - w, 0.03f), f.At(0, h, 0.03f), f.At(-w, h - w, 0.03f)]);
+                float w = r * 0.15f, h = drum * 0.72f, l = drum * 0.2f, near = plain ? 0.005f : 0.012f, pane = plain ? 0.012f : 0.03f;
+                if (m.Near) m.Poly(KitMaterial.Ashlar, dressed, [f.At(-w - 0.12f, l - 0.1f, near), f.At(w + 0.12f, l - 0.1f, near), f.At(w + 0.12f, h - w, near), f.At(0, h + 0.14f, near), f.At(-w - 0.12f, h - w, near)]);
+                m.Poly(KitMaterial.Glass, White, [f.At(-w, l, pane), f.At(w, l, pane), f.At(w, h - w, pane), f.At(0, h, pane), f.At(-w, h - w, pane)]);
             }
         if (lantern)
         {
-            float q = r * 0.24f, hq = r * 0.55f;
+            float q = r * 0.24f, hq = r * (plain ? 0.3f : 0.55f);
             m.Lathe(KitMaterial.Ashlar, dressed, x, z, m.Pick(8, 6, 4), [new(q, crown - q * 0.4f), new(q, crown + hq), new(q * 1.25f, crown + hq + 0.05f), new(0.03f, crown + hq + q * 1.5f)], false, 0.5f);
+            if (plain && m.Near)
+                for (int k = 0; k < 8; k++)
+                {
+                    float t = MathF.Tau * k / 8, flat = q * MathF.Cos(MathF.PI / 8);
+                    Vector3 way = new(MathF.Sin(t), 0, MathF.Cos(t));
+                    var f = new Facade(new Vector3(x, crown, z) + way * flat, new(way.Z, 0, -way.X));
+                    m.Quad(KitMaterial.Plaster, IberianDark, f.At(-q * 0.22f, hq * 0.25f, 0.012f), f.At(q * 0.22f, hq * 0.25f, 0.012f), f.At(q * 0.22f, hq * 0.88f, 0.012f), f.At(-q * 0.22f, hq * 0.88f, 0.012f));
+                }
             crown += hq + q * 1.4f;
         }
         // Something has to hide where the ribs run together.
         else if (m.Near) m.Lathe(KitMaterial.Ashlar, dressed, x, z, sides, [new(r * 0.31f, crown - r * point * 0.09f), new(r * 0.27f, crown + 0.08f), new(0.03f, crown + 0.2f)], false, 0.5f);
-        if (m.Near) m.Lathe(KitMaterial.Plaster, IberianGilt, x, z, 6, [new(0.04f, crown), new(0.16f, crown + 0.3f), new(0.05f, crown + 0.5f), new(0.12f, crown + 0.7f), new(0.02f, crown + 1.1f)]);
+        if (m.Near && !plain) m.Lathe(KitMaterial.Plaster, IberianGilt, x, z, 6, [new(0.04f, crown), new(0.16f, crown + 0.3f), new(0.05f, crown + 0.5f), new(0.12f, crown + 0.7f), new(0.02f, crown + 1.1f)]);
     }
 
     /// <summary>An orange tree in a court: clipped round, with fruit at the near level.</summary>

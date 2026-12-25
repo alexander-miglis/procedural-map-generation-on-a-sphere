@@ -9,7 +9,7 @@ namespace PlanetGen.Rendering.Medieval;
 // What hangs on the front of an Iberian house: doors, shops, balconies, latticed boxes, awnings, signs, and the marks of its age.
 public static partial class Architecture
 {
-    private enum IberianTrade { None, Baker, Potter, Weaver, Shoemaker, Smith, Vintner, Fishmonger, Barber, Spicer, Cooper, Tanner, Carpenter, Dyer }
+    private enum IberianTrade { None, Baker, Potter, Weaver, Shoemaker, Smith, Vintner, Fishmonger, Barber, Spicer, Cooper, Tanner, Carpenter, Dyer, Bather }
 
     /// <summary>
     /// Plans the openings of one wall, and what is hung on them once the wall is there. The same calls
@@ -393,6 +393,12 @@ public static partial class Architecture
             case IberianTrade.Dyer:
                 // Three hanks of yarn.
                 for (int i = 0; i < 3; i++) Cut(IberianDyed(i, trade), 0.02f, new(-0.24f + i * 0.17f, -0.50f), new(-0.10f + i * 0.17f, -0.50f), new(-0.13f + i * 0.17f, -0.05f), new(-0.21f + i * 0.17f, -0.05f));
+                break;
+            case IberianTrade.Bather:
+                // A copper tub, and the steam over it.
+                Cut(Rgb(0.92f, 0.56f, 0.34f), 0.02f, new(-0.17f, -0.52f), new(0.17f, -0.52f), new(0.26f, -0.26f), new(-0.26f, -0.26f));
+                Bar(Rgb(1, 0.76f, 0.50f), 0.03f, -0.28f, -0.27f, 0.28f, -0.27f, 0.05f);
+                for (int i = -1; i <= 1; i++) Bar(pale, 0.02f, i * 0.14f - 0.03f, -0.22f, i * 0.14f + 0.03f, -0.06f, 0.05f);
                 break;
             case IberianTrade.Carpenter:
                 // A saw.
