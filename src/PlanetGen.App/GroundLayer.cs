@@ -217,11 +217,24 @@ public sealed class GroundLayer : IDisposable
 
         var patches = new Pile(PatchFloats * 3);
         IEnumerable<(Patch, int)> In(int layer, IEnumerable<Patch> some) => some.Select(p => (p, layer));
+        // Under all else the towns themselves: nothing to see, but no litter of the woods lies between their houses.
+        patches.Layer = -1;
+        foreach (TownPlan plan in plans)
+        {
+            double across = plan.Outline.Length < 3 ? 0 : plan.Outline.Max(c => Geo.Meters(c, plan.Place.Position));
+            for (int i = 0; i < plan.Outline.Length && across > 0; i++)
+            {
+                var triangle = new float[PatchFloats * 3];
+                Place(triangle, 0, 3, plan.Place.Position);
+                Place(triangle, PatchFloats, PatchFloats + 3, plan.Outline[i]);
+                Place(triangle, 2 * PatchFloats, 2 * PatchFloats + 3, plan.Outline[(i + 1) % plan.Outline.Length]);
+                patches.Add(frame, plan.Place.Position, across + 30, triangle);
+            }
+        }
         foreach (var (patch, layer) in In(0, plans.SelectMany(t => t.Pastures)).Concat(In(1, holdings.SelectMany(h => h.Fields)))
                                        .Concat(In(2, plans.SelectMany(t => t.Patches))).Concat(In(3, cleared)))
         {
-            if (patch.Cover == Cover.Wild) continue;
-            patches.Layer = layer;
+            patches.Layer = patch.Cover == Cover.Wild ? -1 : layer;
             float kind = (int)patch.Cover, seed = (patch.Seed & 255) / 255f;
             double turn = patch.Heading / Math.PI;
             float heading = (float)(turn - Math.Floor(turn));

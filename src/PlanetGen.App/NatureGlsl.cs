@@ -570,7 +570,11 @@ internal static class NatureGlsl
             wet *= smoothstep(25.0, 75.0, coast.x);     // the beach is sand
             float cover = wood.x * (1.0 - 0.75 * wet);
             if (genLevel < uWorkedLevels) {
-                float field = texelFetch(coverMap, ivec3(p, genLevel), 0).r > 0.0 ? 1.0 : 0.0;
+                // The map of fields and paving is finer than this one.
+                int finer = max(textureSize(coverMap, 0).x / genRes, 1);
+                float field = 0.0;
+                for (int i = 0; i < finer * finer; i++)
+                    if (texelFetch(coverMap, ivec3(p * finer + ivec2(i % finer, i / finer), genLevel), 0).a > 0.0) field = 1.0;
                 float way = texelFetch(wayMap, ivec3(p, genLevel), 0).r, deep = texelFetch(inlandMap, ivec3(p, genLevel), 0).r;
                 cover *= (1.0 - field) * (1.0 - smoothstep(0.05, 0.4, way)) * (1.0 - smoothstep(-0.6, -0.1, deep));
                 wet *= 1.0 - field;
