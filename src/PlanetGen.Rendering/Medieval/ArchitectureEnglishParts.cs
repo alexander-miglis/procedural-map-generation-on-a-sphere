@@ -437,11 +437,11 @@ public static partial class Architecture
         int wide = (int)((x1 - x0) / (2 * r)), tall = (int)(high / (1.75f * r));
         // The logs are only seen from their ends, against the dark of the pile.
         m.Box(KitMaterial.Timber, Times(bark, 0.45f), new(x0 + 0.01f, 0, 0), new(x0 + 2 * r * wide - 0.01f, r * (1.75f * tall - 0.3f), deep), Sides.Bottom | Sides.Back, Vector3.UnitZ);
+        Span<Vector3> end = stackalloc Vector3[5];
         for (int j = 0; j < tall; j++)
             for (int i = 0; i < wide - j % 2; i++)
             {
                 float x = x0 + r * (2 * i + 1 + j % 2), y = r * (0.95f + 1.75f * j), a = (float)m.Trim.Range(0, 2), proud = deep + (float)m.Trim.Range(0.004, 0.018);
-                Span<Vector3> end = stackalloc Vector3[5];
                 for (int k = 0; k < 5; k++) end[k] = new(x + r * 0.96f * MathF.Cos(a + MathF.Tau * k / 5), Math.Max(0.004f, y + r * 0.96f * MathF.Sin(a + MathF.Tau * k / 5)), proud);
                 m.Poly(KitMaterial.Timber, Times(Sapwood, (float)m.Trim.Range(0.75, 1)), end, Vector3.UnitX);
             }

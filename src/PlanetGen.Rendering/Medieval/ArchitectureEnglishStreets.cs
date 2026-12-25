@@ -589,7 +589,6 @@ public static partial class Architecture
     /// <summary>A window that stands on a roof which falls towards +z, or that goes on up from the wall under it.</summary>
     /// <param name="foot">Height of the roof's surface where its face stands.</param>
     /// <param name="slope">How steep the big roof is.</param>
-    /// <param name="cheek">What its sides are hung with.</param>
     /// <param name="frame">The timbers of its face, if it is wide enough for some.</param>
     /// <param name="shown">Whether it is still drawn on the far model.</param>
     private static void EnglishDormer(Mason m, float x, float front, float foot, float slope, float w, float h, float rise, EnglishLucam kind, KitMaterial wall, uint tint, uint oak,
