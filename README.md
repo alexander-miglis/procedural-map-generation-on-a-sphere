@@ -629,7 +629,7 @@ the town, and clicking a line takes you there just before it does.
 - **Townspeople** (`Society/TownLife`) have a home, a family, a trade, a temper and a week: work from
   Monday to Saturday, market on Wednesday and Saturday, church and the tavern on Sunday. Ask where
   somebody is at any hour and the answer is the same whether or not they were being watched.
-- **Their days are full** (`TownLife.Days`): a grown-up in a city has some forty things to do on a working day. A baker
+- **Their days are full** (`TownLife.Days`): a grown-up has some thirty-five things to do in a day, a child some twenty-five. A baker
   wakes the oven, sifts, kneads, shapes and sells; there are meals at the family's own hours, errands, prayers, quarrels
   and courting. The card says what somebody is at now and lists the whole of their day.
 - **Children** go by their age. Small ones stay near the house. A few bigger ones have school by the church in
