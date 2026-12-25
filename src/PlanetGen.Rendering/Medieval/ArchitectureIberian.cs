@@ -37,6 +37,9 @@ public static partial class Architecture
         new(Structure.Workshop, (s, _, l) => IberianWorkshop(s, l), 3600, 700, 110),
         new(Structure.Brewery, (s, _, l) => IberianBrewery(s, l), 4200, 900, 160),
         new(Structure.Bathhouse, (s, _, l) => IberianBathhouse(s, l), 4200, 900, 160),
+        new(Structure.Granary, (s, _, l) => IberianGranary(s, l), 4200, 900, 160),
+        new(Structure.Stables, (s, _, l) => IberianStables(s, l), 4200, 900, 160),
+        new(Structure.Almshouse, (s, _, l) => IberianAlmshouse(s, l), 4200, 900, 160),
         new(Structure.TowerHouse, (s, _, l) => IberianTowerHouse(s, l), 3600, 700, 110),
         new(Structure.ArcadeHouse, (s, _, l) => IberianRowHouse("iberian arcade house", s, l, 8, 12, IberianArcadePack, 110), 3600, 700, 110),
         new(Structure.PlasterHouse, (s, _, l) => IberianRowHouse("iberian plaster house", s, l, 7.8f, 9, IberianPlasterPack, 60), 2700, 600, 60),
@@ -454,7 +457,7 @@ public static partial class Architecture
     private static void IberianPipes(Mason m, Vector3 a, Vector3 b, Vector3 c, Vector3 d, uint tint, float pitch, KitMaterial tile = KitMaterial.RoofTile)
     {
         if (m.Far || (m.Middle && tile == KitMaterial.RoofTile)) return;
-        if (m.Middle) pitch *= 2.2f;
+        if (m.Middle) pitch *= 3;
         Vector3 e = Vector3.Normalize(b - a), n = Vector3.Normalize(Vector3.Cross(b - a, (c + d) / 2 - a)), g = Vector3.Cross(n, e);
         float along = Vector3.Distance(a, b), high = Vector3.Dot(d - a, g), xd = Vector3.Dot(d - a, e), xc = Vector3.Dot(c - a, e);
         float from = Math.Min(0, xd), to = Math.Max(along, xc);

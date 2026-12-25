@@ -544,7 +544,7 @@ public static partial class Architecture
                 Vector2[] spots = [new(side * (hw - 0.55f), ground + 0.15f), new(-side * (hw - 0.6f), 0.95f), new(0.1f, ground + 0.3f), new(-side * (hw - 0.5f), street.High - 0.8f)];
                 foreach (Vector2 p in spots)
                 {
-                    if (p.Y > street.High - 0.5f || (b.Split > 0 && p.Y < b.Split + 0.5f) || front.Taken.Any(o => o.Left - o.Frame - (o.Shutters != 0 ? o.W / 2 : 0) - 0.25f < p.X + 0.5f && o.Right + o.Frame + (o.Shutters != 0 ? o.W / 2 : 0) + 0.25f > p.X - 0.5f && o.Y - 0.3f < p.Y + 0.35f && o.Top + 0.3f > p.Y - 0.35f)) continue;
+                    if (p.Y > street.High - 0.5f || p.Y < b.Foot + 0.5f || (b.Split > 0 && p.Y < b.Split + 0.5f) || front.Taken.Any(o => o.Left - o.Frame - (o.Shutters != 0 ? o.W / 2 : 0) - 0.25f < p.X + 0.5f && o.Right + o.Frame + (o.Shutters != 0 ? o.W / 2 : 0) + 0.25f > p.X - 0.5f && o.Y - 0.3f < p.Y + 0.35f && o.Top + 0.3f > p.Y - 0.35f)) continue;
                     IberianScar(m, front.Plane(p.Y), p.X, p.Y, 1.0f, 0.95f, skin.Core, core, skin.Tint);
                     break;
                 }
