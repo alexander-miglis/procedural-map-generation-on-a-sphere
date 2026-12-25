@@ -139,11 +139,10 @@ public sealed class WeatherMap
         return (new Sky(cover, Math.Min(depth, 1), damp, frozen, 0, 0), winter);
     }
 
-    private byte[] Moment(long step, double season)
+    private byte[] Moment(long step, double season, bool hurry)
     {
         var map = new byte[Texels * 4];
-        // A few threads only: the ground and the towns are worked out at the same time.
-        Parallel.For(0, 6 * Res, new ParallelOptions { MaxDegreeOfParallelism = 6 }, row =>
+        void Row(int row)
         {
             for (int i = row * Res; i < (row + 1) * Res; i++)
             {
@@ -153,15 +152,28 @@ public sealed class WeatherMap
                 map[i * 4 + 2] = (byte)(s.Damp * 255 + 0.5);
                 map[i * 4 + 3] = (byte)((s.Frozen + winter) * 127.5 + 0.5);
             }
-        });
+        }
+        if (hurry) Core.Internal.Work.For(6 * Res, Row);
+        else for (int row = 0; row < 6 * Res; row++) Row(row);
         return map;
     }
 
-    private Task<byte[]> Ask(long step)
+    /// <summary>A moment that is needed now. Normally <see cref="Foresee"/> has it ready.</summary>
+    private byte[] Ask(long step)
+    {
+        if (!_moments.TryGetValue(step, out var moment)) _moments[step] = moment = Task.FromResult(Moment(step, _season, hurry: true));
+        return moment.Result;
+    }
+
+    /// <summary>
+    /// Works out a moment well before it is needed, on a thread of its own. The shared ones may all be busy
+    /// for longer than that with the ground and the towns, and then the picture would stop.
+    /// </summary>
+    private void Foresee(long step)
     {
         double season = _season;
-        if (!_moments.TryGetValue(step, out var moment)) _moments[step] = moment = Task.Run(() => Moment(step, season));
-        return moment;
+        if (!_moments.ContainsKey(step))
+            _moments[step] = Task.Factory.StartNew(() => Moment(step, season, hurry: false), default, TaskCreationOptions.LongRunning, TaskScheduler.Default);
     }
 
     /// <summary>
@@ -180,9 +192,9 @@ public sealed class WeatherMap
             _asked = season;
         }
         long step = (long)Math.Floor(seconds / Step);
-        byte[] a = Ask(step).Result, b = Ask(step + 1).Result;
+        byte[] a = Ask(step), b = Ask(step + 1);
         if (!_moments.ContainsKey(step + 2)) _asked = season;
-        Ask(step + 2);
+        Foresee(step + 2);
         foreach (long old in _moments.Keys.Where(k => k < step || k > step + 2).ToArray()) _moments.Remove(old);
         int t = (int)((seconds / Step - step) * 256);
         for (int i = 0; i < _now.Length; i++) _now[i] = (byte)(a[i] + ((b[i] - a[i]) * t >> 8));

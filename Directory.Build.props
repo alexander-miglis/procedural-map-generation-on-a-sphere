@@ -1,0 +1,13 @@
+<Project>
+  <!--
+    Optimised in Debug as well. Planning the towns of a planet takes 12 seconds this way and a minute and
+    a half without, and the window has to be drawn meanwhile. Breakpoints, symbols and assertions work as ever, but
+    a local variable may be gone and a line may be stepped over. To step through code line by line:
+
+        dotnet build src/PlanetGen.App -c Stepping
+  -->
+  <PropertyGroup>
+    <Optimize Condition="'$(Optimize)' == '' And '$(Configuration)' != 'Stepping'">true</Optimize>
+    <DefineConstants Condition="'$(Configuration)' == 'Stepping'">$(DefineConstants);DEBUG</DefineConstants>
+  </PropertyGroup>
+</Project>

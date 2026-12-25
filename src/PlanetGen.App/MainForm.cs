@@ -1,4 +1,7 @@
 ﻿using PlanetGen.Core.Generation;
+using PlanetGen.Core.Internal;
+using PlanetGen.Core.Landscape;
+using PlanetGen.Core.Society;
 using PlanetGen.Rendering;
 using SkiaSharp;
 
@@ -50,6 +53,7 @@ public sealed partial class MainForm : Form
     // freezes the whole world -- sun, sea, everything time-based that gets added later. Wall-clock
     // deltas rather than tick counts, so a busy UI thread slows the frame rate but never time.
     private readonly System.Windows.Forms.Timer _timeTimer = new() { Interval = 16 };
+    private readonly System.Diagnostics.Stopwatch _wordsAge = System.Diagnostics.Stopwatch.StartNew();
     private DateTime _timeLastTick = DateTime.UtcNow;
 
     /// <summary>
@@ -195,6 +199,7 @@ public sealed partial class MainForm : Form
 
     public MainForm()
     {
+        Work.PutThisThreadFirst();
         Text = "PlanetGen -- procedural map generation on a sphere";
         MinimumSize = new Size(900, 620);
         Size = new Size(1500, 980);
@@ -214,6 +219,7 @@ public sealed partial class MainForm : Form
             {
                 if (_renderOptions.Projection != ProjectionKind.Surface || _planet is null || _glTerrainFailed || Preparing is not null)
                     return false;
+                WantLand();
                 try
                 {
                     _glTerrain ??= new GlSurfaceRenderer(gl);
@@ -301,6 +307,15 @@ public sealed partial class MainForm : Form
             var now = DateTime.UtcNow;
             double dt = (now - _timeLastTick).TotalSeconds;
             _timeLastTick = now;
+            // Four times a second is as often as anybody reads. Words and sliders cost more than they look.
+            bool words = _wordsAge.ElapsedMilliseconds >= 250;
+            if (words)
+            {
+                _wordsAge.Restart();
+                string planning = Planning();
+                if (_planning.Text != planning) _planning.Text = planning;
+                _planning.Visible = planning.Length > 0;
+            }
             if (!_renderOptions.ClockRunning)
             {
                 // Paused means paused. Leaving the last delta in place let the foam field keep
@@ -323,8 +338,11 @@ public sealed partial class MainForm : Form
             Follow();
             RefreshCard();
             RefreshCrier();
-            _panel.RefreshAll();
-            UpdateStatus();
+            if (words)
+            {
+                _panel.RefreshAll();
+                UpdateStatus();
+            }
 
             // The surface view animates (waves and sun); other projections only care when the
             // clock moves their lighting. GL redraws whole frames; the Skia paths cache and need
@@ -352,7 +370,7 @@ public sealed partial class MainForm : Form
         KeyUp += OnKeyUp;
 
         KeyDown += OnKeyDown;
-        Shown += (_, _) => StartGeneration();
+        Shown += (_, _) => { _arrivedAt = Standing; StartGeneration(); };
     }
 
     private static Planet? _probed;
@@ -569,7 +587,7 @@ public sealed partial class MainForm : Form
 
         p.Section("World");
         p.Buttons(
-            ("Randomise", () => { _planetOptions.Seed = Random.Shared.Next(1, int.MaxValue); _panel.RefreshAll(); RequestRegeneration(); }),
+            ("Randomise", () => { _planetOptions.Seed = Random.Shared.Next(1, int.MaxValue); _panel.RefreshAll(); _arrivedAt = Standing; RequestRegeneration(); }),
             ("Regenerate", StartGeneration),
             ("Reset", () => { _planetOptions = new PlanetOptions(); _renderOptions = new RenderOptions(); _panel.RefreshAll(); RequestRegeneration(); }));
         p.IntSlider("Seed", 1, 1_000_000, () => _planetOptions.Seed, v => _planetOptions.Seed = v, Regenerate);
@@ -776,7 +794,11 @@ public sealed partial class MainForm : Form
         {
             void Here(Action then) { if (!IsDisposed && IsHandleCreated) BeginInvoke(then); }
             var (rivers, weather, season) = (_renderOptions.RiverThreshold, _waveSeconds * _renderOptions.Weather.Pace, _renderOptions.Season);
-            _sheets = planet.ContinueWith(made => new PlanetSheets(made.Result, rivers, weather, season), TaskScheduler.Default);
+            // Nobody will see the maps of a planet that has been replaced. Only the rehearsal takes any.
+            bool first = _rehearsal is null;
+            _sheets = planet.ContinueWith(made => first || token == Volatile.Read(ref _generationToken)
+                ? new PlanetSheets(made.Result, rivers, weather, season)
+                : throw new OperationCanceledException("There is a newer planet."), TaskScheduler.Default);
             _sheets.ContinueWith(_ => Here(InvalidateRender), TaskScheduler.Default);
             _rehearsal ??= new Rehearsal(_sheets, () => Here(Rehearsed));
         }
@@ -797,7 +819,6 @@ public sealed partial class MainForm : Form
                 _planet = task.Result;
                 UpdateStatus();
                 InvalidateRender();
-                SurveySights();
             });
         });
     }
@@ -808,7 +829,8 @@ public sealed partial class MainForm : Form
     private void RecordFrameTime(double milliseconds)
     {
         _lastFrameMs = _lastFrameMs <= 0 ? milliseconds : _lastFrameMs * 0.8 + milliseconds * 0.2;
-        if (!_camera.Dragging) UpdateStatus();
+        // While time runs, its timer keeps the line up to date.
+        if (!_camera.Dragging && !_renderOptions.ClockRunning) UpdateStatus();
     }
 
     private void UpdateStatus()
@@ -877,6 +899,7 @@ public sealed partial class MainForm : Form
         // Orphan any in-flight full render. Without this its result would be adopted as current
         // even though it was drawn from the settings that just changed.
         _fullToken++;
+        WantLand();
         _canvas.Invalidate();
     }
 
@@ -904,13 +927,31 @@ public sealed partial class MainForm : Form
             return;
         }
 
+        if (!PlanetRenderer.Ready(_planet, _renderOptions.RiverThreshold))
+        {
+            DrawMaps();
+            // Until they are there the last picture stays, which is better to look at than none.
+            if (_canvas.IsGpuAccelerated && _mapped is { } last && PlanetRenderer.Ready(last.Planet, last.Rivers))
+            {
+                RenderOptions options = InteractiveOptions().Clone();
+                options.RiverThreshold = last.Rivers;
+                options.ShowRealms = options.ShowSeaLanes = options.ShowRoads = options.ShowSettlements = options.ShowTradeRoutes = false;
+                PlanetRenderer.Render(canvas, last.Planet, options, width, height);
+            }
+            else if (!_canvas.IsGpuAccelerated && (_full ?? _preview) is { } picture)
+                canvas.DrawImage(picture, new SKRect(0, 0, width, height), new SKSamplingOptions(SKFilterMode.Linear, SKMipmapMode.None));
+            else canvas.Clear(new SKColor(18, 20, 26));
+            return;
+        }
+        _mapped = (_planet, _renderOptions.RiverThreshold);
+
         // On the GPU a full-resolution frame is cheap enough to redraw every paint, and its GL
         // context is bound to this thread so it could not be rendered in the background anyway.
         // That makes the preview/cache machinery below unnecessary.
         if (_canvas.IsGpuAccelerated)
         {
             var clock = System.Diagnostics.Stopwatch.StartNew();
-            PlanetRenderer.Render(canvas, _planet, InteractiveOptions(), width, height);
+            PlanetRenderer.Render(canvas, _planet, MapOptions(), width, height);
             RecordFrameTime(clock.Elapsed.TotalMilliseconds);
             return;
         }
@@ -935,6 +976,28 @@ public sealed partial class MainForm : Form
         if (!_fullPending) _refine.Start();
     }
 
+    /// <summary>The planet, and its least river, that the globe and the maps last showed.</summary>
+    private (Planet Planet, double Rivers)? _mapped;
+    private Task? _drawing;
+
+    /// <summary>Works out the maps of this planet on another thread, and shows them.</summary>
+    private void DrawMaps()
+    {
+        if (_drawing is { IsCompleted: false } || _planet is not { } planet) return;
+        double rivers = _renderOptions.RiverThreshold;
+        _drawing = Task.Run(() => new PlanetRenderer.Maps(planet, rivers)).ContinueWith(made =>
+        {
+            if (IsDisposed || !IsHandleCreated) return;
+            BeginInvoke(() =>
+            {
+                if (made.IsFaulted) { _status.Text = "Drawing the map failed: " + made.Exception?.GetBaseException().Message; return; }
+                PlanetRenderer.Use(made.Result);
+                _mapped = (planet, rivers);
+                InvalidateRender();
+            });
+        });
+    }
+
     private (int width, int height) PreviewSize(int width, int height)
     {
         int limit = PreviewMaxDimension;
@@ -957,7 +1020,7 @@ public sealed partial class MainForm : Form
 
         var (w, h) = PreviewSize(width, height);
         _preview?.Dispose();
-        _preview = RenderToImage(_planet, InteractiveOptions(), w, h, fastPreview: true);
+        _preview = RenderToImage(_planet, MapOptions(), w, h, fastPreview: true);
         _previewDirty = false;
     }
 
@@ -1013,6 +1076,27 @@ public sealed partial class MainForm : Form
                 });
             });
     }
+
+    /// <summary>
+    /// Settings for the maps that this thread draws. As long as it is being worked out who lives where they
+    /// go without the towns: waiting for that would freeze the window for all of it.
+    /// </summary>
+    private RenderOptions MapOptions()
+    {
+        RenderOptions options = InteractiveOptions();
+        if (!(options.ShowRealms || options.ShowSeaLanes || options.ShowRoads || options.ShowSettlements || options.ShowTradeRoutes)) return options;
+        SettledLand? land = Inhabitants.Known(_planet!, options);
+        if (land != null && (!options.ShowTradeRoutes || TradeNetwork.Known(land) != null)) return options;
+
+        options = options.Clone();
+        options.ShowTradeRoutes = false;
+        if (land == null) options.ShowRealms = options.ShowSeaLanes = options.ShowRoads = options.ShowSettlements = false;
+        else if (_asking is not { IsCompleted: false })
+            _asking = Task.Run(() => TradeNetwork.Of(land)).ContinueWith(_ => { if (!IsDisposed && IsHandleCreated) BeginInvoke(InvalidateRender); });
+        return options;
+    }
+
+    private Task? _asking;
 
     /// <summary>Render settings for the interactive pass: overlays that cost per-edge work go.</summary>
     private RenderOptions InteractiveOptions()
@@ -1132,6 +1216,7 @@ public sealed partial class MainForm : Form
             case Keys.F5:
                 _planetOptions.Seed = Random.Shared.Next(1, int.MaxValue);
                 _panel.RefreshAll();
+                _arrivedAt = Standing;
                 StartGeneration();
                 break;
             case Keys.S when e.Control:

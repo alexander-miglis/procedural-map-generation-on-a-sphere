@@ -10,6 +10,20 @@
       "args": [],
       "cwd": "${workspaceFolder}",
       "console": "internalConsole",
+      "stopAtEntry": false,
+      // The Debug build is optimised (see Directory.Build.props), and by default breakpoints are not
+      // hit in optimised code.
+      "justMyCode": false
+    },
+    {
+      "name": "Interactive app (step through code, slow)",
+      "type": "coreclr",
+      "request": "launch",
+      "preLaunchTask": "build for stepping",
+      "program": "${workspaceFolder}/src/PlanetGen.App/bin/Stepping/net10.0-windows/PlanetGen.dll",
+      "args": [],
+      "cwd": "${workspaceFolder}",
+      "console": "internalConsole",
       "stopAtEntry": false
     },
     {

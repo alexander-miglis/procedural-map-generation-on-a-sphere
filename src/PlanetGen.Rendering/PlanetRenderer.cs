@@ -118,6 +118,39 @@ public static class PlanetRenderer
         }
     }
 
+    /// <summary>What has to be worked out about a planet before it can be drawn on a globe or a map.</summary>
+    public sealed class Maps
+    {
+        internal Planet Planet { get; }
+        internal double Threshold { get; }
+        internal List<RiverPolyline> Rivers { get; }
+        internal TerrainAtlas Atlas { get; }
+
+        /// <summary>Takes seconds, so not on the thread of a window. Then <see cref="Use"/> them there.</summary>
+        public Maps(Planet planet, double riverThreshold)
+        {
+            (Planet, Threshold) = (planet, riverThreshold);
+            Rivers = RiverGeometry.Smooth(planet.BuildRiverPolylines(riverThreshold), planet.Options.Seed);
+            Atlas = TerrainAtlas.Build(planet, Rivers);
+        }
+    }
+
+    /// <summary>Whether <see cref="Render"/> can draw this planet without working out its <see cref="Maps"/> first.</summary>
+    public static bool Ready(Planet planet, double riverThreshold)
+    {
+        lock (AtlasGate) return ReferenceEquals(_cachePlanet, planet) && _cacheThreshold == riverThreshold && _atlas != null;
+    }
+
+    /// <summary>Puts these maps in the place of the ones in use.</summary>
+    public static void Use(Maps maps)
+    {
+        lock (AtlasGate)
+        {
+            _atlas?.Dispose();
+            (_cachePlanet, _cacheThreshold, _smoothedRivers, _atlas) = (maps.Planet, maps.Threshold, maps.Rivers, maps.Atlas);
+        }
+    }
+
     private static TerrainAtlas AtlasFor(Planet planet, double threshold)
     {
         lock (AtlasGate)

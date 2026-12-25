@@ -1,4 +1,5 @@
 using System.Collections.Concurrent;
+using System.Runtime.ExceptionServices;
 
 namespace PlanetGen.Core.Internal;
 
@@ -26,6 +27,84 @@ public static class Work
             return;
         }
 
-        Parallel.ForEach(Partitioner.Create(0, count), range => body(range.Item1, range.Item2));
+        if (_first) Helpers.Value.Run(count, Math.Max(1, count / (4 * Environment.ProcessorCount)), body);
+        else Parallel.ForEach(Partitioner.Create(0, count), range => body(range.Item1, range.Item2));
+    }
+
+    /// <summary>Runs <paramref name="body"/> for 0..count, each of which is work enough to hand to another thread.</summary>
+    public static void For(int count, Action<int> body)
+    {
+        if (!_first || count < 2) { Parallel.For(0, count, body); return; }
+        Helpers.Value.Run(count, Math.Max(1, count / (8 * Environment.ProcessorCount)), (from, to) =>
+        {
+            for (int i = from; i < to; i++) body(i);
+        });
+    }
+
+    [ThreadStatic] private static bool _first;
+    private static readonly Lazy<Crew> Helpers = new(() => new Crew(Math.Max(1, Environment.ProcessorCount / 2 - 1)));
+
+    /// <summary>
+    /// For the thread of a window, which somebody is looking at: from now on it goes before the others, and
+    /// its loops in here have helpers of their own. <see cref="Parallel"/> shares its threads with everything
+    /// else, and does not return until one of them has been free for a moment, even when all of the work is
+    /// done. While a planet is being planned that takes seconds.
+    /// </summary>
+    public static void PutThisThreadFirst()
+    {
+        _first = true;
+        Thread.CurrentThread.Priority = ThreadPriority.AboveNormal;
+    }
+
+    /// <summary>Threads that wait for the loops of one other thread, and do nothing else.</summary>
+    private sealed class Crew
+    {
+        private readonly SemaphoreSlim _call = new(0);
+        private readonly int _size;
+        private volatile Loop? _loop;
+
+        public Crew(int size)
+        {
+            _size = size;
+            for (int i = 0; i < size; i++)
+                new Thread(() => { while (true) { _call.Wait(); _loop?.Help(); } })
+                { IsBackground = true, Priority = ThreadPriority.AboveNormal, Name = "Window helper" }.Start();
+        }
+
+        public void Run(int count, int step, Action<int, int> body)
+        {
+            // A loop inside a loop: everybody has something to do already.
+            if (_loop != null) { body(0, count); return; }
+            var loop = new Loop(count, step, body);
+            _loop = loop;
+            _call.Release(Math.Min(_size, (count - 1) / step));
+            loop.Help();
+            loop.Over.Wait();
+            _loop = null;
+            if (loop.Fault is { } fault) ExceptionDispatchInfo.Throw(fault);
+        }
+    }
+
+    private sealed class Loop(int count, int step, Action<int, int> body)
+    {
+        private int _next, _done;
+        private Exception? _fault;
+
+        public ManualResetEventSlim Over { get; } = new();
+        public Exception? Fault => _fault;
+
+        /// <summary>Does pieces of the loop until none is left. Those of others may not be finished then.</summary>
+        public void Help()
+        {
+            while (Volatile.Read(ref _next) < count)
+            {
+                int from = Interlocked.Add(ref _next, step) - step;
+                if (from >= count) return;
+                int to = Math.Min(from + step, count);
+                try { if (_fault == null) body(from, to); }
+                catch (Exception e) { Interlocked.CompareExchange(ref _fault, e, null); }
+                if (Interlocked.Add(ref _done, to - from) == count) Over.Set();
+            }
+        }
     }
 }

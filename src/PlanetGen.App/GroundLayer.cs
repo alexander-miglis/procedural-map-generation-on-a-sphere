@@ -48,7 +48,7 @@ public sealed class GroundLayer : IDisposable
     private readonly Dictionary<(uint, string), int> _locations = new();
 
     private Planet? _planet;
-    private object? _key;
+    private LandKey _key;
     private Task<Built>? _pending;
     private Built? _built;
 
@@ -63,6 +63,9 @@ public sealed class GroundLayer : IDisposable
 
     public string? Error { get; }
     public bool Ready => _built != null;
+
+    /// <summary>The camera is somewhere of which there is nothing to show yet.</summary>
+    public bool Building => _built == null && _pending != null;
     public SettledLand? Land => _built?.Land;
 
     /// <summary>What has been built on it.</summary>
@@ -119,10 +122,9 @@ public sealed class GroundLayer : IDisposable
     public bool Update(Planet planet, RenderOptions options, Vec3 camera, double altitudeMeters, bool wait)
     {
         if (Error != null) return false;
-        object key = (options.SurfaceRelief, options.DetailAmplitude, options.DetailRidged, options.DetailFrequencyScale,
-                      options.MountainRelief, options.CliffRelief, options.ErosionRelief, options.LowlandRelief, options.RiverThreshold);
+        LandKey key = LandKey.Of(options);
         bool changed = false;
-        if (!ReferenceEquals(planet, _planet) || !key.Equals(_key))
+        if (!ReferenceEquals(planet, _planet) || key != _key)
         {
             changed = _built != null;
             _built = null;
@@ -142,6 +144,8 @@ public sealed class GroundLayer : IDisposable
         if (wait) _pending?.Wait();
         if (_pending is not { IsCompleted: true } done) return changed;
         _pending = null;
+        // Something else was on the screen for a moment. It is asked for again with the next frame.
+        if (done.Exception?.GetBaseException() is OperationCanceledException) return changed;
         _built = done.Result;
         Timing = _built.Timing;
         Upload(_worksVbo, _built.Works);
