@@ -49,6 +49,7 @@ public static partial class Architecture
         new(Structure.MerchantHouse, (s, _, l) => SlavicMerchantHouse(s, l), 4200, 720, 160),
         new(Structure.Cottage, (s, _, l) => SlavicCottage(s, l), 2700, 600, 60),
         new(Structure.Farmhouse, (s, _, l) => SlavicFarmhouse(s, l), 2700, 600, 60),
+        new(Structure.Barn, (s, _, l) => SlavicBarn(s, l), 2700, 600, 110),
         new(Structure.Longhouse, (s, _, l) => SlavicLonghouse(s, l), 2700, 600, 60)
     ];
 

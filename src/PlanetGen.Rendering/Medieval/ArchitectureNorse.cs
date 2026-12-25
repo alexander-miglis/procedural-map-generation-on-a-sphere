@@ -22,6 +22,7 @@ public static partial class Architecture
         new(Structure.Cottage, (s, _, l) => NorseCottage(s, l), 2700, 600, 60),
         new(Structure.Longhouse, (s, _, l) => NorseLonghouse(s, 18, 6, l), 2700, 600, 60),
         new(Structure.Farmhouse, (s, _, l) => NorseFarmhouse(s, l), 2700, 600, 60),
+        new(Structure.Barn, (s, _, l) => NorseBarn(s, l), 2700, 600, 110),
         new(Structure.Keep, (s, _, l) => NorseKeep(s, l), 7000, 1500, 300),
         new(Structure.Church, (s, _, l) => NorseChurch(s, l), 4500, 950, 200),
         new(Structure.Chapel, (s, _, l) => NorseChapel(s, l), 4500, 950, 200),

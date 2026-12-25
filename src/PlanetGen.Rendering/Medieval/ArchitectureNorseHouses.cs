@@ -50,7 +50,7 @@ public static partial class Architecture
     /// A cottage of logs under turf: one room and an entry, or a storehouse whose upper floor stands out
     /// over a narrow foot, out of the reach of mice and snow. Door and long side to +z.
     /// </summary>
-    private static KitMesh NorseCottage(int seed, int lod)
+    private static KitMesh NorseHut(int seed, int lod)
     {
         var rng = new Rng(seed);
         var m = new Mason("norse cottage", seed, lod);
@@ -118,7 +118,7 @@ public static partial class Architecture
         var rng = new Rng(seed);
         var m = new Mason("norse longhouse", seed, lod);
         NorseLook c = NorseLook.Of(seed + seed / 4, rng);
-        float hl = length / 2 - Draw(rng, 0.3f, 1.2f), bow = Draw(rng, 0.10f, 0.18f), hw = (depth / 2 - 0.35f) / (1 + bow), h = Draw(rng, 1.9f, 2.4f), pitch = Draw(rng, 1.15f, 1.4f), hump = Draw(rng, 0.5f, 0.9f);
+        float hl = length / 2 - Draw(rng, 1.0f, 1.4f), bow = Draw(rng, 0.10f, 0.18f), hw = (depth / 2 - 0.35f) / (1 + bow), h = Draw(rng, 1.9f, 2.4f), pitch = Draw(rng, 1.15f, 1.4f), hump = Draw(rng, 0.5f, 0.9f);
         float rise = hw * pitch, door = (Chance(rng, 0.5f) ? 1 : -1) * hl * Draw(rng, 0.25f, 0.45f);
         uint cover = Chance(rng, 0.75f) ? NorseTurf(rng) : 0, leaf = Paint(rng);
         bool heads = Chance(rng, 0.6f), porch = Chance(rng, 0.5f);
@@ -142,7 +142,7 @@ public static partial class Architecture
                 if (!m.Near) continue;
                 Vector3 foot = a + f.Out * 0.75f, head = a + f.Out * (0.02f + low) + Vector3.UnitY * (h - 0.2f);
                 // Props all along, but not where the porch stands.
-                if (i > 0 && !(porch && s > 0 && MathF.Abs(a.X - door) < stretch)) m.Beam(KitMaterial.Timber, c.Post, foot with { Y = -0.08f }, head, 0.18f, 0.18f, false);
+                if (i > 0 && !(porch && s > 0 && MathF.Abs(a.X - door) < stretch * 1.1f)) m.Beam(KitMaterial.Timber, c.Post, foot with { Y = -0.08f }, head, 0.18f, 0.18f, false);
                 NorseFoot(m, f, -wide / 2 - 0.015f, wide / 2 + 0.015f, 0.3f - (i & 1) * 0.012f, 0.16f, c.Stone);
                 // An upright covers the joint between two stretches, and one the corner.
                 m.Block(KitMaterial.Timber, c.Post, a.X * (i > 0 ? 1 : 1 - 0.09f / hl), 0.05f, a.Z + s * 0.03f, 0.26f, h - 0.1f, 0.24f, Sides.Top | Sides.Bottom);
@@ -166,12 +166,12 @@ public static partial class Architecture
                 Sag = -hump, Bow = bow, Up = 2, GableMaterial = KitMaterial.Planks, GableTint = c.Board
             });
             foreach (int e in (ReadOnlySpan<int>)[1, -1])
-                if (heads) using (m.At(0, peak - 0.1f, e * (hl + 0.35f), e > 0 ? 0 : MathF.PI)) NorseDragon(m, 1.3f, c.Trim);
+                if (heads) using (m.At(0, peak - 0.1f, e * (hl + 0.35f), e > 0 ? 0 : MathF.PI)) NorseDragon(m, 1.15f, c.Trim);
                 else NorseHorns(m, hw + 0.3f, h, peak - 0.05f, e * (hl + 0.56f), 0.6f, c.Trim, 0.6f);
             float t = Draw(rng, -0.3f, 0.3f);
             NorseLouvre(m, peak + hump * (1 - t * t) - 0.05f, t * hl, 1.0f, c);
         }
-        if (porch && !m.Far) using (m.At(door, 0, Half(door) - 0.1f)) NorsePorch(m, 2.1f, 0.85f, 2.05f, 1.25f, c, 0, false);
+        if (porch && !m.Far) using (m.At(door, 0, Half(door) - 0.1f)) NorsePorch(m, 2.16f, 0.85f, 2.05f, 1.25f, c, 0, false);
         m.Mesh.Footprint = new(length / 2, depth / 2);
         return m.Mesh;
     }
@@ -180,9 +180,8 @@ public static partial class Architecture
     /// A farmer's house of logs under turf, long side to the yard. One end may go up a floor for the loft
     /// where guests and grain are kept, reached by an outside gallery.
     /// </summary>
-    private static KitMesh NorseFarmhouse(int seed, int lod)
+    private static KitMesh NorseLoftFarm(int seed, int lod)
     {
-        if (seed % 3 == 2) return NorseLonghouse(seed, 11, 6.5f, lod);
         var rng = new Rng(seed);
         var m = new Mason("norse farmhouse", seed, lod);
         NorseLook c = NorseLook.Of(seed + seed / 3 + 1, rng);
@@ -213,7 +212,7 @@ public static partial class Architecture
             float y = h + 0.15f, a = lw + over, b = loft + over - 0.1f;
             m.Quad(KitMaterial.Planks, Times(c.Post, 0.7f), new(-a, y, -b), new(a, y, -b), new(a, y, b), new(-a, y, b));
             NorseHall(m, a, b, y, up, a * (pitch + 0.15f), 0, NorseWall.Boards, c with { Board = Times(c.Board, 0.85f) },
-                s => s == 3 ? Row(2, 2 * b, NorseLight(0, 0.7f, 0.65f, 0.95f, c.Trim)) : s % 2 == 0 ? [NorseLight(0, 0.8f, 0.6f, 0.9f, c.Trim)] : [], m.Far ? 0 : 0.85f, turf, 0.4f, 0.35f);
+                s => s == 3 ? Row(2, 2 * b, NorseLight(0, 0.7f, 0.65f, 0.95f, c.Trim)) : s % 2 == 0 ? [NorseLight(0, 0.8f, 0.6f, 0.9f, c.Trim)] : [], m.Far ? 0 : 0.5f, turf, 0.4f, 0.35f);
         }
         m.Mesh.Footprint = new(5.5f, 3.25f);
         return m.Mesh;

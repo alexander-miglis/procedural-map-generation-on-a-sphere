@@ -313,7 +313,7 @@ public static partial class Architecture
     // ---- Village houses ---------------------------------------------------------------------------
 
     /// <summary>An izba: one room of logs under a steep roof of straw or boards, three windows and a porch. The street is to +z.</summary>
-    private static KitMesh SlavicCottage(int seed, int lod)
+    private static KitMesh SlavicIzba(int seed, int lod)
     {
         var rng = new Rng(seed * 379 + 11);
         var m = new Mason("slavic cottage", seed, lod);
@@ -361,7 +361,7 @@ public static partial class Architecture
             else for (int i = 0; i < 2 && m.Near; i++) m.Block(KitMaterial.Rubble, look.BaseTint, door.X, 0, hd + 0.2f + 0.2f * (1 - i), 1.25f - i * 0.17f, foot * (i + 1) / 2.05f, 0.5f);
             SlavicSmoke(m, gable ? -side * hw * 0.3f : -side * hw * 0.35f, gable ? -hd * 0.35f : -hd * 0.1f, top, top + rise + 0.55f, seed % 3 == 0);
         }
-        m.Mesh.Footprint = new(hw + 0.3f, hd + 0.5f);
+        m.Mesh.Footprint = new(3.5f, 2.75f);
         return m.Mesh;
     }
 
@@ -376,12 +376,12 @@ public static partial class Architecture
     }
 
     /// <summary>A farmer's house, broad side to the lane: the heated room, the cold room and the store in a line under one roof.</summary>
-    private static KitMesh SlavicFarmhouse(int seed, int lod)
+    private static KitMesh SlavicLongIzba(int seed, int lod)
     {
         var rng = new Rng(seed * 733 + 19);
         var m = new Mason("slavic farmhouse", seed, lod);
         SlavicLook look = SlavicPainted(rng);
-        float hw = Draw(rng, 4.6f, 5.0f), hd = Draw(rng, 2.4f, 2.65f), foot = Draw(rng, 0.5f, 0.9f), h = Draw(rng, 2.7f, 3.0f), rise = hd * Draw(rng, 1.0f, 1.25f), zc = -0.45f;
+        float hw = Draw(rng, 4.6f, 5.0f), hd = Draw(rng, 2.4f, 2.65f), foot = Draw(rng, 0.5f, 0.9f), h = Draw(rng, 2.7f, 3.0f), rise = hd * Draw(rng, 1.0f, 1.25f), zc = -0.55f;
         float side = seed % 2 == 0 ? 1 : -1, split = side * hw * 0.24f;
         bool attic = seed % 3 != 0, barrel = seed % 4 == 1, thatch = seed % 5 == 2;
         var glass = new Opening(0, 0.95f, 0.72f, 0.95f) { Uprights = 1, Levels = 1 };

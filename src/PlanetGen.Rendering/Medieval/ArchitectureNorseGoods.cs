@@ -96,7 +96,7 @@ public static partial class Architecture
         for (int i = 0; i < across; i++)
             for (int j = 0; j < up; j++)
             {
-                float r = 0.11f + (float)m.Trim.Range(0, 0.03), cx = x0 + (x1 - x0) * (i + 0.5f + j % 2 * 0.4f) / (across + 0.4f), cy = y + (h - 0.12f) * (j + 0.5f) / up, cz = z + deep - 0.04f + (float)m.Trim.Range(0, 0.025);
+                float r = 0.11f + (float)m.Trim.Range(0, 0.03), cx = x0 + (x1 - x0) * (i + 0.5f + j % 2 * 0.4f) / (across + 0.4f), cy = y + (h - 0.12f) * (j + 0.5f) / up, cz = z + deep - 0.04f + (float)m.Trim.Range(0, 0.012);
                 uint tint = Times(Rgb(1, 0.90f, 0.74f), (float)m.Trim.Range(0.75, 1));
                 m.Poly(KitMaterial.Timber, tint, [new(cx - r, cy - r, cz), new(cx + r, cy - r * 0.8f, cz), new(cx + r * 0.8f, cy + r, cz), new(cx - r * 0.6f, cy + r, cz)]);
             }
@@ -182,6 +182,8 @@ public static partial class Architecture
     /// <param name="ends">1 closes the left end with a rail, 2 the right.</param>
     private static void NorseGallery(Mason m, Facade f, float x0, float x1, float y, float deep, float top, float foot, int bays, NorseRail kind, uint wood, uint paint, int ends = 3, KitMaterial work = KitMaterial.Timber, bool floor = true)
     {
+        // Nobody builds a rail of the bricks that frame the windows.
+        if (work == KitMaterial.Brick) (work, paint) = (KitMaterial.Timber, wood);
         if (m.Far)
         {
             // Its shadow and its rail are one dark and one light band.
