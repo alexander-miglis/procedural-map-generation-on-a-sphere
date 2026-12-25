@@ -102,7 +102,7 @@ public sealed class Vapour : IDisposable
         Vec3 up = mouth.Normalized();
         // A breeze lays the smoke over; in a gale there is hardly any to see.
         double rise = 15 / (1 + WindSpeed * 0.12), drift = 4 + WindSpeed * 1.5;
-        float thick = (float)(0.34 * (1 - Geo.Smooth(900, 1400, away)) * (0.6 + 0.7 * Geo.Hash((long)(seed * 1e6), 3)) * (0.25 + 0.75 * fire));
+        float thick = (float)(0.52 * (1 - Geo.Smooth(900, 1400, away)) * (0.6 + 0.7 * Geo.Hash((long)(seed * 1e6), 3)) * (0.25 + 0.75 * fire));
         Add(_chimneys, rel, 0, up, seed, Downwind(up) * drift, (float)rise, new(0.22f, 2.6f, thick, 11), new(0.80f, 0.80f, 0.83f, 0));
     }
 

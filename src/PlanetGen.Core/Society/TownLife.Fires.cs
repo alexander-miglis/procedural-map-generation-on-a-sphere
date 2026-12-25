@@ -47,7 +47,7 @@ public sealed partial class TownLife
         if (H(who, 164, spell) >= share) return 0;
 
         double since = (at - spell) * length, left = length - since;
-        return (0.4 + 0.6 * H(who, 166, spell)) * Geo.Smooth(0, 0.15, since) * Geo.Smooth(0, 0.45, left);
+        return (0.5 + 0.5 * H(who, 166, spell)) * Geo.Smooth(0, 0.15, since) * Geo.Smooth(0, 0.45, left);
     }
 
     /// <summary>The hours of somebody who cannot work without a fire.</summary>
