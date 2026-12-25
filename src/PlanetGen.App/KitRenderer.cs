@@ -44,6 +44,27 @@ public sealed class KitModel
     internal Vector3? Beacon;
     /// <summary>Fires to cook on, and torches that are lit after dark.</summary>
     internal Vector3[] Hearths = [], Torches = [];
+    /// <summary>Whether it has any fire that can be seen from farther off than smoke can.</summary>
+    internal bool Shines;
+}
+
+/// <summary>
+/// Something that never moves, worked out once: a town has tens of thousands of these, and every picture goes
+/// through all that are in view.
+/// </summary>
+internal struct Standing
+{
+    /// <summary>Where it stands, and the point of the sea below it, in metres from the planet's middle.</summary>
+    public Vec3 Middle, Foot;
+    public KitModel Model;
+    /// <summary>How far it is drawn, metres, and how much larger it is than its model.</summary>
+    public double Range, Size;
+
+    public static Standing Of(KitModel model, in KitPlace place, double range) => new()
+    {
+        Middle = place.At * (Geo.Radius + place.Level), Foot = place.At * Geo.Radius,
+        Model = model, Range = range, Size = place.Scale * Math.Max(1, place.StretchX)
+    };
 }
 
 /// <summary>Where a model stands, and how.</summary>
@@ -94,7 +115,8 @@ public struct KitPlace
 /// </summary>
 public sealed class KitRenderer : IDisposable
 {
-    private const int VertexBytes = 28, InstanceFloats = 20, MaxInstances = 60_000;
+    internal const int InstanceFloats = 20;
+    private const int VertexBytes = 28, MaxInstances = 60_000;
 
     private readonly GL _gl;
     private readonly uint _vao, _instances;
@@ -112,7 +134,7 @@ public sealed class KitRenderer : IDisposable
     private readonly List<(KitModel.Slot Slot, int First, int Count)> _draws = new();
     private readonly float[] _data = new float[MaxInstances * InstanceFloats];
 
-    private Vec3 _camera, _forward, _right, _up;
+    private Vec3 _camera, _eye, _forward, _right, _up;
     private double _altitude, _pixelAngle, _sideNormal, _topNormal, _sideCos, _topCos;
 
     /// <summary>Where the smoke of the houses goes. Null for none.</summary>
@@ -225,6 +247,7 @@ public sealed class KitRenderer : IDisposable
             m.Model.Beacon ??= m.Beacon;
             if (m.Hearths.Length > m.Model.Hearths.Length) m.Model.Hearths = m.Hearths;
             if (m.Torches.Length > m.Model.Torches.Length) m.Model.Torches = m.Torches;
+            m.Model.Shines = m.Model.Beacon != null || m.Model.Hearths.Length + m.Model.Torches.Length > 0;
         }
     }
 
@@ -345,6 +368,7 @@ public sealed class KitRenderer : IDisposable
     {
         _camera = camera;
         _altitude = altitude;
+        _eye = camera * (Geo.Radius + altitude);
         (_forward, _right, _up) = (forward, right, up);
         _pixelAngle = pixelAngle;
         double side = Math.Atan(tanHalf * aspect), top = Math.Atan(tanHalf);
@@ -364,12 +388,25 @@ public sealed class KitRenderer : IDisposable
     /// </summary>
     public double Sees(Vec3 at, double level, double radius, double margin = 0)
     {
-        Vec3 v = at * (Geo.Radius + level) - _camera * (Geo.Radius + _altitude);
-        double r = radius + margin, depth = v.Dot(_forward);
+        return Sees(at * (Geo.Radius + level) - _eye, radius + margin);
+    }
+
+    private double Sees(Vec3 v, double r)
+    {
+        double depth = v.Dot(_forward);
         if (depth < -r) return -1;
         if (Math.Abs(v.Dot(_right)) * _sideCos - depth * _sideNormal > r) return -1;
         if (Math.Abs(v.Dot(_up)) * _topCos - depth * _topNormal > r) return -1;
         return v.Length;
+    }
+
+    /// <summary>Whether the camera can see all of a sphere, so that nothing in it has to be asked about.</summary>
+    public bool SeesAllOf(Vec3 at, double level, double radius)
+    {
+        Vec3 v = at * (Geo.Radius + level) - _eye;
+        double depth = v.Dot(_forward);
+        return depth > radius && Math.Abs(v.Dot(_right)) * _sideCos - depth * _sideNormal < -radius
+                              && Math.Abs(v.Dot(_up)) * _topCos - depth * _topNormal < -radius;
     }
 
     /// <summary>What comes out of the mouths of a hot spring on the sea floor.</summary>
@@ -409,18 +446,47 @@ public sealed class KitRenderer : IDisposable
     /// <param name="fires">How much of a fire there is under each of its chimneys, 0..1.</param>
     public void Add(KitModel model, in KitPlace place, double range = double.MaxValue, ReadOnlySpan<float> fires = default)
     {
-        double size = model.Radius * place.Scale * Math.Max(1, place.StretchX);
-        if (Vapour != null && model.Chimneys.Length > 0) Smoke(model, place, size, fires);
-        if (Vapour != null)
-        {
-            if (model.Beacon is { } brazier) Vapour.Beacon(Point(place, brazier), place.Seed);
-            foreach (Vector3 hearth in model.Hearths) Vapour.Campfire(Point(place, hearth), place.Seed);
-            if (Vapour.Dark > 0.02)
-                for (int i = 0; i < model.Torches.Length; i++) Vapour.Torch(Point(place, model.Torches[i]), place.Seed + i * 0.37f);
-        }
-        double distance = Sees(place.At, place.Level, size, 25);
+        Burn(model, place, fires);
+        double size = model.Radius * place.Scale * Math.Max(1, place.StretchX), distance = Sees(place.At, place.Level, size, 25);
         if (distance < 0 || distance - size > range || size < distance * _pixelAngle * 0.8) return;
+        int lod = LodOf(model, distance, size);
+        if (lod < 0) return;
+        Span<float> instance = Next(model, lod);
+        Describe(place, instance);
+        Finish(model, lod, place.At * Geo.Radius, instance);
+    }
 
+    /// <summary>The same for something that never moves. Its fires are for <see cref="Burn"/>.</summary>
+    /// <param name="described">What <see cref="Describe"/> made of its place.</param>
+    /// <param name="inside">Whether it is known to be in view.</param>
+    internal void Add(in Standing it, ReadOnlySpan<float> described, bool inside)
+    {
+        KitModel model = it.Model;
+        double size = model.Radius * it.Size;
+        Vec3 v = it.Middle - _eye;
+        double distance = inside ? v.Length : Sees(v, size + 25);
+        if (distance < 0 || distance - size > it.Range || size < distance * _pixelAngle * 0.8) return;
+        int lod = LodOf(model, distance, size);
+        if (lod < 0) return;
+        Span<float> instance = Next(model, lod);
+        described.CopyTo(instance);
+        Finish(model, lod, it.Foot, instance);
+    }
+
+    /// <summary>The smoke and the flames of a model.</summary>
+    public void Burn(KitModel model, in KitPlace place, ReadOnlySpan<float> fires)
+    {
+        if (Vapour == null) return;
+        if (model.Chimneys.Length > 0) Smoke(model, place, model.Radius * place.Scale * Math.Max(1, place.StretchX), fires);
+        if (model.Beacon is { } brazier) Vapour.Beacon(Point(place, brazier), place.Seed);
+        foreach (Vector3 hearth in model.Hearths) Vapour.Campfire(Point(place, hearth), place.Seed);
+        if (Vapour.Dark > 0.02)
+            for (int i = 0; i < model.Torches.Length; i++) Vapour.Torch(Point(place, model.Torches[i]), place.Seed + i * 0.37f);
+    }
+
+    /// <summary>The level of detail to draw it at, of those there are; the ones there are not are asked for. -1 if there are none.</summary>
+    private int LodOf(KitModel model, double distance, double size)
+    {
         // Metres a pixel covers there: what is finer than that need not be drawn.
         double pixel = Math.Max(distance - size * 0.6, 1) * _pixelAngle;
         int lod = pixel < 0.085 * model.Grain ? 0 : pixel < 0.42 * model.Grain ? 1 : 2;
@@ -434,26 +500,44 @@ public sealed class KitRenderer : IDisposable
             }
             if (i == 2)
             {
-                if (model.Slots[0] == null && model.Slots[1] == null) return;
+                if (model.Slots[0] == null && model.Slots[1] == null) return -1;
                 lod = model.Slots[1] != null ? 1 : 0;
             }
         }
+        return lod;
+    }
 
+    /// <summary>Room for one more of a model in this picture.</summary>
+    private Span<float> Next(KitModel model, int lod)
+    {
         if (!model.Listed)
         {
             model.Listed = true;
             _queue.Add(model);
         }
-        Vec3 rel = place.At * Geo.Radius - _camera * (Geo.Radius + _altitude);
-        ReadOnlySpan<float> instance = stackalloc float[InstanceFloats]
-        {
-            (float)rel.X, (float)rel.Y, (float)rel.Z, (float)place.Level,
-            (float)place.Forward.X, (float)place.Forward.Y, (float)place.Forward.Z, place.Ground,
-            (float)place.Up.X, (float)place.Up.Y, (float)place.Up.Z, place.StretchX,
-            place.Scale, place.Tint & 0xFFFFFF, place.Seed, model.Radius,
-            model.Slots[lod]?.PoseVertices ?? 0, place.Pose, place.Lift, PackFire(model.Beacon)
-        };
-        model.Queued[lod].AddRange(instance);
+        List<float> list = model.Queued[lod];
+        int n = list.Count;
+        CollectionsMarshal.SetCount(list, n + InstanceFloats);
+        return CollectionsMarshal.AsSpan(list).Slice(n, InstanceFloats);
+    }
+
+    /// <summary>All of an instance that does not change with the camera or the model.</summary>
+    internal static void Describe(in KitPlace place, Span<float> to)
+    {
+        (to[0], to[1], to[2], to[3]) = (0, 0, 0, (float)place.Level);
+        (to[4], to[5], to[6], to[7]) = ((float)place.Forward.X, (float)place.Forward.Y, (float)place.Forward.Z, place.Ground);
+        (to[8], to[9], to[10], to[11]) = ((float)place.Up.X, (float)place.Up.Y, (float)place.Up.Z, place.StretchX);
+        (to[12], to[13], to[14], to[15]) = (place.Scale, place.Tint & 0xFFFFFF, place.Seed, 0);
+        (to[16], to[17], to[18], to[19]) = (0, place.Pose, place.Lift, 0);
+    }
+
+    private void Finish(KitModel model, int lod, Vec3 foot, Span<float> instance)
+    {
+        Vec3 rel = foot - _eye;
+        (instance[0], instance[1], instance[2]) = ((float)rel.X, (float)rel.Y, (float)rel.Z);
+        instance[15] = model.Radius;
+        instance[16] = model.Slots[lod]?.PoseVertices ?? 0;
+        instance[19] = PackFire(model.Beacon);
     }
 
     /// <summary>

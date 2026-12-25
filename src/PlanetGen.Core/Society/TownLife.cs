@@ -88,8 +88,14 @@ public sealed partial class TownLife
         public readonly List<int> Out = new();
         public required int[] OutAt;
         public readonly PriorityQueue<int, double> Next = new();
+        /// <summary>Those whose next change is a matter of seconds, and what it will be, as far as that is known.</summary>
+        public readonly PriorityQueue<int, double> Soon = new();
+        public required Outlook?[] Then;
         public double At, Pace;
     }
+
+    /// <summary>What somebody will be at from a certain hour on.</summary>
+    private sealed record Outlook(double From, Leg Leg, double Until, (float X, float Y, float Radius) Within, WalkRoute? Route);
 
     private Moment? _moment;
     private Task<Moment>? _making;
@@ -129,7 +135,11 @@ public sealed partial class TownLife
         if (m == null) return;
         // Until it is known what they are at now, they stay as they were.
         if (_momentOf != _leaps) local = m.At;
-        else if (Math.Abs(now.Pace - m.Pace) <= 1e-9) KeepUp(m, local);
+        else if (Math.Abs(now.Pace - m.Pace) <= 1e-9)
+        {
+            if (wait) KeepUp(m, local);
+            else LookAhead(m, local, _frame.ToLocal(eye), meters);
+        }
 
         var (ex, ey) = _frame.ToLocal(eye);
         double ax = ahead.Dot(_frame.X), ay = ahead.Dot(_frame.Y), al = Math.Sqrt(ax * ax + ay * ay);
@@ -263,7 +273,7 @@ public sealed partial class TownLife
     private Moment MomentAt(double local, double pace)
     {
         int n = _people.Count;
-        var m = new Moment { Leg = new Leg[n], Until = new double[n], Within = new (float, float, float)[n], Route = new WalkRoute?[n], OutAt = new int[n], At = local, Pace = pace };
+        var m = new Moment { Leg = new Leg[n], Until = new double[n], Within = new (float, float, float)[n], Route = new WalkRoute?[n], OutAt = new int[n], Then = new Outlook?[n], At = local, Pace = pace };
         Array.Fill(m.OutAt, -1);
         Parallel.For(0, n, new ParallelOptions { MaxDegreeOfParallelism = Math.Max(1, Environment.ProcessorCount / 2) },
                      () => new Itinerary(this), (i, _, plan) => { Look(m, i, local, plan); return plan; }, _ => { });
@@ -272,17 +282,19 @@ public sealed partial class TownLife
     }
 
     /// <summary>What somebody is at, from their plan for the day.</summary>
-    private void Look(Moment m, int i, double local, Itinerary plan)
+    private void Look(Moment m, int i, double local, Itinerary plan) => Turn(m, i, OutlookOf(i, local, m.Pace, plan));
+
+    private static void Turn(Moment m, int i, Outlook to) => (m.Leg[i], m.Until[i], m.Within[i], m.Route[i]) = (to.Leg, to.Until, to.Within, to.Route);
+
+    private Outlook OutlookOf(int i, double local, double pace, Itinerary plan)
     {
         int day = DayAt(local);
-        PlanDay(_people[i], day, m.Pace, plan);
+        PlanDay(_people[i], day, pace, plan);
         var (leg, until) = Stretch(plan, day, local);
-        m.Leg[i] = leg;
         double dx = leg.To.X - leg.From.X, dy = leg.To.Y - leg.From.Y;
         // Streets go round about, and so may they.
-        m.Within[i] = ((float)(leg.From.X + dx / 2), (float)(leg.From.Y + dy / 2), (float)(Math.Sqrt(dx * dx + dy * dy) * 0.85 + 3 + (leg.Game == null ? 0 : 2 * leg.Game.Reach)));
-        m.Until[i] = until;
-        m.Route[i] = null;
+        return new Outlook(local, leg, until, ((float)(leg.From.X + dx / 2), (float)(leg.From.Y + dy / 2),
+                                               (float)(Math.Sqrt(dx * dx + dy * dy) * 0.85 + 3 + (leg.Game == null ? 0 : 2 * leg.Game.Reach))), null);
     }
 
     /// <summary>
@@ -334,6 +346,57 @@ public sealed partial class TownLife
             Note(m, i, local);
         }
         m.At = Math.Max(m.At, local);
+    }
+
+    private readonly ConcurrentQueue<(Moment M, int Who, double When, bool Near)> _coming = new();
+    private int _foreseeing;
+
+    /// <summary>
+    /// Keeps up without ever planning anybody's day here: what they will do next is worked out by others some seconds
+    /// before they do it, and the way there with it. When the bells ring that is hundreds of people at once, and it
+    /// used to be felt. Whoever nobody has got round to yet goes on as before for a moment.
+    /// </summary>
+    private void LookAhead(Moment m, double local, (double X, double Y) eye, double meters)
+    {
+        double soon = 2.5 * m.Pace;
+        while (m.Next.TryPeek(out int i, out double when) && when <= local + soon)
+        {
+            m.Next.Dequeue();
+            m.Soon.Enqueue(i, when);
+            m.Then[i] = null;
+            if (m.Until[i] > when) continue;
+            var (x, y, radius) = m.Within[i];
+            double dx = x - eye.X, dy = y - eye.Y, near = meters + radius;
+            _coming.Enqueue((m, i, when, dx * dx + dy * dy < near * near));
+        }
+        if (!_coming.IsEmpty && Interlocked.CompareExchange(ref _foreseeing, 1, 0) == 0)
+            Task.Run(() => { try { Foresee(); } finally { Volatile.Write(ref _foreseeing, 0); } });
+
+        while (m.Soon.TryPeek(out int i, out double when) && when <= local)
+        {
+            if (m.Until[i] <= when)
+            {
+                if (Volatile.Read(ref m.Then[i]) is not { } then) break;
+                Turn(m, i, then);
+            }
+            m.Soon.Dequeue();
+            Note(m, i, local);
+        }
+        m.At = Math.Max(m.At, local);
+    }
+
+    private void Foresee()
+    {
+        var wanted = new List<(Moment M, int Who, double When, bool Near)>();
+        while (_coming.TryDequeue(out var ask)) wanted.Add(ask);
+        Parallel.ForEach(wanted, new ParallelOptions { MaxDegreeOfParallelism = 4 }, () => new Itinerary(this), (w, _, plan) =>
+        {
+            // A breath later, so that it is what begins then and not what ends.
+            Outlook then = OutlookOf(w.Who, w.When + 1e-7, w.M.Pace, plan);
+            if (w.Near && then.Leg.Arrive > w.When) then = then with { Route = RouteOf(then.Leg.From, then.Leg.To) };
+            Volatile.Write(ref w.M.Then[w.Who], then);
+            return plan;
+        }, _ => { });
     }
 
     /// <summary>How many there are, and how many of them are out of doors just now.</summary>

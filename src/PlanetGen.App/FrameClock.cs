@@ -49,6 +49,9 @@ public sealed class FrameClock : IDisposable
         _gl.QueryCounter(_marks[i], QueryCounterTarget.Timestamp);
     }
 
+    /// <summary>The processor turns to something else; the card has nothing to do with it.</summary>
+    public void Turn(string to) => Passing?.Invoke(to);
+
     public void EndFrame()
     {
         Mark(Aside);

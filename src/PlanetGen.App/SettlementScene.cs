@@ -35,6 +35,20 @@ public sealed class SettlementScene
         public Vec3 Middle;
         public double Level, Radius, Range;
         public readonly List<Item> Items = new();
+
+        /// <summary>The same as arrays, those that are drawn farthest first: a fence is soon too small to see.</summary>
+        public Standing[] Standing = [];
+        public float[] Described = [];
+        public Item[] Of = [], Turning = [];
+
+        public void Pack()
+        {
+            Of = Items.Where(i => i.Spin == 0).OrderByDescending(i => i.Range).ToArray();
+            Turning = Items.Where(i => i.Spin != 0).ToArray();
+            Described = new float[Of.Length * KitRenderer.InstanceFloats];
+            for (int i = 0; i < Of.Length; i++) KitRenderer.Describe(Of[i].Place, Described.AsSpan(i * KitRenderer.InstanceFloats, KitRenderer.InstanceFloats));
+            Standing = Of.Select(i => PlanetGen.App.Standing.Of(i.Model, i.Place, i.Range)).ToArray();
+        }
     }
 
     private readonly List<Patch> _patches = new();
@@ -51,23 +65,41 @@ public sealed class SettlementScene
             if (homes.TryGetValue(item.Place.At, out var home)) (item.Home, item.Building) = home;
     }
 
+    /// <summary>How many houses may look after their fires in one picture. All of a city at once can be felt.</summary>
+    private const int Stoking = 250;
+
     /// <param name="chill">0 on a mild day .. 1 in hard frost.</param>
-    public void Queue(KitRenderer kit, double seconds, Core.Society.WorldTime now, double chill)
+    /// <param name="all">Whether every fire has to be right in this very picture.</param>
+    public void Queue(KitRenderer kit, double seconds, Core.Society.WorldTime now, double chill, bool all)
     {
+        int stoking = all ? int.MaxValue : Stoking;
         foreach (Patch patch in _patches)
         {
             double distance = kit.Sees(patch.Middle, patch.Level, patch.Radius, 40);
             if (distance < 0 || distance - patch.Radius > patch.Range) continue;
-            foreach (Item item in patch.Items)
+            bool near = distance < 1400 + patch.Radius, inside = kit.SeesAllOf(patch.Middle, patch.Level, patch.Radius);
+            Standing[] standing = patch.Standing;
+            for (int k = 0; k < standing.Length; k++)
             {
-                if (item.Home != null && distance < 1400 + patch.Radius
-                    && (item.Fires.Length != item.Model.Chimneys.Length || !(Math.Abs(now.Hours - item.Lit) < 0.02)))
+                ref readonly Standing it = ref standing[k];
+                if (distance - patch.Radius > it.Range) break;
+                if (it.Model.Shines || near && it.Model.Chimneys.Length > 0)
                 {
-                    if (item.Fires.Length != item.Model.Chimneys.Length) item.Fires = new float[item.Model.Chimneys.Length];
-                    for (int i = 0; i < item.Fires.Length; i++) item.Fires[i] = (float)item.Home.Smoke(item.Building, i, now, chill);
-                    item.Lit = now.Hours;
+                    Item item = patch.Of[k];
+                    if (near && item.Home != null && stoking > 0
+                        && (item.Fires.Length != item.Model.Chimneys.Length || !(Math.Abs(now.Hours - item.Lit) < 0.02)))
+                    {
+                        stoking--;
+                        if (item.Fires.Length != item.Model.Chimneys.Length) item.Fires = new float[item.Model.Chimneys.Length];
+                        for (int i = 0; i < item.Fires.Length; i++) item.Fires[i] = (float)item.Home.Smoke(item.Building, i, now, chill);
+                        item.Lit = now.Hours;
+                    }
+                    kit.Burn(item.Model, item.Place, item.Fires);
                 }
-                if (item.Spin == 0) { kit.Add(item.Model, item.Place, item.Range, item.Fires); continue; }
+                kit.Add(it, patch.Described.AsSpan(k * KitRenderer.InstanceFloats, KitRenderer.InstanceFloats), inside);
+            }
+            foreach (Item item in patch.Turning)
+            {
                 KitPlace turned = item.Place;
                 turned.Up = item.Place.Up.RotatedAround(item.Place.Forward, item.Spin * seconds + item.Place.Seed);
                 kit.Add(item.Model, turned, item.Range);
@@ -237,7 +269,7 @@ public sealed class SettlementScene
             KitPlace.On(middle, Bearing(b.A, b.B), b.Water) with { Ground = -1 });
     }
 
-    /// <summary>Gives hedges a height to be found at: that of the nearest building or holding.</summary>
+    /// <summary>Gives hedges a height to be found at: that of the nearest building or holding. Nothing is drawn before this.</summary>
     public void Settle(IGround ground)
     {
         Parallel.ForEach(_patches, patch =>
@@ -251,6 +283,7 @@ public sealed class SettlementScene
             }
             if (double.IsNaN(patch.Level)) patch.Level = double.IsNaN(level) ? 0 : level;
             patch.Radius = patch.Items.Max(i => Geo.Meters(patch.Middle, i.Place.At) + Math.Abs(patch.Level - i.Place.Level) + i.Model.Radius) + 15;
+            patch.Pack();
         });
     }
 }

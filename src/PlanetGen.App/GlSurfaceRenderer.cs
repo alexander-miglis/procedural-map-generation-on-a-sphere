@@ -4259,14 +4259,19 @@ public sealed partial class GlSurfaceRenderer : IDisposable
                 _vapour.Begin(position, eyeLevel, pixAng);
                 _vapour.Dark = 1 - Core.Landscape.Geo.Smooth(-0.13, 0.08, sun.Dot(position));
                 PeopleBegin(position, eyeLevel, forward, right, up, tanHalf, aspect, pixAng);
+                _clock.Turn("wildlife");
                 if (wild) QueueWildlife(position, eyeLevel, eyeAlt * PlanetRadiusMeters, timeSeconds, clarity);
                 if (towns)
                 {
-                    _groundLayer.Scene!.Queue(_kit, timeSeconds, now, chill);
+                    _clock.Turn("houses");
+                    _groundLayer.Scene!.Queue(_kit, timeSeconds, now, chill, WaitForGround);
+                    _clock.Turn("traffic");
                     _groundLayer.Traffic!.Queue(_kit, timeSeconds, sun, options.ShowTraffic);
                 }
+                _clock.Turn("townsfolk");
                 if (towns && options.ShowTraffic)
                     _groundLayer.People!.Queue(_kit, people, timeSeconds, position, forward, eyeAlt * PlanetRadiusMeters, Math.Cos(Math.Atan(tanHalf * Math.Sqrt(1 + aspect * aspect)) + 0.1), now, WaitForGround);
+                _clock.Turn("kit");
                 if (!_kit.End(WaitForGround)) break;
             }
             foreach (var light in _groundLayer.FarLights)
@@ -4275,9 +4280,11 @@ public sealed partial class GlSurfaceRenderer : IDisposable
             _queueMs = System.Diagnostics.Stopwatch.GetElapsedTime(began).TotalMilliseconds;
         }
         // ---- the people close by ----
+        _clock.Turn("parade");
         Parade(people, position, forwardFlat, eyeLevel - eyeAlt * PlanetRadiusMeters, timeSeconds);
         people.End();
         // ---- trees, bushes, stones ----
+        _clock.Turn("woods");
         if (options.ShowProps)
         {
             _nature ??= new NatureRenderer(_gl);
