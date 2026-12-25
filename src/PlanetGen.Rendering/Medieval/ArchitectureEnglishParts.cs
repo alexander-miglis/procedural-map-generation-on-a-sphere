@@ -96,11 +96,12 @@ public static partial class Architecture
         using var _ = m.Within(MonumentFrameOf(f, 0, y));
         const float high = 0.95f, p = 0.13f;
         float front = reach - 0.02f;
-        m.Box(KitMaterial.Planks, Times(oak, 0.92f), new(x0, -0.12f, -0.01f), new(x1, 0, reach), Sides.Back, Vector3.UnitX);
+        if (m.Middle) posts = (posts + 3) / 2;
+        m.Box(KitMaterial.Planks, Times(oak, 0.92f), new(x0 + 0.01f, -0.12f, -0.01f), new(x1 - 0.01f, 0.01f, reach), Sides.Back, Vector3.UnitX);
         for (int i = 0; i < posts; i++)
         {
             float x = x0 + p / 2 + (x1 - x0 - p) * i / (posts - 1);
-            m.Box(KitMaterial.Timber, oak, new(x - p / 2, -legs, front - p), new(x + p / 2, Math.Max(head, high + 0.04f), front + 0.012f), legs > y - 0.02f ? Sides.Bottom : Sides.None, Vector3.UnitY);
+            m.Box(KitMaterial.Timber, oak, new(x - p / 2, -legs, front - p), new(x + p / 2, Math.Max(head, high + 0.04f), front + 0.012f), (legs > y - 0.02f ? Sides.Bottom : 0) | (m.Middle ? Sides.Top : 0), Vector3.UnitY);
             if (legs > 0 || !m.Near) continue;
             m.Beam(KitMaterial.Timber, oak, new(x, -0.8f, 0), new(x, -0.1f, front - 0.12f), 0.11f, 0.11f, false);
         }
@@ -111,14 +112,14 @@ public static partial class Architecture
         void Rail(Vector3 a, Vector3 b, float length)
         {
             Vector3 top = new(0, high, 0), up = Vector3.UnitY;
-            m.Beam(KitMaterial.Timber, oak, a + top, b + top, 0.1f, 0.09f, false);
+            if (m.Near) m.Beam(KitMaterial.Timber, oak, a + top, b + top, 0.1f, 0.09f, false);
             if (rail == 1 || m.Middle)
             {
                 m.Both(KitMaterial.Planks, Times(oak, m.Middle && rail != 1 ? 0.62f : 0.9f), a + up * 0.08f, b + up * 0.08f, b + up * (high - 0.05f), a + up * (high - 0.05f), Vector3.UnitY);
                 return;
             }
             m.Beam(KitMaterial.Timber, oak, a + up * 0.1f, b + up * 0.1f, 0.07f, 0.07f, false);
-            int count = Math.Max(1, (int)MathF.Round(length / (rail == 0 ? 0.36f : 1.0f)));
+            int count = Math.Max(1, (int)MathF.Round(length / (rail == 0 ? 0.44f : 1.25f)));
             for (int i = 0; i < count; i++)
             {
                 Vector3 c = Vector3.Lerp(a, b, (i + 0.5f) / count), half = (b - a) / count * 0.46f;
@@ -141,30 +142,30 @@ public static partial class Architecture
     {
         if (m.Far) return;
         using var _ = m.Within(MonumentFrameOf(f, 0, 0));
-        int dir = head > foot ? 1 : -1, n = m.Pick(Math.Max(3, (int)MathF.Round(y / 0.24f)), 4, 1);
+        int dir = head > foot ? 1 : -1, n = m.Pick(Math.Max(3, (int)MathF.Round(y / 0.24f)), 3, 1);
         float run = MathF.Abs(head - foot);
         if (stone)
             for (int i = 0; i < n; i++)
             {
                 float a = foot + dir * run * i / n, b = foot + dir * run * (i + 1) / n;
-                m.Box(wall, tint, new(Math.Min(a, b), 0, 0), new(Math.Max(a, b), y * (i + 1) / n, wide), Sides.Bottom | Sides.Back | (i == n - 1 ? 0 : dir > 0 ? Sides.Right : Sides.Left));
+                m.Box(wall, tint, new(Math.Min(a, b), 0, 0), new(Math.Max(a, b), y * (i + 1) / n, wide), Sides.Bottom | (i == n - 1 ? 0 : dir > 0 ? Sides.Right : Sides.Left));
             }
         else
         {
-            foreach (float z in (ReadOnlySpan<float>)[0.06f, wide - 0.06f]) m.Beam(KitMaterial.Timber, oak, new(foot, -0.05f, z), new(head, y - 0.1f, z), 0.08f, 0.26f);
+            foreach (float z in m.Near ? (ReadOnlySpan<float>)[0.078f, wide - 0.06f] : [wide - 0.06f]) m.Beam(KitMaterial.Timber, oak, new(foot, -0.05f, z), new(head, y - 0.1f, z), 0.08f, 0.26f);
             for (int i = 0; i < n; i++)
             {
                 float a = foot + dir * run * (i + 0.6f) / n, half = m.Near ? 0.14f : run / n * 0.45f;
                 m.Box(KitMaterial.Planks, Times(oak, 0.95f), new(a - half, y * (i + 0.8f) / n - 0.05f, 0.03f), new(a + half, y * (i + 0.8f) / n, wide - 0.03f), Sides.None, Vector3.UnitZ);
             }
         }
-        if (!rail) return;
+        if (!rail || !m.Near) return;
         float o = wide - 0.07f;
-        m.Beam(KitMaterial.Timber, oak, new(foot + dir * 0.1f, 0.95f, o), new(head, y + 0.95f, o), 0.08f, 0.09f, true);
-        for (int i = 0; i < 4 && m.Near; i++)
+        m.Beam(KitMaterial.Timber, oak, new(foot + dir * 0.1f, 0.95f, o), new(head - dir * 0.01f, y + 0.95f, o), 0.08f, 0.09f, true);
+        for (int i = 0; i < 4; i++)
         {
             float t = 0.04f + 0.31f * i, x = foot + (head - foot) * t;
-            m.Beam(KitMaterial.Timber, oak, new(x, y * t - 0.05f, o), new(x, y * t + 0.95f, o), 0.08f, 0.08f, false);
+            m.Beam(KitMaterial.Timber, oak, new(x, y * t - 0.05f, o), new(x, y * t + 0.95f, o), 0.065f, 0.065f, false);
         }
     }
 
@@ -442,14 +443,14 @@ public static partial class Architecture
     }
 
     /// <summary>Where the plaster has come off and the wall behind it shows.</summary>
-    private static void EnglishPatch(Mason m, in Facade f, float x, float y, float size, KitMaterial under, uint tint)
+    private static void EnglishPatch(Mason m, in Facade f, float x, float y, float size, KitMaterial under, uint tint, float proud = 0.008f)
     {
         if (!m.Near) return;
         Span<Vector3> p = stackalloc Vector3[7];
         for (int i = 0; i < 7; i++)
         {
             float a = MathF.Tau * i / 7, r = size * (float)m.Trim.Range(0.75, 1.1);
-            p[i] = f.At(x + r * MathF.Cos(a), y + 0.7f * r * MathF.Sin(a), 0.008f);
+            p[i] = f.At(x + r * MathF.Cos(a), y + 0.7f * r * MathF.Sin(a), proud);
         }
         m.Poly(under, tint, p);
     }

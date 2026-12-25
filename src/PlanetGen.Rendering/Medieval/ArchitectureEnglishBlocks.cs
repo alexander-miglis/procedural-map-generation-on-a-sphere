@@ -82,14 +82,21 @@ public static partial class Architecture
     }
 
     /// <summary>A dormer as the house would have it: a lucarne of cut stone, or one of oak.</summary>
+    /// <param name="most">Height of the ridge above the eaves.</param>
     /// <param name="big">One that goes up from the wall itself, with a face as wide as a room.</param>
-    private static void EnglishRoofLight(Mason m, EnglishLook k, float x, float front, float eaves, float slope, int n, bool big = false, bool shown = false)
+    private static void EnglishRoofLight(Mason m, EnglishLook k, float x, float front, float eaves, float slope, float most, int n, bool big = false, bool shown = false)
     {
-        if (big && k.French && !k.Framed) { FrenchLucarne(m, k.Town, x, eaves + 0.03f, front + 0.06f, 0, slope, 2.0f, 2.4f, 1.8f, k.Wealth > 0, k.Wealth > 1 ? 0.8f : 0, !shown); return; }
-        float set = big ? 0.03f : 0.7f, w = big ? 2.3f : 1.35f;
+        if (big && k.French && !k.Framed)
+        {
+            float part = Math.Min(1, most * 0.2f);
+            FrenchLucarne(m, k.Town, x, eaves + 0.03f, front + 0.06f, 0, slope, 1.4f + 0.6f * part, 2.4f * part, 1.8f * part, k.Wealth > 0, k.Wealth > 1 ? 0.8f * part : 0, !shown);
+            return;
+        }
+        big &= most > 3.2f;
+        float w = big ? 2.3f : 1.35f, high = big ? 1.9f : 1.2f, set = big ? 0.03f : Math.Min(0.7f, most * 0.18f / slope), fit = Math.Min(1, (most - set * slope - 0.35f) / (high + w * 0.7f));
         EnglishLucam kind = big ? EnglishLucam.Gabled : (EnglishLucam)(n % 3);
-        EnglishDormer(m, x, front - set, eaves + set * slope + 0.1f, slope, kind == EnglishLucam.Shed ? 1.7f : w, big ? 1.9f : 1.2f, w * (big ? 0.75f : 0.6f), kind, k.High, k.HighTint, k.Oak, k.Cover, k.CoverTint,
-            big ? k.Window(0, 0.6f, 1.2f, 1.15f) : null, big ? k.Frame : EnglishTimber.None, shown);
+        EnglishDormer(m, x, front - set, eaves + set * slope + 0.1f, slope, kind == EnglishLucam.Shed ? 1.7f : w, high * fit, w * fit * (big ? 0.75f : 0.6f), kind, k.High, k.HighTint, k.Oak, k.Cover, k.CoverTint,
+            big ? k.Window(0, 0.6f * fit, 1.2f, 1.15f * fit) : null, big ? k.Frame : EnglishTimber.None, shown);
     }
 
     // ---- On the corner ------------------------------------------------------------------------------
@@ -136,9 +143,9 @@ public static partial class Architecture
                     if (house.Across) continue;
                     EnglishDormer(m, t * -0.3f, house.Right - 0.03f, house.Eaves + 0.02f, slope, 3.3f, 1.5f, 2.6f, EnglishLucam.Gabled, k.High, k.HighTint, k.Oak, k.Cover, k.CoverTint, k.Window(0, 0.7f, 1.4f, 1.15f), k.Frame, true);
                 }
-        if (house.Across) EnglishRoofLight(m, k, mark == EnglishCorner.Gables ? 0 : -s * 1.2f, house.Front, house.Eaves, slope, n, mark == EnglishCorner.Gables || n % 2 == 0, true);
+        if (house.Across) EnglishRoofLight(m, k, mark == EnglishCorner.Gables ? 0 : -s * 1.2f, house.Front, house.Eaves, slope, house.Rise, n, mark == EnglishCorner.Gables || n % 2 == 0, true);
         else if (mark != EnglishCorner.Gables)
-            using (m.At(0, 0, house.Middle, -s * QuarterTurn)) EnglishRoofLight(m, k, s * 1.2f, house.Right, house.Eaves, slope, n, n % 3 == 0, true);
+            using (m.At(0, 0, house.Middle, -s * QuarterTurn)) EnglishRoofLight(m, k, s * 1.2f, house.Right, house.Eaves, slope, house.Rise, n, n % 3 == 0, true);
 
         float x = s * house.Right, z = house.Front;
         switch (mark)
@@ -344,7 +351,7 @@ public static partial class Architecture
                         }
                         continue;
                     }
-                    List<Opening> open = Row(arches, wide - 0.5f, new Opening(0, 0.75f, (wide - 0.5f) / arches - 0.34f, 1.3f, Head.Round, m.Far ? Fill.Dark : Fill.Open) { FrameMaterial = KitMaterial.Ashlar, FrameTint = k.Dressed, Frame = 0, Depth = 0.32f, Landmark = e != 2 });
+                    List<Opening> open = Row(arches, wide - 0.5f, new Opening(0, 0.75f, (wide - 0.5f) / arches - 0.34f, 1.3f, Head.Round, m.Far ? Fill.Dark : Fill.Open) { FrameMaterial = KitMaterial.Ashlar, FrameTint = k.Dressed, Frame = 0, Depth = 0.3f, Landmark = e != 2 });
                     if (m.Far) EnglishFar(m, f, open);
                     m.Wall(f, wide, high, m.Far ? [] : open, k.High, k.HighTint);
                     if (m.Far) continue;
@@ -452,9 +459,7 @@ public static partial class Architecture
         int count = Math.Max(3, (int)MathF.Round(wide / 1.35f));
         if (m.Far)
         {
-            var g = new Facade(f.At(0, 0, -0.02f), -f.Right);
-            m.Wall(f, wide, breast + merlon * 0.6f, [], wall, tint, false);
-            m.Wall(g, wide, breast + merlon * 0.6f, [], wall, Times(tint, 0.8f), false);
+            using (m.Within(MonumentFrameOf(f, 0, 0))) { float end = wide / 2 - (MathF.Abs(f.Right.Z) > 0.5f ? 0 : 0.25f); m.Box(wall, tint, new(-end, 0, -0.25f), new(end, breast + merlon * 0.6f, 0), Sides.Bottom | (end < wide / 2 ? Sides.Left | Sides.Right : 0)); }
             return;
         }
         using var _ = m.Within(MonumentFrameOf(f, 0, 0));

@@ -37,7 +37,7 @@ public static partial class Architecture
             6 => (FrenchFace.Slated, 4, EnglishTop.Hip, 0, EnglishCorner.Turret, EnglishTimber.None),
             7 => (FrenchFace.Timber, 2, EnglishTop.Hip, 1, EnglishCorner.Lookout, EnglishTimber.Braces),
             8 => (FrenchFace.Brick, 3, EnglishTop.Stepped, 0, EnglishCorner.Turret, EnglishTimber.None),
-            9 => (FrenchFace.Timber, 3, EnglishTop.Gable, 1, EnglishCorner.Bay, EnglishTimber.Lozenges),
+            9 => (FrenchFace.Timber, 3, EnglishTop.Gable, 1, EnglishCorner.Bay, EnglishTimber.Mixed),
             10 => (FrenchFace.Washed, 2, EnglishTop.HalfHip, 2, EnglishCorner.Turret, EnglishTimber.None),
             _ => (FrenchFace.Timber, 3, EnglishTop.Eaves, 4, EnglishCorner.Gables, EnglishTimber.Panels)
         };
@@ -63,5 +63,69 @@ public static partial class Architecture
             _ => (FrenchFace.Brick, 5, EnglishKeepTop.Loggia, 1, 0, true)
         };
         return EnglishTowerHouse("french tower house", seed, lod, FrenchLookOf(seed, face, cover, n * 5 + 2, 2), floors, crest, stair, wing);
+    }
+
+    private static KitMesh FrenchArcadeHouse(int seed, int lod)
+    {
+        int n = (seed & 0xFFFF) % 12;
+        var (face, floors, top, cover, kind, bays, frame) = n switch
+        {
+            0 => (FrenchFace.Stone, 2, EnglishTop.Eaves, 0, EnglishArcade.Pointed, 3, EnglishTimber.None),
+            1 => (FrenchFace.Timber, 2, EnglishTop.Gable, 1, EnglishArcade.Posts, 3, EnglishTimber.Saltires),
+            2 => (FrenchFace.Brick, 2, EnglishTop.Eaves, 2, EnglishArcade.Round, 2, EnglishTimber.None),
+            3 => (FrenchFace.Timber, 2, EnglishTop.Twin, 0, EnglishArcade.Round, 2, EnglishTimber.Braces),
+            4 => (FrenchFace.Field, 2, EnglishTop.Coped, 3, EnglishArcade.Pointed, 2, EnglishTimber.None),
+            5 => (FrenchFace.Timber, 2, EnglishTop.HalfHip, 2, EnglishArcade.Posts, 2, EnglishTimber.Braces),
+            6 => (FrenchFace.Washed, 3, EnglishTop.Hip, 0, EnglishArcade.Round, 3, EnglishTimber.None),
+            7 => (FrenchFace.Slated, 2, EnglishTop.Gable, 0, EnglishArcade.Posts, 3, EnglishTimber.None),
+            8 => (FrenchFace.Cluny, 2, EnglishTop.Eaves, 1, EnglishArcade.Pointed, 3, EnglishTimber.None),
+            9 => (FrenchFace.Timber, 3, EnglishTop.Eaves, 0, EnglishArcade.Posts, 3, EnglishTimber.Lozenges),
+            10 => (FrenchFace.Washed, 2, EnglishTop.Eaves, 4, EnglishArcade.Posts, 2, EnglishTimber.None),
+            _ => (FrenchFace.Stone, 2, EnglishTop.Stepped, 0, EnglishArcade.Round, 2, EnglishTimber.None)
+        };
+        return EnglishArcadeHouse("french arcade house", seed, lod, FrenchLookOf(seed, face, cover, n * 3 + 2, n % 3 == 0 ? 2 : 1, frame), floors, top, kind, bays, (EnglishTrade)((n * 7 + 3) % 12));
+    }
+
+    private static KitMesh FrenchCourtyardHouse(int seed, int lod)
+    {
+        int n = (seed & 0xFFFF) % 12;
+        var (face, inside, floors, top, cover, both, tower, gallery) = n switch
+        {
+            0 => (FrenchFace.Stone, FrenchFace.Stone, 2, EnglishTop.Eaves, 0, false, true, 2),
+            1 => (FrenchFace.Timber, FrenchFace.Timber, 3, EnglishTop.Eaves, 1, true, false, 1),
+            2 => (FrenchFace.Brick, FrenchFace.Washed, 2, EnglishTop.Hip, 0, false, true, 3),
+            3 => (FrenchFace.Field, FrenchFace.Timber, 2, EnglishTop.Eaves, 3, true, true, 1),
+            4 => (FrenchFace.Timber, FrenchFace.Washed, 2, EnglishTop.Twin, 0, false, true, 2),
+            5 => (FrenchFace.Washed, FrenchFace.Timber, 3, EnglishTop.Eaves, 2, false, false, 1),
+            6 => (FrenchFace.Stone, FrenchFace.Timber, 2, EnglishTop.Hip, 0, true, true, 3),
+            7 => (FrenchFace.Cluny, FrenchFace.Field, 2, EnglishTop.Eaves, 1, false, true, 1),
+            8 => (FrenchFace.Timber, FrenchFace.Stone, 2, EnglishTop.Eaves, 0, true, true, 0),
+            9 => (FrenchFace.Slated, FrenchFace.Timber, 2, EnglishTop.Twin, 0, false, false, 1),
+            10 => (FrenchFace.Washed, FrenchFace.Washed, 2, EnglishTop.Eaves, 4, false, false, 2),
+            _ => (FrenchFace.Stone, FrenchFace.Brick, 3, EnglishTop.Eaves, 0, true, true, 0)
+        };
+        EnglishLook look = FrenchLookOf(seed, face, cover, n * 3, 2, n % 2 == 0 ? EnglishTimber.Studs : EnglishTimber.Saltires);
+        return EnglishCourtyardHouse("french courtyard house", seed, lod, look, FrenchLookOf(seed, inside, cover, n * 5 + 3, 1, EnglishTimber.Panels), floors, top, both, tower, gallery);
+    }
+
+    private static KitMesh FrenchTenement(int seed, int lod)
+    {
+        int n = (seed & 0xFFFF) % 12;
+        var (face, inside, floors, top, cover, over, frame) = n switch
+        {
+            0 => (FrenchFace.Timber, FrenchFace.Washed, 3, EnglishTop.Gable, 0, 1, EnglishTimber.Braces),
+            1 => (FrenchFace.Washed, FrenchFace.Timber, 4, EnglishTop.HalfHip, 1, 0, EnglishTimber.Braces),
+            2 => (FrenchFace.Washed, FrenchFace.Washed, 4, EnglishTop.Eaves, 0, 0, EnglishTimber.None),
+            3 => (FrenchFace.Timber, FrenchFace.Field, 4, EnglishTop.Gable, 2, 0, EnglishTimber.Panels),
+            4 => (FrenchFace.Slated, FrenchFace.Timber, 4, EnglishTop.Gable, 0, 4, EnglishTimber.Braces),
+            5 => (FrenchFace.Brick, FrenchFace.Timber, 4, EnglishTop.Eaves, 1, 1, EnglishTimber.None),
+            6 => (FrenchFace.Timber, FrenchFace.Timber, 4, EnglishTop.HalfHip, 4, 4, EnglishTimber.Panels),
+            7 => (FrenchFace.Field, FrenchFace.Timber, 5, EnglishTop.Eaves, 0, 2, EnglishTimber.Saltires),
+            8 => (FrenchFace.Washed, FrenchFace.Washed, 4, EnglishTop.HalfHip, 2, 0, EnglishTimber.None),
+            9 => (FrenchFace.Timber, FrenchFace.Field, 3, EnglishTop.Gable, 0, 2, EnglishTimber.Mixed),
+            10 => (FrenchFace.Field, FrenchFace.Field, 4, EnglishTop.Eaves, 1, 1, EnglishTimber.None),
+            _ => (FrenchFace.Washed, FrenchFace.Slated, 4, EnglishTop.HalfHip, 0, 1, EnglishTimber.None)
+        };
+        return EnglishTenement("french tenement", seed, lod, FrenchLookOf(seed, face, cover, n * 3 + 3, 0, frame, n % 3 == 0), FrenchLookOf(seed + 1, inside, over, n * 5 + 1, 0, EnglishTimber.Braces), floors, top, n % 4);
     }
 }
