@@ -19,7 +19,7 @@ public sealed partial class TownLife
         if (c.Living == Living.Cloister) return "Brother " + given;
         string family = PersonNames.Family(Place.Culture, _key ^ (c.Home < 0 ? 900_000L + c.Index : c.Home), c.Woman);
         // Under an inn's or a palace's roof everybody has a name of their own.
-        if (c.Home >= 0 && !IsHouse(_buildings[_homes[c.Home].Building].What)) family = PersonNames.Family(Place.Culture, _key ^ (700_000L + c.Index), c.Woman);
+        if (c.Home >= 0 && !_buildings[_homes[c.Home].Building].What.IsHouse()) family = PersonNames.Family(Place.Culture, _key ^ (700_000L + c.Index), c.Woman);
         return c.Role == Role.Priest ? $"Father {given}" : $"{given} {family}";
     }
 
@@ -70,7 +70,7 @@ public sealed partial class TownLife
         if (c.Home < 0) return $"sleeps in {c.House.Name}";
         int building = _homes[c.Home].Building;
         Structure what = _buildings[building].What;
-        if (!IsHouse(what)) return $"lives at {Called(what)}";
+        if (!what.IsHouse()) return $"lives at {Called(what)}";
         if (Place.Kind <= PlaceKind.Hamlet) return $"lives in {Name}";
         // Those along one stretch of street give the same name to it.
         long street = (long)Math.Floor(c.House.X / 90) * 4096 + (long)Math.Floor(c.House.Y / 90);
@@ -81,7 +81,7 @@ public sealed partial class TownLife
     {
         if (c.Home < 0) return "nobody that anyone knows of";
         List<int> members = _homes[c.Home].Members;
-        if (!IsHouse(_buildings[_homes[c.Home].Building].What)) return $"{members.Count - 1} others under that roof";
+        if (!_buildings[_homes[c.Home].Building].What.IsHouse()) return $"{members.Count - 1} others under that roof";
         if (members.Count == 1) return "lives alone";
         int me = members.IndexOf(c.Index);
         var kin = new List<string>();
@@ -185,7 +185,7 @@ public sealed partial class TownLife
         if (what == Structure.Smithy) fire = WorldTime.WeekdayOf(day) == Weekday.Sunday ? 0 : Between(6.5, 18);
         else if (home >= 0)
         {
-            bool great = !IsHouse(what);
+            bool great = !what.IsHouse();
             for (int k = 0; k < 3; k++)
             {
                 if (k == 0 && !great && H(home, 160, day) < 0.45) continue;      // bread and ale will do

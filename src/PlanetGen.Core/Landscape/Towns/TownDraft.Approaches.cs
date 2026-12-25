@@ -15,10 +15,6 @@ internal sealed partial class TownDraft
     /// <summary>Lines across open places, which people cross as they like. Nothing marks them.</summary>
     private readonly List<Lane> _commons = new();
 
-    private static bool HasDoor(Structure what) => IsHome(what) || what is Structure.Barn or Structure.Smithy or Structure.Warehouse
-        or Structure.Windmill or Structure.Watermill or Structure.Church or Structure.Chapel or Structure.Cathedral or Structure.MarketHall or Structure.Guildhall
-        or Structure.TownHall or Structure.Palace or Structure.College or Structure.Abbey or Structure.BellTower or Structure.Pavilion or Structure.Keep or Structure.Lighthouse;
-
     private void LayApproaches()
     {
         // The square: all round it, and across.
@@ -53,7 +49,7 @@ internal sealed partial class TownDraft
         }
         foreach (Building b in _buildings)
         {
-            if (b.Gone || !HasDoor(b.What)) continue;
+            if (b.Gone || !b.What.HasDoor()) continue;
             P2 door = b.Box.Middle + b.Box.Front * (b.Box.HalfDepth + 0.6);
             if (known.Gap(door, 9) < (b.Street >= 0 ? 6 : 2.5)) continue;
             if (Tread(new() { door }, known) is { } path) Keep(path);

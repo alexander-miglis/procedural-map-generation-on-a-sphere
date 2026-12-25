@@ -61,6 +61,12 @@ public static partial class Architecture
             Structure.MerchantHouse => MerchantHouse(seed, lod),
             Structure.Longhouse or Structure.Farmhouse => Longhouse(seed, lod),
             Structure.PlasterHouse => PlasterHouse(seed, lod),
+            Structure.NarrowHouse => TownHouse(seed, (float)Footprint.Of(what).Width, 3 + seed % 2, true, lod),
+            Structure.WideHouse or Structure.Tenement or Structure.CourtyardHouse => MerchantHouse(seed, lod),
+            Structure.CornerHouse or Structure.TowerHouse or Structure.ArcadeHouse => TownHouse(seed, lod: lod),
+            Structure.Bakery or Structure.Workshop or Structure.Bathhouse or Structure.Almshouse => Smithy(seed, lod),
+            Structure.Brewery or Structure.Granary => Warehouse(seed, lod),
+            Structure.Stables => Barn(seed, lod),
             Structure.Barn => Barn(seed, lod),
             Structure.Shed => MarketStall(seed, lod),
             Structure.Smithy => Smithy(seed, lod),
@@ -96,8 +102,8 @@ public static partial class Architecture
             Structure.Palace or Structure.College => MerchantHouse(seed, lod),
             Structure.Abbey => ParishChurch(seed, lod),
             Structure.BellTower => SquareTower(seed, lod: lod),
-            >= Structure.Pyramid => Ruin(what, seed, lod),
-            >= Structure.Tent => FieldKit(what, seed, lod),
+            _ when what.IsRuin() => Ruin(what, seed, lod),
+            _ when what.IsFieldKit() => FieldKit(what, seed, lod),
             _ => StoneWell(seed, lod)
         };
     }

@@ -158,7 +158,7 @@ public sealed partial class TownLife
                     _gangs.Add(gang);
                     first = h.Door;
                     var (_, depth) = Footprint.Of(_buildings[h.Building].What);
-                    if (IsHouse(_buildings[h.Building].What))
+                    if (_buildings[h.Building].What.IsHouse())
                     {
                         Spot step = By(h.Building, -1.9, depth / 2 + 1.0, 0, "home");
                         gang.Step = new Ground(step.X, step.Y, step.Heading, 0.8, 1);
@@ -231,7 +231,7 @@ public sealed partial class TownLife
         // Where there are townsfolk with pennies to spare, some widow teaches the little ones their letters and their stitches.
         if (Place.Population >= 1500)
             foreach (Citizen c in _people)
-                if (c is { Role: Role.Elder, Woman: true, Home: >= 0 } && H(c.Index, 173) < 0.035 && IsHouse(_buildings[_homes[c.Home].Building].What))
+                if (c is { Role: Role.Elder, Woman: true, Home: >= 0 } && H(c.Index, 173) < 0.035 && _buildings[_homes[c.Home].Building].What.IsHouse())
                     Found([], c, true, "the step of Goodwife " + PersonNames.Given(Place.Culture, true, _key ^ c.Index));
 
         void Found(IEnumerable<(double X, double Y, double Heading)> tries, Citizen teacher, bool petty, string where)
@@ -261,7 +261,7 @@ public sealed partial class TownLife
         {
             if (c.Age is < FirstOut or >= Grown || c.Living != Living.Play || c.Home < 0) continue;
             bool small = c.Age < 8;
-            double chance = small ? learned * 0.5 : c.Woman ? 0 : learned * (_buildings[_homes[c.Home].Building].What == Structure.MerchantHouse ? 2 : 1);
+            double chance = small ? learned * 0.5 : c.Woman ? 0 : learned * (_buildings[_homes[c.Home].Building].What.IsRich() ? 2 : 1);
             if (H(c.Index, 175) >= chance) continue;
             int best = -1;
             double near = 150;

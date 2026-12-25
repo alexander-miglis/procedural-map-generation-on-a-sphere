@@ -156,8 +156,7 @@ public sealed class SettlementScene
         else if (what == Structure.Watermill) Hang(kit, at, variant, "wheel", lod => Architecture.WatermillWheel(variant, lod), 0.7, Architecture.Watermill(variant, 2), add);
     }
 
-    /// <summary>Houses come in a dozen sorts each; what a town has one or two of, in a few.</summary>
-    private static int VariantOf(in Placement p) => (p.Seed & 0xFFFF) % (p.What <= Structure.Warehouse ? 12 : 5);
+    private static int VariantOf(in Placement p) => (p.Seed & 0xFFFF) % p.What.Variants();
 
     /// <summary>Sails and water wheels: a turning part, hung where the building says.</summary>
     private static void Hang(KitRenderer kit, KitPlace at, int variant, string kind, Func<int, KitMesh> make, double spin, KitMesh body, Placer add)
@@ -179,7 +178,7 @@ public sealed class SettlementScene
     {
         var (w, d) = Footprint.Of(what, length);
         // A colossus or a broken tower is taller than it is wide.
-        return (float)Math.Max(6, Math.Sqrt(w * w + d * d) * 0.6 + (what >= Structure.Pyramid ? 14 : 4));
+        return (float)Math.Max(6, Math.Sqrt(w * w + d * d) * 0.6 + (what.IsRuin() ? 14 : what is Structure.NarrowHouse or Structure.TowerHouse or Structure.Tenement ? 8 : 4));
     }
 
     private static KitMesh Make(Structure what, Culture culture, int variant, int length, int lod)

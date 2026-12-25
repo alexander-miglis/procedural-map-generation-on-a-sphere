@@ -13,12 +13,6 @@ public sealed partial class TownLife
         public readonly List<int> Members = new();
     }
 
-    private static double RoomFor(Structure what) => what switch
-    {
-        Structure.Cottage => 4, Structure.TownHouse => 6, Structure.TerracedHouse => 5, Structure.MerchantHouse => 9, Structure.Longhouse => 8,
-        Structure.PlasterHouse => 5.5, Structure.Farmhouse => 6.5, _ => 0
-    };
-
     private static readonly string[] Crafts =
         ["weaver", "cobbler", "cooper", "tailor", "potter", "carpenter", "saddler", "candlemaker", "tanner", "ropemaker", "glover", "wheelwright", "basket maker", "dyer", "hatter", "turner", "tinker", "bowyer", "joiner", "locksmith"];
     private static readonly string[] Chores = ["seamstress", "spinner", "laundress", "brewster", "lacemaker", "midwife", "herbalist", "embroiderer"];
@@ -29,7 +23,7 @@ public sealed partial class TownLife
     {
         bool farm = Place.Kind == PlaceKind.Farm;
         double room = 0;
-        foreach (Placement b in _buildings) room += RoomFor(b.What);
+        foreach (Placement b in _buildings) room += b.What.RoomFor();
         double crowding = room == 0 ? 0 : Math.Clamp(Place.Population / room, 0.55, 1.9);
 
         var men = new Pool();
@@ -37,12 +31,12 @@ public sealed partial class TownLife
         for (int b = 0; b < _buildings.Count; b++)
         {
             Structure what = _buildings[b].What;
-            double size = RoomFor(what) * crowding;
+            double size = what.RoomFor() * crowding;
             if (size == 0 || _doors[b] is not { } door) continue;
             int n = Math.Max(1, (int)(size * (0.65 + 0.7 * H(b, 21)) + H(b, 22)));
             Household home = At(b, door);
             int house = _homes.Count - 1;
-            bool rich = what == Structure.MerchantHouse;
+            bool rich = what.IsRich();
             int parents = 24 + (int)(30 * H(b, 23));
             // Man and wife, with now and then one of them gone; then children, the old, and whoever serves or is learning the trade.
             double alone = H(b, 24);
@@ -145,7 +139,7 @@ public sealed partial class TownLife
             if (c.Living != Living.House || c.Home < 0 || c.Trade is "keeps house" or "servant" || c.Trade.Contains(" at the ")) continue;
             Household home = _homes[c.Home];
             double roll = H(i, 35);
-            bool rich = _buildings[home.Building].What == Structure.MerchantHouse;
+            bool rich = _buildings[home.Building].What.IsRich();
             if (rich && !c.Woman)
             {
                 bool lord = Place.Kind >= PlaceKind.City && H(home.Building, 36) < 0.12;

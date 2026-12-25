@@ -149,7 +149,8 @@ internal sealed partial class TownDraft
         foreach (Building b in _buildings)
         {
             if (b.What is not (Structure.MarketHall or Structure.Guildhall or Structure.Inn or Structure.Well or Structure.Warehouse or Structure.Church or Structure.Chapel or Structure.Cathedral
-                or Structure.TownHall or Structure.Palace or Structure.College or Structure.Abbey or Structure.BellTower) || b.Leveled || b.Gone) continue;
+                or Structure.TownHall or Structure.Palace or Structure.College or Structure.Abbey or Structure.BellTower
+                or Structure.CourtyardHouse) && !b.What.Serves() || b.Leveled || b.Gone) continue;
             double lowest = double.MaxValue, highest = double.MinValue;
             for (int i = 0; i < 4; i++)
             {
