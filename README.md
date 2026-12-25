@@ -422,6 +422,8 @@ however the fractal detail falls.
   screen is refreshed, and by equal steps. Speed eases in and out, and the eye follows the ground smoothly.
 - *Keep it smooth* (`Sharpness`) draws the surface view a little smaller when the graphics card cannot keep up with
   the screen, down to half, and full size again as soon as it can. It goes by the time the card itself needs.
+- **Edges are smoothed over time** (`GlSurfaceRenderer.Steady`): each picture is taken a fraction of a pixel off the last
+  and laid over what the earlier ones showed of the same place. Golden pictures are taken without it.
 - The gesture mapping lives in `CameraController` and is covered by a numeric test harness —
   29 checks: grab tracking, roll decompositions, pole crossing, axis locks, both seam
   transitions mid-gesture, and WASD direction/speed.
@@ -609,6 +611,9 @@ takes several seconds and runs in the background; the bare land is shown until i
 - **Five ways of building** (`Culture`): English, Norse, French, Slavic and Iberian realms each have their
   own houses, churches, gates and walls. The larger a town, the more it has to show: statues, obelisks,
   fountains and parks, then cathedrals, palaces and triumphal arches.
+- **Streets are mixed** (`TownDraft.Quarters`): narrow houses, wide ones, corner and tower houses, arcades, courtyards and
+  tenements stand between bakeries, breweries, bathhouses, workshops, granaries, almshouses and stables, richer towards the
+  market and poorer towards the wall. Each kind has up to sixteen models of its own in each of the five ways of building.
 - **Farmland** surrounds the towns and the scattered farms, in strips and hedged fields whose crops
   depend on the climate. Many of the larger islands have a fishing hamlet with boats on the beach.
 - **Lighthouses** (`Seamarks`) stand where ships need them: braziers on poles, stone towers with an open
@@ -624,6 +629,9 @@ the town, and clicking a line takes you there just before it does.
 - **Townspeople** (`Society/TownLife`) have a home, a family, a trade, a temper and a week: work from
   Monday to Saturday, market on Wednesday and Saturday, church and the tavern on Sunday. Ask where
   somebody is at any hour and the answer is the same whether or not they were being watched.
+- **Their days are full** (`TownLife.Days`): a grown-up in a city has some forty things to do on a working day. A baker
+  wakes the oven, sifts, kneads, shapes and sells; there are meals at the family's own hours, errands, prayers, quarrels
+  and courting. The card says what somebody is at now and lists the whole of their day.
 - **Children** go by their age. Small ones stay near the house. A few bigger ones have school by the church in
   the mornings, the others help with water, firewood, sheep and crows, and at eleven or so many are apprentices.
   In between they roll hoops, fight with wooden swords, dance in a ring and play tag.
@@ -679,6 +687,8 @@ about it.
 - **Weather** (`WeatherMap`) comes and goes over the whole planet as the climate has it: clear, fair,
   overcast, rain, thunderstorm, snow, blizzard and fog. It drives the wind and the sea. *Weather* in the
   panel overrules it.
+- **From space** the clouds are weather systems: fronts, fields of small ones and high ice, with light on their
+  tops and shadows on the land. Between 13 and 30 km up they pass into the clouds one can fly through.
 - **The clock** runs at thirty times real time, so a day takes 48 minutes; *Day speed* changes that. The
   year has 96 days, and winter brings snow to the ground and smoke to the chimneys.
 

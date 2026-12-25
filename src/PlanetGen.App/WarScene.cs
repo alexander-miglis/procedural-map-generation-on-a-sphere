@@ -82,7 +82,7 @@ public sealed class WarScene
         if (stale && _asked == null)
         {
             _question = (eye, now);
-            _asked = Task.Run(() => _campaigns.Near(eye, Range, now));
+            _asked = Core.Internal.Work.Aside(() => _campaigns.Near(eye, Range, now));
         }
         if (_asked != null && (wait || _asked.IsCompleted))
         {

@@ -387,8 +387,13 @@ internal sealed class NatureRenderer : IDisposable
             Parallel.For(0, done.Length, i => done[i] = Timed(wild, missing[i].Layer, missing[i].Id));
             foreach (Tile t in done) Keep(t);
         }
-        else
-            foreach (var (layer, id) in missing) _pending[(layer, id)] = Task.Run(() => Timed(wild, layer, id));
+        else if (missing.Count > 0)
+        {
+            // Somebody else puts them to work: whoever hands a task to the pool may have to wait for a thread to start.
+            var sowing = missing.Select(tile => new Task<Tile>(() => Timed(wild, tile.Layer, tile.Id))).ToArray();
+            for (int i = 0; i < sowing.Length; i++) _pending[missing[i]] = sowing[i];
+            Core.Internal.Work.Aside(() => { foreach (var task in sowing) task.Start(TaskScheduler.Default); });
+        }
 
         if (_tiles.Count > 1.5 * _wanted.Sum(w => w.Count) + 60)
             foreach (var (key, held) in _tiles.Where(t => t.Value.Used < _frame - 120).OrderBy(t => t.Value.Used).Take(40).ToList())

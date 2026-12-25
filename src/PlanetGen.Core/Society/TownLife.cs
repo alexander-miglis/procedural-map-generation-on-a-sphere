@@ -128,7 +128,7 @@ public sealed partial class TownLife
         {
             (double at, double pace) = (local, now.Pace);
             _makingFor = _leaps;
-            _making = Task.Run(() => MomentAt(at, pace));
+            _making = Internal.Work.Aside(() => MomentAt(at, pace));
             if (wait) Take();
         }
         Moment? m = _moment;
@@ -215,7 +215,7 @@ public sealed partial class TownLife
                 if (s.Forms is { } forms && !Outside(s.Ground.X, s.Ground.Y)) forms.Forms(_frame, toys);
         }
         if (asked && !wait && Interlocked.CompareExchange(ref _routing, 1, 0) == 0)
-            Task.Run(() => { try { FindWays(); } finally { Volatile.Write(ref _routing, 0); } });
+            Internal.Work.Aside(() => { try { FindWays(); } finally { Volatile.Write(ref _routing, 0); } });
 
         bool Outside(double x, double y)
         {
@@ -350,6 +350,7 @@ public sealed partial class TownLife
 
     private readonly ConcurrentQueue<(Moment M, int Who, double When, bool Near)> _coming = new();
     private int _foreseeing;
+    private long _foresaw;
 
     /// <summary>
     /// Keeps up without ever planning anybody's day here: what they will do next is worked out by others some seconds
@@ -369,8 +370,12 @@ public sealed partial class TownLife
             double dx = x - eye.X, dy = y - eye.Y, near = meters + radius;
             _coming.Enqueue((m, i, when, dx * dx + dy * dy < near * near));
         }
-        if (!_coming.IsEmpty && Interlocked.CompareExchange(ref _foreseeing, 1, 0) == 0)
-            Task.Run(() => { try { Foresee(); } finally { Volatile.Write(ref _foreseeing, 0); } });
+        // A few at a time: there are seconds left.
+        if (!_coming.IsEmpty && Environment.TickCount64 - _foresaw > 300 && Interlocked.CompareExchange(ref _foreseeing, 1, 0) == 0)
+        {
+            _foresaw = Environment.TickCount64;
+            Internal.Work.Aside(() => { try { Foresee(); } finally { Volatile.Write(ref _foreseeing, 0); } });
+        }
 
         while (m.Soon.TryPeek(out int i, out double when) && when <= local)
         {

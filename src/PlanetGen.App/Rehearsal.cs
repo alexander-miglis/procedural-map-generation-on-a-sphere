@@ -80,5 +80,28 @@ internal sealed class Rehearsal
         // One that has to be stretched, as they are when the card cannot keep up.
         renderer.Render(planet, options, canvas.Width, canvas.Height, 0.9f, 0.2);
         gl.Finish();
+        if (_needed) Town(renderer, planet);
+        gl.Finish();
+    }
+
+    /// <summary>
+    /// A small town with all that belongs to it. Houses, people, plants and rivers are compiled once more for the way
+    /// each of them is first drawn, and added up that was two seconds of standing still just when there was something
+    /// to see. It takes some seconds to make the town, so this is only for when the driver has nothing.
+    /// </summary>
+    private void Town(GlSurfaceRenderer renderer, Planet planet)
+    {
+        var options = new RenderOptions { Projection = ProjectionKind.Surface, EyeHeightMeters = 12, PitchDegrees = -6, ClockHours = 12 };
+        var land = Inhabitants.LandFor(planet, options);
+        if (land.People.Settlements.Count == 0) return;
+        Vec3 at = land.People.Settlements.MinBy(s => Math.Abs(s.Population - 1500))!.Position;
+        (options.CameraLatitude, options.CameraLongitude) = (at.Latitude * 180 / Math.PI, at.Longitude * 180 / Math.PI);
+        // Noon there, when people are about.
+        options.ClockHours = ((12 - at.Longitude * 12 / Math.PI) % 24 + 24) % 24;
+        renderer.WaitForGround = true;
+        renderer.Render(planet, options, 320, 180, 1f, 1);
+        // And as the window does it, which does not wait for anything and smooths over time.
+        renderer.WaitForGround = false;
+        for (int i = 0; i < 3; i++) renderer.Render(planet, options, 320, 180, 1f, 1 + i / 60.0);
     }
 }

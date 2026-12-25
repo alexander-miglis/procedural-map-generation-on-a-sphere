@@ -234,7 +234,7 @@ public sealed class KitRenderer : IDisposable
         else if (!_wanted.IsEmpty && _maker is null or { IsCompleted: true })
         {
             if (_maker is { IsFaulted: true }) Note ??= "kit: " + _maker.Exception!.GetBaseException().Message;
-            _maker = Task.Run(Run);
+            _maker = Core.Internal.Work.Aside(Run);
         }
 
         // A frame's worth at a time: uploading a whole city at once would be felt.
