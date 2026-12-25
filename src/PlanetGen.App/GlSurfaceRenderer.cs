@@ -4627,7 +4627,7 @@ public sealed partial class GlSurfaceRenderer : IDisposable
             if (!File.Exists(path)) continue;
             try
             {
-                using var decoded = SKBitmap.Decode(path);
+                using var decoded = PictureFile.Decode(path);
                 if (decoded is null) return 0;
 
                 // Redraw into an explicit RGBA8888 surface rather than uploading the decoded

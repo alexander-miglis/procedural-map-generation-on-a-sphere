@@ -362,7 +362,7 @@ internal sealed class PersonRenderer : IDisposable
             Parallel.For(0, names.Length, new ParallelOptions { MaxDegreeOfParallelism = 4 }, i =>
             {
                 // Not premultiplied: what is see-through keeps its colour, and the smaller copies mix that in.
-                using SKCodec codec = SKCodec.Create(Path.Combine(folder, names[i])) ?? throw new IOException("cannot read " + names[i]);
+                using SKCodec codec = PictureFile.Open(Path.Combine(folder, names[i])) ?? throw new IOException("cannot read " + names[i]);
                 using var read = new SKBitmap(new SKImageInfo(codec.Info.Width, codec.Info.Height, SKColorType.Rgba8888, SKAlphaType.Unpremul));
                 if (codec.GetPixels(read.Info, read.GetPixels()) is not (SKCodecResult.Success or SKCodecResult.IncompleteInput)) throw new IOException("cannot read " + names[i]);
                 made[i] = all[i].TryGetProperty("four", out _) ? FourInOne(read, w, h) : Sized(read, w, h);

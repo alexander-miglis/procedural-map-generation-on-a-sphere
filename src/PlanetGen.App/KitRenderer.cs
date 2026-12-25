@@ -565,7 +565,7 @@ public sealed class KitRenderer : IDisposable
 
     private unsafe void Fill(uint texture, int layer, string path)
     {
-        using var decoded = SKBitmap.Decode(path) ?? throw new IOException("cannot read " + Path.GetFileName(path));
+        using var decoded = PictureFile.Decode(path) ?? throw new IOException("cannot read " + Path.GetFileName(path));
         using var bitmap = new SKBitmap(new SKImageInfo(MaterialSize, MaterialSize, SKColorType.Rgba8888, SKAlphaType.Unpremul));
         using (var canvas = new SKCanvas(bitmap)) canvas.DrawBitmap(decoded, new SKRect(0, 0, MaterialSize, MaterialSize));
         _gl.BindTexture(TextureTarget.Texture2DArray, texture);
