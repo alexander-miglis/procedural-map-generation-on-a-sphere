@@ -49,6 +49,14 @@ internal sealed class GroundEcho : IDisposable
         foreach (Letter l in _letters) Drop(l);
     }
 
+    /// <summary>The anchor of the pyramid has moved this far, and with it what everything is measured from.</summary>
+    public void Shift(double east, double north)
+    {
+        Patch Moved(Patch p) => p with { MiddleE = p.MiddleE - east, MiddleN = p.MiddleN - north };
+        if (_known is { } known) _known = Moved(known);
+        foreach (Letter l in _letters) l.About = Moved(l.About);
+    }
+
     private void Drop(Letter l)
     {
         if (l.Fence != IntPtr.Zero) _gl.DeleteSync(l.Fence);

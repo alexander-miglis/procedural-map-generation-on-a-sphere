@@ -376,7 +376,7 @@ peak, near-zero residual) instead of "swimming".
 
 Set *Projection* to **Surface** (or `--projection Surface` on the CLI) for a first-person
 perspective from the ground — horizon with visible planetary curvature, sky, sun, soft terrain
-shadows, aerial-perspective fog. Drag looks around, the wheel changes eye height, and the *Surface
+shadows, aerial-perspective fog. Drag looks around, the wheel changes your height, and the *Surface
 view* section sets heading, pitch, field of view and terrain exaggeration.
 
 ### Two renderers, one world
@@ -413,13 +413,14 @@ however the fractal detail falls.
 - **Surface:** left-drag looks around, following the mouse in screen space whatever the roll;
   right-drag vertical tilts (past straight-down it hands back to the globe and keeps zooming out
   in the same motion); right-drag horizontal rolls. Wheel raises/lowers the eye.
-  **WASD walks and strafes** (speed scales with eye height, Shift sprints) — works on the globe
+  In the air it keeps its height above the sea, and hills pass by below (`Altitude`); from 3 m down it walks.
+  **WASD walks and strafes** (speed goes by the height over the ground, Shift sprints) — works on the globe
   too, panning at the visible scale. F5 randomises the seed; Ctrl+S saves a PNG.
 - **Under water:** over the sea, keep going down with the wheel or **Q** and you dive. **W** then swims the
   way you look, **E** rises and leaves the water at the top, **Q** sinks, and Shift swims faster.
 - **Full screen:** `F11`, `Alt+Enter` or the button in the panel; the same or `Esc` to come back.
 - **One step for every picture** (`MainForm.Frames`): keys, mouse and clock move on together, once each time the
-  screen is refreshed, and by equal steps. Speed eases in and out, and the eye follows the ground smoothly.
+  screen is refreshed, and by equal steps. Speed eases in and out, and a walker's eye follows the ground smoothly.
 - *Keep it smooth* (`Sharpness`) draws the surface view a little smaller when the graphics card cannot keep up with
   the screen, down to half, and full size again as soon as it can. It goes by the time the card itself needs.
 - **Edges are smoothed over time** (`GlSurfaceRenderer.Steady`): each picture is taken a fraction of a pixel off the last

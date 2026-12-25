@@ -1,9 +1,10 @@
 GPU (AMD Radeon RX 9070 XT)
 GPU accelerated: True
-120 000 regions at 1280x720: 3,4 ms/frame (290 fps)
-gpuElevation 0,011594804003834724 octaveCap 7,903716560799192
-ground: land 0, ways 75, fields 91, towns 0, camps 0, swamps 6, shapes 0, models 0, traffic 0, people 0, lights 0 ms; 0 plans, 18 things built, 8 works, 0 patches; 0 parties, 0 vessels under way, 0 fishing, 0 ferries, 0 cattle and sheep, 0 standing or moored; drawn 0 of them, 0 k triangles, queued in 0,0 ms; nature: 0 tiles sown in 0 ms of one processor, 0 plants, drawn 0 models of 0 k triangles and 0 pictures, picked in 0,0 ms, handed over in 0,1 ms
-gpu ms: ground 0,6, foam 0,0, sky maps 0,0, shadows 0,0, sky 0,0, terrain 1,8, caves 0,0, buildings 0,0, people 0,0, plants 0,0, rivers 0,0, cave water 0,0, sea 0,3, vapour 0,0
+120 000 regions at 1280x720: 3,0 ms/frame (336 fps)
+gpuElevation 0,011615321040153503 octaveCap 11,903716560799191
+ground: land 0, ways 49, fields 54, towns 0, camps 0, swamps 3, shapes 0, models 0, traffic 0, people 0, lights 0 ms; 0 plans, 18 things built, 8 works, 0 patches; 0 parties, 0 vessels under way, 0 fishing, 0 ferries, 0 cattle and sheep, 0 standing or moored; drawn 0 of them, 0 k triangles, queued in 0,0 ms; nature: 0 tiles sown in 0 ms of one processor, 0 plants, drawn 0 models of 0 k triangles and 0 pictures, picked in 0,0 ms, handed over in 0,1 ms
+gpu ms: ground 0,6 (5,5), foam 0,0 (0,0), sky maps 0,0 (0,0), shadows 0,0 (0,0), sky 0,0 (0,0), terrain 1,6 (1,8), caves 0,0 (0,0), buildings 0,0 (0,0), people 0,0 (0,0), plants 0,0 (0,0), rivers 0,0 (0,0), cave water 0,0 (0,0), sea 0,2 (0,2), vapour 0,0 (0,0)
+wildlife: nobody looked
 moonTexture ok
 rockTextures ok
 frame saved: surface-coast.png

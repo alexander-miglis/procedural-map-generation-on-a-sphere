@@ -1,9 +1,10 @@
 GPU (AMD Radeon RX 9070 XT)
 GPU accelerated: True
-8 000 regions at 1280x720: 5,6 ms/frame (179 fps)
+8 000 regions at 1280x720: 5,8 ms/frame (171 fps)
 gpuElevation 0,34767937660217285 octaveCap 15,857161858603451
-ground: land 0, ways 351, fields 9, towns 1, camps 0, swamps 3, shapes 0, models 0, traffic 0, people 0, lights 0 ms; 0 plans, 0 things built, 0 works, 0 patches; 0 parties, 0 vessels under way, 0 fishing, 0 ferries, 0 cattle and sheep, 0 standing or moored; drawn 0 of them, 0 k triangles, queued in 0,0 ms; nature: 1402 tiles sown in 11132 ms of one processor, 227612 plants, drawn 1 models of 0 k triangles and 35261 pictures, picked in 0,2 ms, handed over in 0,2 ms
-gpu ms: ground 1,4, foam 0,0, sky maps 0,0, shadows 0,2, sky 0,0, terrain 2,7, caves 0,0, buildings 0,0, people 0,0, plants 0,2, rivers 0,2, cave water 0,0, sea 0,2, vapour 0,0
+ground: land 0, ways 212, fields 7, towns 0, camps 0, swamps 0, shapes 0, models 0, traffic 0, people 0, lights 0 ms; 0 plans, 0 things built, 0 works, 0 patches; 0 parties, 0 vessels under way, 0 fishing, 0 ferries, 0 cattle and sheep, 0 standing or moored; drawn 136 of them, 18 k triangles, queued in 0,2 ms; nature: 1402 tiles sown in 8554 ms of one processor, 227612 plants, drawn 1 models of 0 k triangles and 35261 pictures, picked in 0,1 ms, handed over in 0,1 ms
+gpu ms: ground 1,3 (2,3), foam 0,0 (0,0), sky maps 0,0 (0,0), shadows 0,3 (0,3), sky 0,0 (0,0), terrain 2,8 (2,9), caves 0,0 (0,0), buildings 0,0 (0,1), people 0,0 (0,0), plants 0,2 (0,5), rivers 0,2 (0,2), cave water 0,0 (0,0), sea 0,2 (0,3), vapour 0,0 (0,1)
+wildlife: 180 animals of 16 kinds, butterflies Flutter 6 m off and -11,1 up, storks Fowl 6 m off and -11,9 up, tortoise Small 79 m off and -21,2 up, cheetahs Band 91 m off and -6,9 up, vultures Soarer 103 m off and 79,7 up, 0 things on the sea floor
 moonTexture ok
 rockTextures ok
-frame saved: sav3.png
+frame saved: props-savanna.png

@@ -1,9 +1,10 @@
 GPU (AMD Radeon RX 9070 XT)
 GPU accelerated: True
-120 000 regions at 1280x720: 3,4 ms/frame (295 fps)
+120 000 regions at 1280x720: 3,5 ms/frame (283 fps)
 gpuElevation -0,7813162803649902 octaveCap 13,903716560799191
-ground: land 0, ways 0, fields 0, towns 0, camps 0, swamps 0, shapes 0, models 0, traffic 0, people 0, lights 0 ms; 0 plans, 0 things built, 0 works, 0 patches; 0 parties, 0 vessels under way, 0 fishing, 0 ferries, 0 cattle and sheep, 0 standing or moored; drawn 0 of them, 0 k triangles, queued in 0,0 ms; nature: 902 tiles sown in 2202 ms of one processor, 0 plants, drawn 0 models of 0 k triangles and 0 pictures, picked in 0,0 ms, handed over in 0,0 ms
-gpu ms: ground 0,8, foam 0,0, sky maps 0,0, shadows 0,0, sky 0,0, terrain 1,4, caves 0,0, buildings 0,0, people 0,0, plants 0,0, rivers 0,1, cave water 0,0, sea 0,4, vapour 0,0
+ground: land 0, ways 0, fields 0, towns 0, camps 0, swamps 0, shapes 0, models 0, traffic 0, people 0, lights 0 ms; 0 plans, 0 things built, 0 works, 0 patches; 0 parties, 0 vessels under way, 0 fishing, 0 ferries, 0 cattle and sheep, 0 standing or moored; drawn 42 of them, 3 k triangles, queued in 0,3 ms; nature: 902 tiles sown in 737 ms of one processor, 0 plants, drawn 0 models of 0 k triangles and 0 pictures, picked in 0,0 ms, handed over in 0,0 ms
+gpu ms: ground 1,0 (5,2), foam 0,0 (0,0), sky maps 0,0 (0,0), shadows 0,1 (0,1), sky 0,0 (0,0), terrain 1,4 (1,5), caves 0,0 (0,0), buildings 0,0 (0,0), people 0,0 (0,0), plants 0,0 (0,0), rivers 0,1 (0,1), cave water 0,0 (0,0), sea 0,4 (0,5), vapour 0,0 (0,0)
+wildlife: 709 animals of 6 kinds, flying fish Shoal 5 m off and -13,3 up, sardines Shoal 19 m off and -15,4 up, blue sharks Roamer 112 m off and -24,3 up, dolphins Whale 161 m off and -13,4 up, sperm whales Whale 429 m off and -28,1 up, 0 things on the sea floor
 moonTexture ok
 rockTextures ok
 frame saved: sea-calm.png

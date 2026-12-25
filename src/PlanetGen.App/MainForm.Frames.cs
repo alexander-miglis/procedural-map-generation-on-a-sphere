@@ -105,6 +105,8 @@ public sealed partial class MainForm
         LookAround(dt);
         int Held(Keys key) => _moveKeys.Contains(key) ? 1 : 0;
         _camera.DeepestDive = _glTerrain?.DeepestDive ?? 0;
+        _camera.ChosenHeight = _glTerrain?.ChosenHeight ?? 0;
+        if (_glTerrain is { } drawn) drawn.FollowsGround = _following;
         bool moved = _camera.Step(Held(Keys.D) - Held(Keys.A), Held(Keys.W) - Held(Keys.S), Held(Keys.E) - Held(Keys.Q), (ModifierKeys & Keys.Shift) != 0, dt, _renderOptions);
         if (_moved && !moved) InvalidateRender(); // Sharp again, now that it stands still.
         _moved = moved;

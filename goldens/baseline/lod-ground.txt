@@ -1,9 +1,10 @@
 GPU (AMD Radeon RX 9070 XT)
 GPU accelerated: True
-120 000 regions at 1280x720: 6,1 ms/frame (165 fps)
-gpuElevation 0,5317143797874451 octaveCap 11,903716560799191
-ground: land 0, ways 0, fields 0, towns 0, camps 0, swamps 0, shapes 0, models 0, traffic 0, people 1, lights 0 ms; 0 plans, 0 things built, 142 works, 0 patches; 0 parties, 0 vessels under way, 0 fishing, 0 ferries, 0 cattle and sheep, 0 standing or moored; drawn 0 of them, 0 k triangles, queued in 0,0 ms; nature: 1059 tiles sown in 6174 ms of one processor, 122237 plants, drawn 0 models of 0 k triangles and 4746 pictures, picked in 0,1 ms, handed over in 0,1 ms
-gpu ms: ground 1,4, foam 0,0, sky maps 0,0, shadows 0,1, sky 0,0, terrain 3,5, caves 0,0, buildings 0,0, people 0,0, plants 0,0, rivers 0,1, cave water 0,0, sea 0,0, vapour 0,0
+120 000 regions at 1280x720: 4,2 ms/frame (239 fps)
+gpuElevation 0,5317217707633972 octaveCap 13,903716560799191
+ground: land 0, ways 0, fields 0, towns 0, camps 0, swamps 0, shapes 0, models 0, traffic 0, people 1, lights 0 ms; 0 plans, 0 things built, 142 works, 0 patches; 0 parties, 0 vessels under way, 0 fishing, 0 ferries, 0 cattle and sheep, 0 standing or moored; drawn 0 of them, 0 k triangles, queued in 0,0 ms; nature: 1059 tiles sown in 4218 ms of one processor, 122237 plants, drawn 0 models of 0 k triangles and 4746 pictures, picked in 0,1 ms, handed over in 0,1 ms
+gpu ms: ground 0,8 (4,7), foam 0,0 (0,0), sky maps 0,0 (0,0), shadows 0,1 (0,1), sky 0,0 (0,0), terrain 2,6 (2,9), caves 0,0 (0,0), buildings 0,0 (0,0), people 0,0 (0,0), plants 0,0 (0,1), rivers 0,1 (0,1), cave water 0,0 (0,0), sea 0,0 (0,0), vapour 0,0 (0,0)
+wildlife: 0 animals of 0 kinds, 0 things on the sea floor
 moonTexture ok
 rockTextures ok
 frame saved: lod-ground.png

@@ -258,6 +258,7 @@ public sealed partial class MainForm
     {
         _renderOptions.WindClock((_renderOptions.CameraLongitude - longitude) / 15);
         _camera.Halt();
+        _glTerrain?.PutDown();
         (_renderOptions.CameraLatitude, _renderOptions.CameraLongitude) = (latitude, longitude);
         _renderOptions.DiveMeters = 0;
     }

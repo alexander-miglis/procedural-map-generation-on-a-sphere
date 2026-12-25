@@ -1,9 +1,10 @@
 GPU (AMD Radeon RX 9070 XT)
 GPU accelerated: True
-120 000 regions at 1280x720: 71,9 ms/frame (14 fps)
-gpuElevation 3,1623654649592936E-05 octaveCap 13,903716560799191
-ground: land 0, ways 0, fields 0, towns 0, camps 0, swamps 0, shapes 0, models 0, traffic 2, people 0, lights 0 ms; 1 plans, 140 things built, 18 works, 34 patches; 0 parties, 0 vessels under way, 3 fishing, 0 ferries, 0 cattle and sheep, 4 standing or moored; drawn 1 of them, 0 k triangles, queued in 0,0 ms; nature: 30234 tiles sown in 53406 ms of one processor, 256163 plants, drawn 7 models of 4 k triangles and 50735 pictures, picked in 0,7 ms, handed over in 0,2 ms
-gpu ms: ground 63,7, foam 0,0, sky maps 0,0, shadows 0,1, sky 0,0, terrain 2,6, caves 0,0, buildings 0,0, people 0,0, plants 0,0, rivers 0,1, cave water 0,0, sea 0,6, vapour 0,0
+120 000 regions at 1280x720: 46,7 ms/frame (21 fps)
+gpuElevation 3,1210995075525716E-05 octaveCap 13,903716560799191
+ground: land 0, ways 0, fields 0, towns 0, camps 0, swamps 0, shapes 0, models 0, traffic 1, people 0, lights 0 ms; 1 plans, 129 things built, 24 works, 82 patches; 0 parties, 0 vessels under way, 3 fishing, 0 ferries, 0 cattle and sheep, 4 standing or moored; drawn 325 of them, 21 k triangles, queued in 0,2 ms; nature: 30234 tiles sown in 20917 ms of one processor, 256170 plants, drawn 7 models of 4 k triangles and 50735 pictures, picked in 0,6 ms, handed over in 0,1 ms
+gpu ms: ground 39,4 (99,0), foam 0,0 (0,1), sky maps 0,0 (0,0), shadows 0,1 (1,2), sky 0,0 (0,1), terrain 3,3 (6,1), caves 0,0 (0,0), buildings 0,0 (0,0), people 0,0 (0,0), plants 0,0 (0,1), rivers 0,1 (0,2), cave water 0,0 (0,0), sea 0,8 (1,1), vapour 0,0 (0,0)
+wildlife: 67 animals of 9 kinds, gulls Soarer 13 m off and 29,1 up, butterflies Flutter 37 m off and -7,7 up, ibises Fowl 113 m off and -2,1 up, gulls Fowl 170 m off and -11,2 up, pelicans Fowl 194 m off and -12,7 up, 319 things on the sea floor
 moonTexture ok
 rockTextures ok
 frame saved: sea-far.png
