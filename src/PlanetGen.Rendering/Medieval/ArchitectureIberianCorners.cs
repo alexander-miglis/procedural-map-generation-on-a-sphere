@@ -52,13 +52,13 @@ public static partial class Architecture
             for (int i = 0; i < r.Bays; i++)
             {
                 float a = r.X0 - b.Middle + gap * i + 0.28f, c = a + gap - 0.56f;
-                m.Quad(KitMaterial.Plaster, IberianDim, front.At(a, 0, 0.04f), front.At(c, 0, 0.04f), front.At(c, top, 0.04f), front.At(a, top, 0.04f));
+                m.Quad(KitMaterial.Plaster, IberianDim, front.At(a, 0, 0.018f), front.At(c, 0, 0.018f), front.At(c, top, 0.018f), front.At(a, top, 0.018f));
             }
             foreach (int s in (ReadOnlySpan<int>)[1, 3])
             {
                 if ((s == 1 ? !right : !left) || party.HasFlag(IberianSides[s])) continue;
                 Facade f = Facade.Around(s, b.X0, b.X1, inner, b.Z1);
-                m.Quad(KitMaterial.Plaster, IberianDim, f.At(-r.Deep / 2 + 0.3f, 0, 0.04f), f.At(r.Deep / 2 - 0.3f, 0, 0.04f), f.At(r.Deep / 2 - 0.3f, top, 0.04f), f.At(-r.Deep / 2 + 0.3f, top, 0.04f));
+                m.Quad(KitMaterial.Plaster, IberianDim, f.At(-r.Deep / 2 + 0.3f, 0, 0.018f), f.At(r.Deep / 2 - 0.3f, 0, 0.018f), f.At(r.Deep / 2 - 0.3f, top, 0.018f), f.At(-r.Deep / 2 + 0.3f, top, 0.018f));
             }
             return;
         }

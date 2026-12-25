@@ -48,6 +48,8 @@ public static partial class Architecture
         new(Structure.Farmhouse, (s, _, l) => IberianFarm(s, l), 2700, 600, 60),
         new(Structure.Longhouse, (s, _, l) => IberianLonghouse(s, l), 2700, 600, 60),
         new(Structure.Barn, (s, _, l) => IberianBarn(s, l), 2700, 600, 60),
+        new(Structure.Inn, (s, _, l) => IberianInn(s, l), 4200, 900, 160),
+        new(Structure.Smithy, (s, _, l) => IberianSmithy(s, l), 2700, 600, 60),
         new(Structure.Church, (s, _, l) => IberianChurch(s, l), 4500, 950, 200),
         new(Structure.Chapel, (s, _, l) => IberianChapel(s, l), 4500, 950, 200),
         new(Structure.BellTower, (s, _, l) => IberianBellTower(s, l), 5000, 1100, 200),

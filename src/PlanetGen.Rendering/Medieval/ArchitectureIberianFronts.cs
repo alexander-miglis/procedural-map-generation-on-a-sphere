@@ -9,7 +9,7 @@ namespace PlanetGen.Rendering.Medieval;
 // What hangs on the front of an Iberian house: doors, shops, balconies, latticed boxes, awnings, signs, and the marks of its age.
 public static partial class Architecture
 {
-    private enum IberianTrade { None, Baker, Potter, Weaver, Shoemaker, Smith, Vintner, Fishmonger, Barber, Spicer, Cooper, Tanner, Carpenter, Dyer, Bather }
+    private enum IberianTrade { None, Baker, Potter, Weaver, Shoemaker, Smith, Vintner, Fishmonger, Barber, Spicer, Cooper, Tanner, Carpenter, Dyer, Bather, Host }
 
     /// <summary>
     /// Plans the openings of one wall, and what is hung on them once the wall is there. The same calls
@@ -399,6 +399,16 @@ public static partial class Architecture
                 Cut(Rgb(0.92f, 0.56f, 0.34f), 0.02f, new(-0.17f, -0.52f), new(0.17f, -0.52f), new(0.26f, -0.26f), new(-0.26f, -0.26f));
                 Bar(Rgb(1, 0.76f, 0.50f), 0.03f, -0.28f, -0.27f, 0.28f, -0.27f, 0.05f);
                 for (int i = -1; i <= 1; i++) Bar(pale, 0.02f, i * 0.14f - 0.03f, -0.22f, i * 0.14f + 0.03f, -0.06f, 0.05f);
+                break;
+            case IberianTrade.Host:
+                // The sun or the moon, on a board of the innkeeper's colour.
+                Disc(dye, 0.02f, 0, -0.29f, 0.3f, 0.3f, 10);
+                if (x > 0)
+                {
+                    for (int i = 0; i < 4; i++) { float a = MathF.PI * i / 4, c = MathF.Cos(a) * 0.24f, d = MathF.Sin(a) * 0.24f; Bar(Rgb(1, 0.80f, 0.30f), 0.03f + i * 0.004f, -c, -0.29f - d, c, -0.29f + d, 0.05f); }
+                    Disc(Rgb(1, 0.86f, 0.40f), 0.05f, 0, -0.29f, 0.14f, 0.14f);
+                }
+                else { Disc(Rgb(0.98f, 0.94f, 0.80f), 0.03f, 0, -0.29f, 0.21f, 0.21f, 10); Disc(dye, 0.04f, 0.09f, -0.25f, 0.17f, 0.17f, 9); }
                 break;
             case IberianTrade.Carpenter:
                 // A saw.
