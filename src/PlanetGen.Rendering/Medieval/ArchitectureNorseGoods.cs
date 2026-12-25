@@ -90,7 +90,7 @@ public static partial class Architecture
     private static void NorseWoodpile(Mason m, float x0, float x1, float y, float z, float h, float deep)
     {
         if (m.Far) return;
-        m.Box(KitMaterial.Timber, Rgb(0.6f, 0.52f, 0.44f), new(x0, y, z), new(x1, y + h - 0.05f, z + deep - 0.05f), Sides.Bottom, Vector3.UnitZ);
+        m.Box(KitMaterial.Timber, Rgb(0.6f, 0.52f, 0.44f), new(x0, y, z), new(x1, y + h - 0.05f, z + deep - 0.042f), Sides.Bottom, Vector3.UnitZ);
         if (!m.Near) return;
         int across = Math.Max(2, (int)((x1 - x0) / 0.3f)), up = Math.Max(2, (int)(h / 0.26f));
         for (int i = 0; i < across; i++)

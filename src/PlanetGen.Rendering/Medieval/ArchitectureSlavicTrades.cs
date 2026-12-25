@@ -42,4 +42,29 @@ public static partial class Architecture
         var rng = new Rng(seed * 271 + 59);
         return NorseBrewhouse(new Mason("slavic brewery", seed, lod), seed, rng, SlavicWorking(SlavicHome(seed, 14, rng)));
     }
+
+    /// <summary>The banya.</summary>
+    private static KitMesh SlavicBathhouse(int seed, int lod)
+    {
+        var rng = new Rng(seed * 283 + 71);
+        return NorseSteamHouse(new Mason("slavic bathhouse", seed, lod), seed, rng, SlavicWorking(SlavicHome(seed, 15, rng)));
+    }
+
+    private static KitMesh SlavicGranary(int seed, int lod)
+    {
+        var rng = new Rng(seed * 293 + 73);
+        return NorseStorehouse(new Mason("slavic granary", seed, lod), seed, rng, SlavicWorking(SlavicHome(seed, 16, rng)));
+    }
+
+    private static KitMesh SlavicAlmshouse(int seed, int lod)
+    {
+        var rng = new Rng(seed * 313 + 89);
+        return NorseAlmsrow(new Mason("slavic almshouse", seed, lod), seed, rng, SlavicWorking(SlavicHome(seed, 17, rng)));
+    }
+
+    private static KitMesh SlavicStables(int seed, int lod)
+    {
+        var rng = new Rng(seed * 317 + 97);
+        return NorseMews(new Mason("slavic stables", seed, lod), seed, rng, SlavicWorking(SlavicHome(seed, 18, rng)));
+    }
 }
