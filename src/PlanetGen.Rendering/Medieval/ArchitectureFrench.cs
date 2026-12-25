@@ -26,6 +26,8 @@ public static partial class Architecture
         new(Structure.TerracedHouse, (s, _, l) => FrenchTerracedHouse(s, l), 2700, 600, 60),
         new(Structure.NarrowHouse, (s, _, l) => FrenchNarrowHouse(s, l), 2200, 450, 50),
         new(Structure.WideHouse, (s, _, l) => FrenchWideHouse(s, l), 3600, 700, 110),
+        new(Structure.CornerHouse, (s, _, l) => FrenchCornerHouse(s, l), 3600, 700, 110),
+        new(Structure.TowerHouse, (s, _, l) => FrenchTowerHouse(s, l), 3600, 700, 110),
         new(Structure.MerchantHouse, (s, _, l) => FrenchMerchantHouse(s, l), 4200, 720, 160),
         new(Structure.Cottage, (s, _, l) => FrenchCottage(s, l), 2700, 600, 60),
         new(Structure.Farmhouse, (s, _, l) => FrenchFarmhouse(s, l), 2700, 600, 60),

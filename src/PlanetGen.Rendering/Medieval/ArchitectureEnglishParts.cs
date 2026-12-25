@@ -34,8 +34,9 @@ public static partial class Architecture
     /// <param name="floors">Heights of its storeys.</param>
     /// <param name="standing">Whether it goes down to the ground instead of ending in a corbel.</param>
     /// <param name="shown">Whether it is still drawn on the far model.</param>
+    /// <param name="sink">How far behind the plane of the facade its corbel ends, where the wall below stands back.</param>
     private static void EnglishBayWindow(Mason m, in Facade f, float x, float y, float w, float reach, ReadOnlySpan<float> floors, bool canted, KitMaterial wall, uint tint, KitMaterial trim, uint trimTint,
-                                         KitMaterial cover, uint coverTint, bool standing = false, bool shown = false)
+                                         KitMaterial cover, uint coverTint, bool standing = false, bool shown = false, float sink = 0)
     {
         float inner = canted ? w * 0.27f : w / 2, total = 0;
         foreach (float h in floors) total += h;
@@ -58,8 +59,9 @@ public static partial class Architecture
                     EnglishFar(m, side, shown ? holes : holes.ConvertAll(o => o with { Landmark = false }));
                 }
                 if (!m.Near || i != 1) continue;
-                m.Slab(side, trim, trimTint, -wide / 2 - 0.04f, wide / 2 + 0.04f, h - 0.14f, h, 0.06f);
-                m.Slab(side, trim, trimTint, -wide / 2 - 0.03f, wide / 2 + 0.03f, -0.01f, 0.14f, 0.05f);
+                m.Slab(side, trim, trimTint, -wide / 2, wide / 2, h - 0.14f, h, 0.06f);
+                m.Slab(side, trim, trimTint, -wide / 2, wide / 2, -0.01f, 0.14f, 0.05f);
+                if (trim == KitMaterial.Timber) foreach (int e in (ReadOnlySpan<int>)[-1, 1]) m.Beam(trim, trimTint, side.At(e * (wide / 2 - 0.04f), 0.1f, -0.03f), side.At(e * (wide / 2 - 0.04f), h - 0.1f, -0.03f), 0.13f, 0.13f, false, side.Out);
             }
             at += h;
         }
@@ -69,11 +71,16 @@ public static partial class Architecture
         for (int i = 0; i < 3; i++)
         {
             Vector2 a = plan[i], b = plan[i + 1];
-            Vector3 Down(Vector2 p) => g.At(x + (p.X - x) * 0.62f, y - drop, 0);
+            Vector3 Down(Vector2 p) => g.At(x + (p.X - x) * 0.6f, y - drop, p.Y * 0.3f - sink * 0.6f);
             Vector3 Up(Vector2 p) => g.At(x + (p.X - x) * 0.6f, at + rise, 0);
             Vector3 Out(Vector2 p, float h) => g.At(p.X + (p.X > x ? over : -over), h, p.Y + (p.Y > 0 ? over : 0));
             if (!standing) m.Quad(trim, Times(trimTint, 0.8f), Down(a), Down(b), g.At(b.X, y, b.Y), g.At(a.X, y, a.Y));
             m.Quad(cover, coverTint, Out(a, at), Out(b, at), Up(b), Up(a));
+        }
+        if (!standing)
+        {
+            Vector3 D(int i, Span<Vector2> plan) => g.At(x + (plan[i].X - x) * 0.6f, y - drop, plan[i].Y * 0.3f - sink * 0.6f);
+            m.Quad(trim, Times(trimTint, 0.6f), D(0, plan), D(3, plan), D(2, plan), D(1, plan));
         }
         if (over > 0) m.Poly(KitMaterial.Planks, Rgb(0.55f, 0.5f, 0.46f), [g.At(plan[0].X - over, at, 0), g.At(plan[3].X + over, at, 0), g.At(plan[2].X + over, at, plan[2].Y + over), g.At(plan[1].X - over, at, plan[1].Y + over)]);
     }
@@ -239,8 +246,8 @@ public static partial class Architecture
             {
                 case EnglishTrade.Loaf or EnglishTrade.Pretzel:
                     uint crust = Times(Choose(m.Trim, [Rgb(0.86f, 0.56f, 0.28f), Rgb(0.94f, 0.68f, 0.38f), Rgb(0.70f, 0.42f, 0.22f)]), 1);
-                    m.Lathe(KitMaterial.Plaster, crust, x, z, 6, [new(0.11f, 0), new(0.13f, 0.05f), new(0.08f, 0.11f), new(0.01f, 0.13f)]);
-                    if (deep > 0.3f && i % 2 == 0) m.Lathe(KitMaterial.Plaster, Times(crust, 0.9f), x + 0.1f, -z, 6, [new(0.10f, 0), new(0.12f, 0.05f), new(0.07f, 0.10f), new(0.01f, 0.12f)]);
+                    m.Lathe(KitMaterial.Plaster, crust, x, z, 6, [new(0.13f, 0), new(0.11f, 0.09f), new(0.01f, 0.13f)]);
+                    if (deep > 0.3f && i % 2 == 0) m.Lathe(KitMaterial.Plaster, Times(crust, 0.9f), x + 0.1f, -z, 6, [new(0.12f, 0), new(0.1f, 0.08f), new(0.01f, 0.12f)]);
                     break;
                 case EnglishTrade.Cloth or EnglishTrade.Shears:
                     m.Block(KitMaterial.Cloth, Dye(m.Trim), x, 0, 0, 0.3f, 0.12f, Math.Min(deep, 0.45f));
@@ -252,7 +259,7 @@ public static partial class Architecture
                     break;
                 case EnglishTrade.Pot or EnglishTrade.Tankard or EnglishTrade.Cask:
                     uint clay = trade == EnglishTrade.Pot ? Choose(m.Trim, [Rgb(0.80f, 0.46f, 0.30f), Rgb(0.62f, 0.40f, 0.28f), Rgb(0.56f, 0.62f, 0.44f)]) : Rgb(0.78f, 0.66f, 0.52f);
-                    m.Lathe(trade == EnglishTrade.Pot ? KitMaterial.Plaster : KitMaterial.Planks, clay, x, z, 6, [new(0.07f, 0), new(0.12f, 0.09f), new(0.11f, 0.17f), new(0.06f, 0.23f), new(0.08f, 0.27f), new(0.01f, 0.24f)]);
+                    m.Lathe(trade == EnglishTrade.Pot ? KitMaterial.Plaster : KitMaterial.Planks, clay, x, z, 5, [new(0.07f, 0), new(0.12f, 0.11f), new(0.07f, 0.25f), new(0.01f, 0.23f)]);
                     break;
                 case EnglishTrade.Boot:
                     m.Block(KitMaterial.Hide, Rgb(0.42f, 0.28f, 0.20f), x, 0, 0.04f, 0.1f, 0.09f, 0.26f);

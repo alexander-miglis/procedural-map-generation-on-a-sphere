@@ -113,20 +113,23 @@ public static partial class Architecture
                 bool last = k == n - 1, framed = s.Frame != EnglishTimber.None;
                 if (!m.Far && k > 0)
                 {
-                    Jetty(m, x0 + (Free ? 0 : 0.012f), x1 - (Free ? 0 : 0.012f), before, front, foot, Oak, 0);
+                    Jetty(m, x0 + (Free ? 0.03f : 0.012f), x1 - (Free ? 0.03f : 0.012f), before, front, foot, Oak, 0);
                     for (int i = 0; i < Brackets && m.Near && front - before > 0.1f; i++)
                     {
                         // None before a door or an arch.
                         float x = x0 + 0.155f + (x1 - x0 - 0.31f) * i / Math.Max(1, Brackets - 1), middle = (X0 + X1) / 2;
                         if (under.Exists(o => o.Top + o.Frame > foot - Foot[k - 1] - 0.9f && MathF.Abs(x - middle - o.X) < o.W / 2 + 0.08f)) continue;
-                        m.Beam(KitMaterial.Timber, Times(Oak, 0.92f), new(x, foot - 0.85f, before - 0.045f), new(x, foot - 0.13f, front - 0.07f), 0.13f, 0.13f, false);
+                        m.Beam(KitMaterial.Timber, Times(Oak, 0.92f), new(x, foot - 0.85f, before - 0.045f), new(x, foot - 0.13f, front - 0.07f), 0.12f, 0.13f, false);
                     }
                     // The beam that carries the storey; on a framed one it is the sill of the frame.
                     if (!framed && front - before > 0.1f) m.Slab(Facade.Around(0, x0, x1, Z0, front, foot), KitMaterial.Timber, Oak, 0.004f - (x1 - x0) / 2, (x1 - x0) / 2 - 0.004f, 0.004f, 0.2f, 0.06f);
                     if (sides[k] - was > 0.02f)
                     {
-                        using (m.At(0, 0, 0, QuarterTurn)) Jetty(m, -before, -Z0, X1 + was, x1, foot, Oak, Brackets);
-                        using (m.At(0, 0, 0, -QuarterTurn)) Jetty(m, Z0, before, -X0 + was, -x0, foot, Oak, Brackets);
+                        foreach (int t in (ReadOnlySpan<int>)[-1, 1])
+                        {
+                            float a = t > 0 ? X1 + was - 0.05f : x0, b = t > 0 ? x1 : X0 - was + 0.05f;
+                            m.Quad(KitMaterial.Planks, Times(Oak, 0.8f), new(a, foot, Z0), new(b, foot, Z0), new(b, foot, before - 0.052f), new(a, foot, before - 0.052f), Vector3.UnitX);
+                        }
                     }
                 }
                 for (int side = 0; side < 4; side++)
@@ -151,7 +154,7 @@ public static partial class Architecture
                         m.Wall(f, [new(-half, 0), new(half, 0), new(half, s.High), new(c, up), new(-c, up), new(-half, s.High)], holes, s.Wall, s.Tint, false);
                     }
                     else if (gable > 0) m.Gable(f, wide, s.High, gable, holes, s.Wall, s.Tint);
-                    else m.Wall(f, wide, s.High, last && Top == EnglishTop.Twin && side == 0 ? holes.FindAll(h => h.Y < s.High) : holes, s.Wall, s.Tint, !blank);
+                    else m.Wall(f, wide, s.High, last && Top == EnglishTop.Twin && side == 0 ? holes.FindAll(h => h.Y < s.High) : holes, s.Wall, s.Tint, !blank && (last || (side % 2 == 0 ? Storeys[k + 1].Reach : Storeys[k + 1].Side) > 0));
                     if (last && Top == EnglishTop.Twin && side % 2 == 0)
                         foreach (int t in (ReadOnlySpan<int>)[-1, 1])
                         {
@@ -163,7 +166,7 @@ public static partial class Architecture
                     // Of a party wall only what stands above the neighbour's roof is worth a line.
                     if (blank && (foot < 5 || m.Middle && !last)) continue;
                     int bays = side % 2 == 0 ? s.Bays : Math.Max(2, (int)MathF.Round(wide / 2.6f));
-                    EnglishTimbers(m, f, wide, s.High, holes, bays, side == 0 || side % 2 == 1 && Free ? s.Frame : EnglishTimber.Braces, Oak, !Free, side == 2 || blank);
+                    EnglishTimbers(m, f, wide, s.High, holes, bays, side == 0 || side % 2 == 1 && Free ? s.Frame : EnglishTimber.Braces, Oak, !Free, side == 2 || blank, side == 0);
                     if (gable > 0) EnglishRafters(m, f, wide, s.High, gable, clipped ? Clip : 1, side == 0 ? s.Frame : EnglishTimber.Braces, Oak, holes, side == 2 || blank);
                 }
                 if (framed && Free) CornerPosts(m, x0, x1, Z0, front, foot, s.High, Oak);
@@ -287,14 +290,15 @@ public static partial class Architecture
     /// <summary>The timber frame on the face of one storey, cut round its openings.</summary>
     /// <param name="corners">Whether to draw the posts at the ends, for a house whose sides are blank.</param>
     /// <param name="flat">Draw the timbers as flat bands, for the sides nobody walks past.</param>
-    private static void EnglishTimbers(Mason m, in Facade f, float w, float h, IReadOnlyList<Opening> openings, int bays, EnglishTimber pattern, uint oak, bool corners, bool flat = false)
+    /// <param name="fine">Whether this is the front, where every stick is worth its thickness.</param>
+    private static void EnglishTimbers(Mason m, in Facade f, float w, float h, IReadOnlyList<Opening> openings, int bays, EnglishTimber pattern, uint oak, bool corners, bool flat = false, bool fine = true)
     {
         if (m.Far || pattern == EnglishTimber.None) return;
         Facade face = f;
         float half = w / 2, low = 0.22f, high = h - 0.2f;
         List<Opening> holes = openings.Where(o => o.Y < h).OrderBy(o => o.Y).ToList();
         // So high up nobody sees how thick the small ones are.
-        bool thin = flat || f.Origin.Y > 5;
+        bool thin = flat || !fine || f.Origin.Y > 5;
         void Strip(float x0, float y0, float x1, float y1, float width, float proud, bool ends = false) => m.Bar(face, oak, x0, y0, x1, y1, width, m.Middle ? proud * 0.4f : flat ? proud * 0.48f : proud, ends, KitMaterial.Timber, width < 0.16f ? thin : flat);
         // An upright stops at the frame of a window and goes on above it.
         void Upright(float x, float width, float proud)
@@ -334,7 +338,7 @@ public static partial class Architecture
         }
         if (pattern == EnglishTimber.Studs)
         {
-            float step = flat ? 1.0f : 0.46f;
+            float step = flat || m.Middle && (!fine || f.Origin.Y > 7.5f) ? 0.9f : 0.46f;
             for (int i = 0; i < bays; i++)
             {
                 float a = -half + w * i / bays, wide = w / bays;
@@ -374,7 +378,7 @@ public static partial class Architecture
 
         void Panel(float x0, float x1, float y0, float y1, EnglishTimber look)
         {
-            if (y1 - y0 < 0.25f || flat || m.Middle && face.Origin.Y > 7.5f) return;
+            if (y1 - y0 < 0.25f || flat || m.Middle && (!fine || face.Origin.Y > 7.5f)) return;
             float mid = (x0 + x1) / 2, wide = x1 - x0, tall = y1 - y0;
             // A brace in a long low panel would lie almost flat and hold nothing up.
             if (wide > 2.4f * tall && look != EnglishTimber.Panels)
