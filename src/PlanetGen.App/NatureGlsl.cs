@@ -136,7 +136,9 @@ internal static class NatureGlsl
         float natureShadow(vec3 m, vec3 n) { return sunLeft(m, natureCast(m, n)); }
 
         // Even in every direction, with no two neighbours alike, so a fade of a few steps looks smooth.
-        float natureDither(vec2 pixel) { return fract(52.9829189 * fract(dot(pixel, vec2(0.06711056, 0.00583715)))); }
+        // Each picture has its own, and the ones before smooth it out.
+        uniform float uTurn;
+        float natureDither(vec2 pixel) { return fract(52.9829189 * fract(dot(pixel + 5.588238 * uTurn, vec2(0.06711056, 0.00583715)))); }
         float natureDither() { return natureDither(gl_FragCoord.xy); }
 
         vec3 natureLight(vec3 albedo, float facing, float skyward, float open, float lit, float amb, float behind, vec3 moon) {

@@ -220,6 +220,7 @@ public sealed partial class GlSurfaceRenderer : IDisposable
         MakePeoplePrograms();
         MakeDepths();
         MakeStretch();
+        MakeSteady();
     }
 
     /// <summary>How brightly the signal fires burn just now, about 1.</summary>
@@ -3763,6 +3764,16 @@ public sealed partial class GlSurfaceRenderer : IDisposable
         double tanHalf = Math.Tan(fov / 2);
         double aspect = (double)rw / rh;
 
+        // Every picture a fraction of a pixel off the last, for edges to come out smooth: see Steady.
+        var (steadyForward, steadyRight, steadyUp) = (forward, right, up);
+        if (Steadies)
+        {
+            var (placeX, placeY) = NextPlace();
+            forward = (forward + right * (placeX * 2 * tanHalf / rh) + up * (placeY * 2 * tanHalf / rh)).Normalized();
+            right = (right - forward * right.Dot(forward)).Normalized();
+            up = right.Cross(forward).Normalized();
+        }
+
         double meshFrequency = Math.Sqrt(planet.RegionCount) / 2.0;
         double detailFrequency = Math.Max(4.0, meshFrequency * options.DetailFrequencyScale);
         double relief = Math.Clamp(options.SurfaceRelief, 0.25, 8);
@@ -4036,6 +4047,7 @@ public sealed partial class GlSurfaceRenderer : IDisposable
         var glows = new float[Vapour.MostGlows * 4];
         void SharedUniforms(GlProgram p)
         {
+            p.SetFloat("uTurn", Steadies ? _place : 0f);
             BindTerrainTextures(p.L);
             _gl.ActiveTexture(TextureUnit.Texture2);
             _gl.BindTexture(TextureTarget.Texture2D, _texLut);
@@ -4285,6 +4297,8 @@ public sealed partial class GlSurfaceRenderer : IDisposable
                 if (p == models && cascade > 0) continue;
                 p.Use();
                 SharedUniforms(p);
+                // A shadow map is not smoothed over time.
+                if (cascade >= 0) p.SetFloat("uTurn", 0f);
                 _shadows!.Bind(p.L, 24);
                 _gl.UniformMatrix4(p.L("uViewProj"), 1, false, matrix.AsSpan());
                 if (p == models) _nature!.DrawModels(p.L, cascade == 0);
@@ -4565,7 +4579,12 @@ public sealed partial class GlSurfaceRenderer : IDisposable
         {
             _gl.Disable(EnableCap.Blend);
             _gl.DepthMask(true);
-            if (rw != width || rh != height) Stretch(rw, rh, width, height);
+            if (Steadies)
+            {
+                _clock.Mark("steady");
+                Stretch(Steady(rw, rh, position, eyeLevel, steadyForward, steadyRight, steadyUp, tanHalf), rw, rh, width, height);
+            }
+            else if (rw != width || rh != height) Stretch(_fboColor, rw, rh, width, height);
             else
             {
                 _gl.BindFramebuffer(FramebufferTarget.ReadFramebuffer, _fbo);
@@ -5017,6 +5036,7 @@ public sealed partial class GlSurfaceRenderer : IDisposable
         _kitShadow?.Dispose();
         _kitDepth?.Dispose();
         _stretch?.Dispose();
+        DropSteady();
         _kitLids?.Dispose();
         _propShadow?.Dispose();
         _kit?.Dispose();

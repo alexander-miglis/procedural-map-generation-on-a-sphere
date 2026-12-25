@@ -9,10 +9,10 @@ public sealed partial class GlSurfaceRenderer
     private void MakeStretch() => _stretch ??= new GlProgram(_gl, BuildProgram(_gl, FullscreenVertexSource, StretchSource));
 
     /// <summary>
-    /// Puts a picture that was drawn smaller up at the size of the window. Between the pixels it follows a curve
+    /// Puts a picture up at the size of the window, which it may have been drawn smaller than. Between the pixels it follows a curve
     /// rather than a straight line, and then brings back some of the contrast that is lost on the way.
     /// </summary>
-    private void Stretch(int fromWidth, int fromHeight, int width, int height)
+    private void Stretch(uint picture, int fromWidth, int fromHeight, int width, int height)
     {
         MakeStretch();
         _gl.BindFramebuffer(FramebufferTarget.Framebuffer, 0);
@@ -20,7 +20,7 @@ public sealed partial class GlSurfaceRenderer
         _gl.Disable(EnableCap.DepthTest);
         _stretch!.Use();
         _gl.ActiveTexture(TextureUnit.Texture5);
-        _gl.BindTexture(TextureTarget.Texture2D, _fboColor);
+        _gl.BindTexture(TextureTarget.Texture2D, picture);
         _stretch.SetInt("small", 5);
         _stretch.SetVec2("size", fromWidth, fromHeight);
         _stretch.SetVec2("full", width, height);

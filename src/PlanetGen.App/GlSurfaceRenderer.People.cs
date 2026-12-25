@@ -39,6 +39,7 @@ public sealed partial class GlSurfaceRenderer
         GlProgram p = shadow ? _peopleShadow! : _peopleProgram!;
         p.Use();
         shared(p);
+        if (shadow) p.SetFloat("uTurn", 0f);
         _gl.UniformMatrix4(p.L("uViewProj"), 1, false, matrix.AsSpan());
         p.SetFloat("uForShadow", shadow ? 1 : 0);
         if (!shadow)
