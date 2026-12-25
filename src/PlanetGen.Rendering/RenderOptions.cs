@@ -171,6 +171,15 @@ public sealed class RenderOptions
     /// <summary>Eye height above the terrain, metres (Earth scale).</summary>
     public double EyeHeightMeters { get; set; } = 400;
 
+    /// <summary>
+    /// How far down under the surface of the sea the eye is, metres. 0 for not at all, and then <see cref="EyeHeightMeters"/>
+    /// counts. Nobody gets deeper than the sea is where they are, and over land it means nothing.
+    /// </summary>
+    public double DiveMeters { get; set; }
+
+    /// <summary>Wild animals, on land, in the air and in the sea, and what grows on the sea floor.</summary>
+    public bool ShowWildlife { get; set; } = true;
+
     /// <summary>Draw the scattered props (trees, rocks) near the camera.</summary>
     public bool ShowProps { get; set; } = true;
 

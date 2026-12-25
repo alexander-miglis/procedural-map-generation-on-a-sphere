@@ -82,6 +82,7 @@ public sealed partial class MainForm
         double x = 2.0 * at.X / _canvas.Width - 1, y = 1 - 2.0 * at.Y / _canvas.Height;
         if (_glTerrain.Point(x, y) is not { } met) { if (!_following) CloseCard(); return; }
         if (met.Person is { } who) Meet(who.Who);
+        else if (met.Animal is { } animal) ShowAnimal(animal);
         else
         {
             CloseCard();
@@ -130,7 +131,7 @@ public sealed partial class MainForm
         int at = p.Today.Count - 1;
         while (at > 0 && Since(p.Today[at].Hour) > Since(hour) + 0.01) at--;
         var day = p.Today.Select((d, i) => $"{(i == at ? "▸" : "   ")} {Clock(d.Hour)}  {d.What}").Skip(Math.Max(0, at - 3)).Take(11);
-        string trade = p.Role is Role.Child ? "" : ", " + p.Trade;
+        string trade = p.Trade is "child" ? "" : ", " + p.Trade;
         Say($"{p.Name}, {p.Age}{trade}",
             $"{Capital(p.Now)}.\n\n{Capital(p.Nature)}. {Capital(p.Home)}.\nFamily: {p.Kin}.\n{Capital(p.Week)}.\n\nToday\n{string.Join("\n", day)}", true);
     }
@@ -276,6 +277,7 @@ public sealed partial class MainForm
         Vec3.TangentFrame(from, out Vec3 east, out Vec3 north);
         Vec3 way = look - from;
         (_renderOptions.CameraLatitude, _renderOptions.CameraLongitude) = (from.Latitude * 180 / Math.PI, from.Longitude * 180 / Math.PI);
+        _renderOptions.DiveMeters = 0;
         (_renderOptions.HeadingDegrees, _renderOptions.PitchDegrees, _renderOptions.EyeHeightMeters) = (Math.Atan2(way.Dot(east), way.Dot(north)) * 180 / Math.PI, n.Look == null ? -18 : -9, n.Look == null ? 6.5 : n.Battle ? 4.5 : 8);
         _renderOptions.WindClock(n.Hours - Now.Hours - 25 * Now.Pace);
         _panel.RefreshAll();

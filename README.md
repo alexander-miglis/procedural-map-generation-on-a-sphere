@@ -229,6 +229,7 @@ src/PlanetGen.Rendering   SkiaSharp renderer, projections, palettes, presets
   Medieval/               buildings, ships, carts and people, modelled in code
   Nature/                 trees, plants and stones, and where they grow
   Caves/                  where caves are and what shape they have
+  Wildlife/               wild animals and the sea floor, modelled in code, and where each lives
 src/PlanetGen.App         interactive WinForms app and the OpenGL surface view
 src/PlanetGen.Cli         headless PNG renderer
 tools/                    asset preparation, golden pictures, camera and cave checks
@@ -414,6 +415,8 @@ however the fractal detail falls.
   in the same motion); right-drag horizontal rolls. Wheel raises/lowers the eye.
   **WASD walks and strafes** (speed scales with eye height, Shift sprints) — works on the globe
   too, panning at the visible scale. F5 randomises the seed; Ctrl+S saves a PNG.
+- **Under water:** over the sea, keep going down with the wheel or **Q** and you dive. **W** then swims the
+  way you look, **E** rises and leaves the water at the top, **Q** sinks, and Shift swims faster.
 - While dragging or moving, the renderer drops to the Fast tier **and half resolution**
   (quartering pixel work), snapping back to a sharp frame on release.
 - The gesture mapping lives in `CameraController` and is covered by a numeric test harness —
@@ -618,6 +621,9 @@ the town, and clicking a line takes you there just before it does.
 - **Townspeople** (`Society/TownLife`) have a home, a family, a trade, a temper and a week: work from
   Monday to Saturday, market on Wednesday and Saturday, church and the tavern on Sunday. Ask where
   somebody is at any hour and the answer is the same whether or not they were being watched.
+- **Children** go by their age. Small ones stay near the house. A few bigger ones have school by the church in
+  the mornings, the others help with water, firewood, sheep and crows, and at eleven or so many are apprentices.
+  In between they roll hoops, fight with wooden swords, dance in a ring and play tag.
 - **Trouble**: some have no home and drift about, a few steal now and then, and guards walk their rounds,
   run after thieves and move beggars on.
 - **Chimneys smoke** when somebody is cooking, and all day when it is cold.
@@ -639,6 +645,30 @@ the town, and clicking a line takes you there just before it does.
 - **Ruins** (`Ruins`) lie away from the towns: Egyptian ones in deserts, overgrown temples and statues in the
   tropics, colonnades and theatres in warm dry lands, castles and abbeys in mild ones, barrows and
   standing stones in the north. A footpath leads to each, or a cart road if a village is near.
+
+### Wild animals
+
+146 kinds, listed under *Animals and the sea* in the panel, which takes you to the nearest. Click an animal to read
+about it.
+
+- **Where each lives** (`Wildlife/Ecology`) follows from warmth, rain, height, slope, woods and water: reindeer and
+  musk oxen on the tundra, lions, zebras and elephants on the savanna, camels and fennecs in the desert,
+  ibex and snow leopards in the mountains, gorillas and toucans in the rainforest, penguins on southern ice and polar
+  bears on northern.
+- **What they do** (`WildlifeScene`) is a function of the clock, like everything else that moves. Herds graze, walk
+  on and lie down, some of them run from whoever comes too close, eagles circle and geese cross the sky.
+- **What they look like** is modelled in code (`Fauna`), male, female and young, in eight poses for every motion, with
+  fur, feathers and scales drawn by the program itself.
+
+### Under the sea
+
+- **The coast and the deep** have different fish. Over the shelf there are cod, herring, seals and crabs, or in warm
+  water a coral reef with its own. Tuna, sharks, sunfish and whales keep to the open sea, and lanternfish, anglerfish
+  and giant squid to the dark below it.
+- **The sea floor** (`SeabedScene`) has coral reefs, forests of kelp, meadows of seagrass, sponges, shipwrecks, hot
+  springs in the deep and the bones of whales. The panel finds each of them.
+- **Light** (`DepthsGlsl`) goes with depth, red first and blue last. Near the top the sun flickers over the bottom, and
+  in the dark a lamp comes on.
 
 ### Weather and the calendar
 

@@ -258,6 +258,7 @@ public sealed partial class MainForm
     {
         _renderOptions.WindClock((_renderOptions.CameraLongitude - longitude) / 15);
         (_renderOptions.CameraLatitude, _renderOptions.CameraLongitude) = (latitude, longitude);
+        _renderOptions.DiveMeters = 0;
     }
 
     private WorldTime Now => WorldTime.Of(_renderOptions.ClockDay, _renderOptions.ClockHours, _renderOptions.ClockSpeed);

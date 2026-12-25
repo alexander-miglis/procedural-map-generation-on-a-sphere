@@ -23,6 +23,7 @@ public sealed class PeopleScene
     private readonly List<Town> _towns = new();
     private readonly List<Figure> _figures = new();
     private readonly List<double> _levels = new();
+    private readonly List<Plaything> _toys = new();
     private readonly Dictionary<object, KitModel> _bodies = new();
 
     /// <summary>Everybody drawn in the last frame, for finding out who was clicked on.</summary>
@@ -108,7 +109,8 @@ public sealed class PeopleScene
             if (away > town.People.Life.Reach + range) continue;
             int first = _figures.Count;
             // Shadows fall into view from people who are not in it, but not from far.
-            town.People.Life.Collect(eye, range, now, _figures, wait, forward, aside);
+            _toys.Clear();
+            town.People.Life.Collect(eye, range, now, _figures, wait, forward, aside, _toys);
             for (int i = first; i < _figures.Count; i++)
             {
                 Figure f = _figures[i];
@@ -116,6 +118,11 @@ public sealed class PeopleScene
                 double deck = town.Decks.On(f.At);
                 double level = !double.IsNaN(deck) ? deck : town.Levels.TryGetValue((CellOf(x), CellOf(y)), out float known) ? known : town.Level;
                 Draw(kit, f, town.Colours, level, !double.IsNaN(deck), town.People.Life.AgeOf(f.Who));
+            }
+            foreach (Plaything toy in _toys)
+            {
+                var (x, y) = town.Frame.ToLocal(toy.At);
+                Draw(kit, toy, town.Levels.TryGetValue((CellOf(x), CellOf(y)), out float known) ? known : town.Level);
             }
         }
         Soldiers.Queue(kit, eye, now, wait, _figures, (f, colours, level, deck) => Draw(kit, f, colours, level, deck));
@@ -129,29 +136,58 @@ public sealed class PeopleScene
         _levels.Add(level);
         float ground = deck ? -1 : KitPlace.Afoot;
         // Close by, everybody is somebody.
-        int years = age ?? f.Role switch
+        int years = age ?? (f.Age > 0 ? f.Age : f.Role switch
         {
             Role.Child => 6 + (int)(8 * Geo.Hash(f.Who, 6)),
             Role.Elder => 66 + (int)(15 * Geo.Hash(f.Who, 6)),
             >= Role.Guard => 18 + (int)(24 * Geo.Hash(f.Who, 6)),
             _ => 18 + (int)(45 * Geo.Hash(f.Who, 6))
-        };
+        });
         if (_close!.Add(f, level, colours, years, _seconds, ground)) return;
-        double cycles = f.Moved / Townsfolk.Round(f.Role, f.Woman, f.Doing);
+        int child = f.Role == Role.Child ? Math.Clamp(years, 5, 13) : 0;
+        double cycles = f.Moved / Townsfolk.Round(f.Role, f.Woman, f.Doing, child);
         float pose = f.Doing == Doing.Dead ? 0 : f.Doing == Doing.Fall ? (float)Math.Clamp(cycles * 8, 0, 7) : (float)((cycles - Math.Floor(cycles)) * 8);
-        kit.Add(Body(kit, f, colours), KitPlace.On(f.At, f.Heading, level) with { Ground = ground, Pose = pose }, 1600);
+        // Children come in three ages; the years between are the same ones a little smaller or larger.
+        int like = child == 0 ? 0 : 6 + (child - 5) / 3 * 3;
+        KitPlace place = KitPlace.On(f.At, f.Heading, level) with { Ground = ground, Pose = pose };
+        if (child != 0) place.Scale = Townsfolk.Tall(child) / Townsfolk.Tall(like);
+        kit.Add(Body(kit, f, colours, like), place, 1600);
+    }
+
+    /// <summary>What children play with that nobody holds.</summary>
+    private static void Draw(KitRenderer kit, in Plaything toy, double level)
+    {
+        KitPlace place = KitPlace.On(toy.At, toy.Heading, level) with { Ground = KitPlace.Afoot };
+        switch (toy.What)
+        {
+            case Toy.Ball:
+                place.Lift = (float)toy.Lift;
+                kit.Add(kit.Model(("toy", toy.What, toy.Look), lod => Toys.Ball(lod), 0.2f), place, 160);
+                break;
+            case Toy.Form:
+                int length = (int)Math.Round(toy.Size * 10);
+                kit.Add(kit.Model(("toy", toy.What, length), lod => Toys.Form(length / 10f, lod), 1.5f), place, 400);
+                break;
+            case Toy.Sheep:
+                int look = toy.Look % 3;
+                double round = toy.Moved / Creatures.MetresPerCycle(AnimalType.Sheep, Gait.Walk);
+                place.Pose = toy.Moved > 0 ? (float)((round - Math.Floor(round)) * 8) : 0;
+                place.Scale = 0.94f + 0.04f * (toy.Look % 4);
+                kit.Add(kit.Cycle(("minded sheep", look), lod => Creatures.AnimalCycle(AnimalType.Sheep, 40 + look, lod), 1.2f), place, 900);
+                break;
+        }
     }
 
     /// <summary>The model of somebody doing something. Only soldiers and guards wear anybody's colours, so the rest are shared between realms.</summary>
-    private KitModel Body(KitRenderer kit, in Figure f, RealmColours colours)
+    private KitModel Body(KitRenderer kit, in Figure f, RealmColours colours, int age)
     {
         Role role = f.Role;
         bool woman = f.Woman;
         int look = (int)((uint)f.Look % Townsfolk.Looks);
         Doing doing = f.Doing;
         RealmColours worn = role >= Role.Guard ? colours : default;
-        var key = (role, woman, look, doing, worn);
+        var key = (role, woman, look, doing, worn, age);
         if (_bodies.TryGetValue(key, out KitModel? body)) return body;
-        return _bodies[key] = kit.Cycle(("folk", key), lod => Townsfolk.Build(role, woman, look, worn, doing, lod), 2);
+        return _bodies[key] = kit.Cycle(("folk", key), lod => Townsfolk.Build(role, woman, look, worn, doing, lod, age), 2);
     }
 }

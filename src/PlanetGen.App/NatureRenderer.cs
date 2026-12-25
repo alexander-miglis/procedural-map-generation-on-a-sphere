@@ -185,11 +185,11 @@ internal sealed class NatureRenderer : IDisposable
             string path = Path.Combine(dir.FullName, "assets", "nature", file);
             if (!File.Exists(path)) continue;
             // Unpremultiplied all the way: the colour under a transparent texel is there on purpose.
-            using var codec = SKCodec.Create(path);
+            using SKCodec codec = PictureFile.Open(path) ?? throw new IOException("cannot read " + file);
             var info = new SKImageInfo(codec.Info.Width, codec.Info.Height, SKColorType.Rgba8888, SKAlphaType.Unpremul);
             if (info.Width != SkinSize || info.Height != SkinSize) throw new InvalidOperationException($"{file} is not {SkinSize} square");
             var pixels = new byte[info.BytesSize];
-            unsafe { fixed (byte* p = pixels) codec.GetPixels(info, (nint)p); }
+            unsafe { fixed (byte* p = pixels) if (codec.GetPixels(info, (nint)p) != SKCodecResult.Success) throw new IOException("cannot read " + file); }
             return pixels;
         }
         throw new FileNotFoundException($"assets/nature/{file}");

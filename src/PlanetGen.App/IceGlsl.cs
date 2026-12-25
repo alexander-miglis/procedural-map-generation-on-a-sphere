@@ -8,7 +8,7 @@ namespace PlanetGen.App;
 internal static class IceGlsl
 {
     /// <summary>
-    /// Wants world-fixed metres that wrap at 16,384 (<c>enM + uFishOff</c>). Every pattern below repeats
+    /// Wants world-fixed metres that wrap at 16,384 (<c>enM + uFixedOff</c>). Every pattern below repeats
     /// in a whole number of its cells over that distance, so the wrap does not show.
     /// </summary>
     public const string Source = """

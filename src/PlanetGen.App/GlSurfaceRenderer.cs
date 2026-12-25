@@ -65,9 +65,10 @@ public sealed partial class GlSurfaceRenderer : IDisposable
     /// <summary>Who or what is at a point of the last picture, -1..1 from left to right and from bottom to top.</summary>
     public Encounter? Point(double x, double y)
     {
-        if (_groundLayer?.People is not { } people || _groundLayer.Traffic is not { } traffic) return null;
         var line = new SightLine(_view.Under, _view.Level, _view.Forward + _view.Right * x + _view.Up * y);
-        Encounter? found = people.Pick(line) is { } p ? new Encounter(p.Who, null, p.Distance) : null;
+        Encounter? found = _wildlife?.Pick(line) is { } beast ? new Encounter(null, null, beast.Distance, beast.Who) : null;
+        if (_groundLayer?.People is not { } people || _groundLayer.Traffic is not { } traffic) return found;
+        if (people.Pick(line) is { } p && p.Distance < (found?.Distance ?? double.MaxValue)) found = new Encounter(p.Who, null, p.Distance);
         foreach (Hauler h in traffic.Met)
             if (line.Meets(h.At, h.Level, h.Radius, h.Height) is var away && away < (found?.Distance ?? double.MaxValue))
                 found = new Encounter(null, h, away);
@@ -215,6 +216,7 @@ public sealed partial class GlSurfaceRenderer : IDisposable
         MakeWeather();
         MakeCavePrograms();
         MakePeoplePrograms();
+        MakeDepths();
     }
 
     /// <summary>How brightly the signal fires burn just now, about 1.</summary>
@@ -1216,7 +1218,7 @@ public sealed partial class GlSurfaceRenderer : IDisposable
         """;
 
     /// <summary>Sky, air mass and the shared depth encoding: everything both passes shade with.</summary>
-    private const string ShadeGlsl = WeatherGlsl.Air + """
+    private const string ShadeGlsl = WeatherGlsl.Air + DepthsGlsl.Light + """
 
         uniform sampler2D lut;       // biome palette by (moisture, temperature)
         uniform float lapse;
@@ -1559,7 +1561,7 @@ public sealed partial class GlSurfaceRenderer : IDisposable
         // have always used, and exact rather than approximate -- gnoiseV repeats every PERIOD
         // cells, so an offset reduced modulo PERIOD names the identical point.
         uniform vec2 uNoiseOff[3];   // one per scale below
-        uniform vec2 uFishOff;
+        uniform vec2 uFixedOff;       // the same for whatever wants world-fixed metres, which repeat after 16,384
 
         const float NS_GRAIN  = 0.06;
         const float NS_RIPPLE = 0.42;    // the larger ripples, and the bites out of the water's edge
@@ -1858,6 +1860,9 @@ public sealed partial class GlSurfaceRenderer : IDisposable
             float nearShore = 1.0 - smoothstep(90.0, 260.0, abs(sh.dist));
             float crest = max(o.steepness, 0.0);
             float pitch = clamp((crest - uBreakThreshold) / 0.35, 0.0, 1.0);
+            // A wave falls over when it stands about as high as the water is deep. Chop in a calm bay is
+            // steep enough but far too low: without this it was strewn with white ovals.
+            pitch *= smoothstep(0.22, 0.60, max(o.height, 0.0) / max(depthM, 0.3));
             // Inside the surf the lines below are the breakers.
             return band * nearShore * pitch * uBreakerStrength * (1.0 - surfLines(sh));
         }
@@ -2428,7 +2433,7 @@ public sealed partial class GlSurfaceRenderer : IDisposable
             // Whitecaps in open water and breakers in the shallows. Both are conditions of the wave
             // field, never free-running randomness. The beach is not here: the swash knows its own
             // history in closed form, at a resolution this field does not have.
-            float gen = whitecapAt(o) * 0.9 + breakerAt(o, depthM, sh) * 1.6;
+            float gen = whitecapAt(o) * 0.9 * smoothstep(mix(4.0, 1.5, uStorm), mix(18.0, 7.0, uStorm), depthM) + breakerAt(o, depthM, sh) * 1.6;
 
             // Break the generation up so foam arrives as patches, never as a clean band.
             float grain = 0.55 + 0.45 * (0.5 + 0.5 * gnoiseV(vec3(0.0),
@@ -2522,26 +2527,6 @@ public sealed partial class GlSurfaceRenderer : IDisposable
         uniform vec3  camUp;
         uniform float tanHalfFov;
         uniform sampler2D depthTex;   // the scene's depth after the terrain pass
-
-        // Fish: sparse dark spindles cruising the sunlit shallows. Purely procedural -- the sea is
-        // divided into 4 m cells, a third of which hold one fish swimming a slow circle; the body
-        // is an ellipse with a tail-beat wiggle. Returns coverage 0..1.
-        float fishAt(vec2 enM, float t) {
-            // Cells wrap every 4096, and the CPU offset is reduced modulo 4096 cells, so the
-            // pattern is world-fixed AND stays in coordinates float32 can resolve.
-            vec2 cell = floor(enM * 0.25);
-            vec3 h = hash3(vec3(mod(cell, 4096.0) * 0.1731, 7.31));
-            if (h.x > -0.35) return 0.0;                    // this cell has no fish
-            float ang = h.y * 3.14159 + t * (0.12 + 0.08 * h.z);
-            vec2 centre = (cell + 0.5) * 4.0 + vec2(cos(ang), sin(ang)) * 1.1;
-            vec2 head = vec2(-sin(ang), cos(ang));          // tangent of the circle = heading
-            vec2 rel = enM - centre;
-            float along = dot(rel, head);
-            float across = dot(rel, vec2(-head.y, head.x))
-                         + 0.05 * sin(t * 5.0 + h.z * 9.0 + along * 5.0);   // tail beat
-            float body = 1.0 - (along * along) / 0.20 - (across * across) / 0.008;
-            return clamp(body * 3.0, 0.0, 1.0);
-        }
 
         void main() {
             if (pyrDebug == 1) discard;   // the debug view wants the seabed mesh, not the water
@@ -2797,7 +2782,7 @@ public sealed partial class GlSurfaceRenderer : IDisposable
                 vec4 r2 = noised(vec3(0.0), nCoord(2, NS_FINE, enM, uSeaTime * 0.90));
                 o.slope += (r1.yz * 0.055 + r2.yz * 0.035) * ripple;
             }
-            if (uAir.w > 0.0) o.slope += dropRings(enM + uFishOff, uSeaTime, footprint);
+            if (uAir.w > 0.0) o.slope += dropRings(enM + uFixedOff, uSeaTime, footprint);
             vec3 n = normalize(mix(oceanNormal(o, hitDir, e2, n2), hitDir, pack));
 
             // ---- water body ------------------------------------------------------------------
@@ -2876,25 +2861,16 @@ public sealed partial class GlSurfaceRenderer : IDisposable
             sheen += vec3(1.0, 0.97, 0.9) * (pow(max(dot(r, sunWorld), 0.0), mix(140.0, 22.0, wide)) * mix(0.55, 0.20, wide) * sunny * sunny);
             sheen += lampGlitter(dir * tSea, r, hitDir, 60.0);
 
-            // ---- fish -------------------------------------------------------------------------
-            float fishVis = (1.0 - smoothstep(0.04, 0.12, footprint)) * smoothstep(1.8, 3.0, pathM);
-            if (fishVis > 0.0 && temp >= iceTemp) {
-                vec2 dirEn = vec2(dot(dir, e2), dot(dir, n2));
-                vec2 enFish = enM + dirEn * (1.0 / grazing) + uFishOff;
-                float f = fishAt(enFish, uSeaTime) * fishVis * 0.8;
-                color = mix(color, vec3(0.07, 0.10, 0.11), f * (1.0 - mirror));
-                alpha = mix(alpha, 1.0, f * 0.6);
-            }
-
             // ---- foam ------------------------------------------------------------------------
             // Three sources, one surface. The stored field carries everything that was made
             // earlier and has drifted since; the live terms are what is breaking right now.
             float stored = foamAt(enRad) * (1.0 - pack);
-            float live = (whitecapAt(o) + breakerAt(o, depthM, sh) * 1.4) * (1.0 - pack);
+            // Over a shallow bottom every ripple is steep, and none of them is a sea that breaks in the wind.
+            float live = (whitecapAt(o) * smoothstep(mix(4.0, 1.5, uStorm), mix(18.0, 7.0, uStorm), depthM) + breakerAt(o, depthM, sh) * 1.4) * (1.0 - pack);
 
             // A gale draws the froth out into long streaks down the wind, thickest behind the crests.
             if (uStorm > 0.01 && footprint < 60.0) {
-                vec2 at = enM + uFishOff, across = vec2(-uWindEn.y, uWindEn.x);
+                vec2 at = enM + uFixedOff, across = vec2(-uWindEn.y, uWindEn.x);
                 vec2 lie = vec2(0.0045, 0.052);
                 vec2 uv = vec2(dot(at, uWindEn), dot(at, across)) * lie + vec2(0.0, 0.002 * uSeaTime);
                 uv.y += 0.10 * surfNoiseAt(SURF_SET, enM, 2.3);
@@ -2919,7 +2895,7 @@ public sealed partial class GlSurfaceRenderer : IDisposable
             float white = surf.foam * shoreDetail;
 
             if (pack > 0.0) {
-                float frozen = seaIce(enM + uFishOff, footprint, pack, hitDir, e2, n2, color, n);
+                float frozen = seaIce(enM + uFixedOff, footprint, pack, hitDir, e2, n2, color, n);
                 alpha = mix(alpha, 1.0, frozen);
                 lace *= 1.0 - frozen;
                 sheen *= 1.0 - frozen;
@@ -3511,26 +3487,36 @@ public sealed partial class GlSurfaceRenderer : IDisposable
             // Seabed. The mesh continues below sea level (the water above it is translucent now),
             // and the biome palette stops applying down there -- no tundra on the sea floor. Sand
             // carries on from the beach and darkens into silt and rock with depth.
+            vec3 underLamp = vec3(0.0);
+            // What lies on the sand is wet through and has no film on it that could shine.
+            if (elev < 0.0 && uDiver.x > 0.0) surf = NO_SWASH;
             if (elev < 0.0 && proud < 0.5) {
                 vec3 bed = mix(mix(rock * 0.55, drySand, sandy), vec3(0.15, 0.19, 0.21),
                                smoothstep(2.0, 45.0, -zM));
+                if (uDiver.x > 0.0) {
+                    // Close to, stone wears a crust of pink and olive as far down as there is light, and beyond the
+                    // shelf everything lies under the pale ooze that has been raining down for ages.
+                    float lush = exp(zM / 26.0);
+                    vec3 crust = mix(vec3(0.42, 0.40, 0.20), vec3(0.60, 0.36, 0.38), smoothstep(-0.25, 0.35, broad));
+                    vec3 stone = mix(max(rock * 1.25, vec3(0.20, 0.19, 0.17)), crust, (0.30 + 0.30 * grit) * lush);
+                    // It is full of mounds and pits, everybody's who lives in it.
+                    vec2 lie = enM / FOAM_TILE + uFoamPatOff, lx = foot.across / FOAM_TILE, ly = foot.along / FOAM_TILE;
+                    float dug = textureGrad(foamPattern, lie, lx, ly).b + textureGrad(foamPattern, FOAM_FINER * lie, FOAM_FINER * lx, FOAM_FINER * ly).b - 1.0;
+                    bed = mix(mix(stone, drySand, sandy), vec3(0.50, 0.47, 0.42) * (1.0 + 0.14 * grit + 0.55 * dug), smoothstep(30.0, 220.0, -zM) * 0.85);
+                }
                 // The ground does not change at the water's edge. The sea floor takes over with depth.
                 color = mix(color, bed, 0.92 * smoothstep(0.0, 1.5, -zM));
                 // Light on the bottom has been down through the water, and red is what that costs.
-                color *= exp(zM * vec3(0.26, 0.045, 0.065));
+                underLamp = color;
+                color *= daylightDown(zM);
 
-                // Ripples on the surface are lenses: they draw a net of light on a shallow bottom.
-                // Two copies drifting apart, and only where they agree, so it dances instead of sliding.
-                float lit = smoothstep(0.05, 0.6, -zM) * exp(zM / 2.6) * (1.0 - 0.7 * uStorm)
+                float lit = netAt(zM) * (1.0 - 0.7 * uStorm)
                           * smoothstep(0.0, 0.3, dot(up, sunWorld))
                           * (1.0 - smoothstep(0.25, 0.9, length(foot.along)));
                 if (lit > 0.01) {
                     vec2 uv = FOAM_FINER * (enM / FOAM_TILE + uFoamPatOff);
                     vec2 gx = FOAM_FINER * foot.across / FOAM_TILE, gy = FOAM_FINER * foot.along / FOAM_TILE;
-                    float c1 = textureGrad(foamPattern, uv + fract(uSeaTime * vec2(0.031, 0.019)), gx, gy).r;
-                    float c2 = textureGrad(foamPattern, uv * 2.0 + fract(uSeaTime * vec2(-0.043, 0.027)), gx * 2.0, gy * 2.0).r;
-                    float net = min(c1, c2);
-                    color *= 1.0 + lit * (0.70 * net * net * net - 0.05);
+                    color *= 1.0 + lit * ((uDiver.x > 0.0 ? 1.5 : 0.70) * lightNet(foamPattern, uv, gx, gy, uSeaTime) - 0.05);
                 }
             }
 
@@ -3597,7 +3583,7 @@ public sealed partial class GlSurfaceRenderer : IDisposable
             // Rough ground returns the sky in its own colour. With a plain white bounce dark rock came
             // out frosted along every crest, and grass teal.
             vec3 bounce = min(1.7 * color, mix(1.0, 0.85, bareK));
-            color = color * (shade + moonLight(n, up) + fireLight(vRel * 6371000.0, n, up))
+            color = color * (shade + moonLight(n, up) + fireLight(vRel * 6371000.0, n, up)) + underLamp * lampLight(vRel * 6371000.0, n)
                   + bounce * skyGlow(reflect(view, n)) * (0.16 * max(dot(n, up), 0.0));
 
             // Lava lights itself. A crust skins over it and cracks, and the light is in the cracks;
@@ -3777,7 +3763,8 @@ public sealed partial class GlSurfaceRenderer : IDisposable
         double detailFrequency = Math.Max(4.0, meshFrequency * options.DetailFrequencyScale);
         double relief = Math.Clamp(options.SurfaceRelief, 0.25, 8);
         double heightScale = HeightScale * relief;
-        double eyeAlt = (Math.Max(2, options.EyeHeightMeters) + (_caves?.Lift ?? 0)) / PlanetRadiusMeters;
+        Descend(options, dtSeconds);
+        double eyeAlt = _dive > 0 ? -_dive / PlanetRadiusMeters : (Math.Max(2, options.EyeHeightMeters) + (_caves?.Lift ?? 0)) / PlanetRadiusMeters;
         // Angular size of a *display* pixel, deliberately not a render-target pixel. It picks the
         // finest clipmap level, so deriving it from the reduced buffer would coarsen the geometry
         // the instant a half-resolution frame was drawn -- reduced resolution would change the
@@ -3881,6 +3868,15 @@ public sealed partial class GlSurfaceRenderer : IDisposable
             GroundElevationField = groundElev;
             GroundOctaveCap = Math.Max(0, Math.Log2(0.5 / (HeightPyramid.SpacingOf(lodBase) * detailFrequency)));
         }
+        SeaDepth = groundElev > -1e19f ? Math.Max(0, -groundElev) * 9000.0 * relief : 0;
+        // Never through the sea floor, which may have come up since the last frame.
+        if (WaitForGround) Descend(options, dtSeconds);
+        else if (_dive > 0) _dive = Math.Max(0, Math.Min(_dive, SeaDepth - BottomClearance));
+        if (_dive > 0) eyeAlt = -_dive / PlanetRadiusMeters;
+        else if (eyeAlt < 0) eyeAlt = 2 / PlanetRadiusMeters;
+        // Of whatever goes by how far the eye is from what it looks at.
+        double overGround = _dive > 0 ? Math.Clamp(SeaDepth - _dive, 2, 60) : eyeAlt * PlanetRadiusMeters;
+        var (lamp, clarity, frozen) = DiverSees(planet, options, position);
 
         EnsureFramebuffer(rw, rh);
         _gl.BindFramebuffer(FramebufferTarget.Framebuffer, _fbo);
@@ -3944,7 +3940,7 @@ public sealed partial class GlSurfaceRenderer : IDisposable
 
         // ---- OceanWaveSystem: regenerate only when the sea's character actually changes ----
         double groundLevel = groundElev > -1e19f ? groundElev * 9000.0 * relief : 0;
-        SeaState sea = AdvanceWeather(options, position, groundLevel, 9000.0 * relief, eyeAlt * PlanetRadiusMeters, timeSeconds, dtSeconds);
+        SeaState sea = AdvanceWeather(options, position, groundLevel, 9000.0 * relief, Math.Max(2, eyeAlt * PlanetRadiusMeters), timeSeconds, dtSeconds);
         var tuning = options.Ocean ?? new OceanTuning();
         if (_waveSystem is null || _waveSeed != planet.Options.Seed || _waveSignature != sea.Signature)
         {
@@ -4017,10 +4013,9 @@ public sealed partial class GlSurfaceRenderer : IDisposable
             _texSurfNoise = FoamPattern.UploadSwell(_gl);
         }
 
-        // Fish cells are 4 m and their hash wraps every 4096 cells, so 16384 m is one whole
-        // repeat: reducing by it keeps the school world-fixed with no jump.
-        float fishOffE = (float)Wrap(originE, 4.0 * 4096.0);
-        float fishOffN = (float)Wrap(originN, 4.0 * 4096.0);
+        // Metres that stay where they are in the world: ice, froth and rain rings repeat over 16384 m.
+        float fixedE = (float)Wrap(originE, 16384.0);
+        float fixedN = (float)Wrap(originN, 16384.0);
         // The tier no longer touches the terrain's shape -- the cache defines that -- so all it can
         // trade now is shadow depth. Dropping octaves mid-stride used to swap the landscape for a
         // smoother one and swap it back on release; that lever is simply gone.
@@ -4058,6 +4053,8 @@ public sealed partial class GlSurfaceRenderer : IDisposable
             p.SetFloat("ambient", (float)Math.Pow(options.Ambient, 1.3));
             p.SetFloat("iceTemp", (float)Biomes.IceTemperature);
             p.SetFloat("eyeAlt", (float)eyeAlt);
+            _gl.Uniform4(p.L("uDiver"), (float)_dive, (float)lamp, (float)clarity, 0f);
+            p.SetVec3("uLampDir", forward);
             p.SetInt("uOctCap", MaxOctaves);
             p.SetInt("uShadowSteps", shadowSteps);
             p.SetInt("pyrDebug", options.ShowLodLevels ? 1 : 0);
@@ -4096,7 +4093,7 @@ public sealed partial class GlSurfaceRenderer : IDisposable
             p.SetInt("uWaveCount", waveCount);
             p.SetInt("uGroupCount", groupCount);
             _gl.Uniform2(p.L("uNoiseOff"), 3u, noiseOff.AsSpan());
-            _gl.Uniform2(p.L("uFishOff"), fishOffE, fishOffN);
+            _gl.Uniform2(p.L("uFixedOff"), fixedE, fixedN);
             _gl.Uniform4(p.L("uWaveA"), (uint)OceanWaveSystem.MaxWaves, waveA.AsSpan());
             _gl.Uniform4(p.L("uWaveB"), (uint)OceanWaveSystem.MaxWaves, waveB.AsSpan());
             _gl.Uniform4(p.L("uGroupP"), (uint)OceanWaveSystem.MaxGroups, groupP.AsSpan());
@@ -4199,7 +4196,7 @@ public sealed partial class GlSurfaceRenderer : IDisposable
         _gl.DrawArrays(PrimitiveType.Triangles, 0, 3);
         _foamField.Swap();
         _clock.Mark("sky maps");
-        DrawSkyMaps(SharedUniforms, options, position, east, north, Math.Max(groundLevel, 0) + eyeAlt * PlanetRadiusMeters);
+        DrawSkyMaps(SharedUniforms, options, position, east, north, Math.Max(groundLevel, 0) + Math.Max(2, eyeAlt * PlanetRadiusMeters));
         // Those draw at their own resolution into their own targets; put the frame back.
         _gl.BindFramebuffer(FramebufferTarget.Framebuffer, _fbo);
         _gl.Viewport(0, 0, (uint)rw, (uint)rh);
@@ -4224,7 +4221,8 @@ public sealed partial class GlSurfaceRenderer : IDisposable
             caves.Begin(position, eyeLevel);
         }
         _view = (position, eyeLevel, forward, right * (tanHalf * aspect), up * tanHalf);
-        bool kitShown = options.ShowWorkedLand && _groundLayer.Scene is not null && _kitProgram is not null;
+        bool towns = options.ShowWorkedLand && _groundLayer.Scene is not null, wild = LookForWildlife(planet, options, position, eyeAlt * PlanetRadiusMeters);
+        bool kitShown = (towns || wild) && _kitProgram is not null;
         PersonRenderer people = PeopleBegin(position, eyeLevel, forward, right, up, tanHalf, aspect, pixAng);
         if (kitShown)
         {
@@ -4240,9 +4238,13 @@ public sealed partial class GlSurfaceRenderer : IDisposable
                 _vapour.Begin(position, eyeLevel, pixAng);
                 _vapour.Dark = 1 - Core.Landscape.Geo.Smooth(-0.13, 0.08, sun.Dot(position));
                 PeopleBegin(position, eyeLevel, forward, right, up, tanHalf, aspect, pixAng);
-                _groundLayer.Scene!.Queue(_kit, timeSeconds, now, chill);
-                _groundLayer.Traffic!.Queue(_kit, timeSeconds, sun, options.ShowTraffic);
-                if (options.ShowTraffic)
+                if (wild) QueueWildlife(position, eyeLevel, eyeAlt * PlanetRadiusMeters, timeSeconds, clarity);
+                if (towns)
+                {
+                    _groundLayer.Scene!.Queue(_kit, timeSeconds, now, chill);
+                    _groundLayer.Traffic!.Queue(_kit, timeSeconds, sun, options.ShowTraffic);
+                }
+                if (towns && options.ShowTraffic)
                     _groundLayer.People!.Queue(_kit, people, timeSeconds, position, forward, eyeAlt * PlanetRadiusMeters, Math.Cos(Math.Atan(tanHalf * Math.Sqrt(1 + aspect * aspect)) + 0.1), now, WaitForGround);
                 if (!_kit.End(WaitForGround)) break;
             }
@@ -4260,12 +4262,12 @@ public sealed partial class GlSurfaceRenderer : IDisposable
             _nature ??= new NatureRenderer(_gl);
             _nature.Prepare(WaitForGround);
         }
-        if (options.ShowProps && _groundLayer is { Land: { } land, Worked: { } worked })
+        if (options.ShowProps && _dive <= 0 && _groundLayer is { Land: { } land, Worked: { } worked })
         {
             _nature!.Update(land, ((SurfaceGround)land.Ground).Surface, worked, position, eyeLevel, eyeAlt * PlanetRadiusMeters,
                            forward, right, up, tanHalf, aspect, forwardFlat, sun, WaitForGround);
         }
-        bool plantsShown = options.ShowProps && _nature is { Ready: true };
+        bool plantsShown = options.ShowProps && _dive <= 0 && _nature is { Ready: true };
         void DrawPlants(GlProgram models, GlProgram pictures, float[] matrix, int cascade)
         {
             foreach (GlProgram p in new[] { models, pictures })
@@ -4282,7 +4284,7 @@ public sealed partial class GlSurfaceRenderer : IDisposable
         }
         _clock.Mark("shadows");
         _shadows ??= new SunShadows(_gl);
-        _shadows.Render(sun, position, eyeLevel, eyeAlt * PlanetRadiusMeters, forwardFlat, eyeAlt * PlanetRadiusMeters < 3000, (cascade, matrix) =>
+        _shadows.Render(sun, position, eyeLevel, overGround, forwardFlat, overGround < 3000, (cascade, matrix) =>
         {
             if (kitShown)
             {
@@ -4429,7 +4431,7 @@ public sealed partial class GlSurfaceRenderer : IDisposable
 
         _clock.Mark("rivers");
         // ---- rivers and lakes: the same mesh once more, at the level of the water ----
-        if (options.ShowWorkedLand && _groundLayer.Ready && _inland is not null)
+        if (options.ShowWorkedLand && _dive <= 0 && _groundLayer.Ready && _inland is not null)
         {
             _inland.Use();
             SharedUniforms(_inland);
@@ -4452,7 +4454,7 @@ public sealed partial class GlSurfaceRenderer : IDisposable
         }
 
         _clock.Mark("cave water");
-        if (options.ShowCaves) DrawCaveWater(SharedUniforms, viewProjection, detailFrequency, pixAng);
+        if (options.ShowCaves && _dive <= 0) DrawCaveWater(SharedUniforms, viewProjection, detailFrequency, pixAng);
 
         _clock.Mark("sea");
         // ---- water: translucent, over everything, reading the scene depth ----
@@ -4464,6 +4466,23 @@ public sealed partial class GlSurfaceRenderer : IDisposable
                             ClearBufferMask.DepthBufferBit, BlitFramebufferFilter.Nearest);
         _gl.BindFramebuffer(FramebufferTarget.Framebuffer, _fbo);
 
+        if (_dive > 0)
+        {
+            DrawDepths(SharedUniforms, FullscreenUniforms, originE, originN, timeSeconds, frozen, rw, rh);
+            if (kitShown && _vapour!.Smoking)
+            {
+                // What the hot springs breathe out. The sea is laid over the picture by how far off things are in it, and smoke has no
+                // place in the depths: it comes after, and sees to the water in between by itself.
+                _gl.Enable(EnableCap.Blend);
+                _gl.BlendFunc(BlendingFactor.SrcAlpha, BlendingFactor.OneMinusSrcAlpha);
+                _gl.DepthMask(false);
+                _gl.DepthFunc(DepthFunction.Always);
+                DrawVapour(true);
+                _gl.Disable(EnableCap.Blend);
+            }
+            Present();
+            return true;
+        }
         _gl.Enable(EnableCap.Blend);
         _gl.BlendFunc(BlendingFactor.SrcAlpha, BlendingFactor.OneMinusSrcAlpha);
         _gl.DepthMask(false);
@@ -4488,17 +4507,7 @@ public sealed partial class GlSurfaceRenderer : IDisposable
         if (kitShown)
         {
             if (_groundLayer.Land is { } settled) _vapour!.Volcanoes(LandmarkField.For(planet).Marks, at => settled.Ground.At(at, 60).HeightMeters);
-            _vapourProgram!.Use();
-            SharedUniforms(_vapourProgram);
-            BindLids(_vapourProgram);
-            _vapourProgram.SetFloat("uEyeLevel", (float)eyeLevel);
-            // Float seconds run out of digits after a day; no puff lives past the hour this is cut at.
-            _vapourProgram.SetFloat("uClock", (float)(timeSeconds % 87_780));
-            _vapourProgram.SetInt("depthTex", 5);
-            _gl.UniformMatrix4(_vapourProgram.L("uViewProj"), 1, false, viewProjection.AsSpan());
-            _gl.ActiveTexture(TextureUnit.Texture5);
-            _gl.BindTexture(TextureTarget.Texture2D, _depthCopy);
-            _vapour!.Draw();
+            DrawVapour(false);
         }
         // ---- lightning, clouds, rain and snow ----
         DrawWeather(SharedUniforms, FullscreenUniforms, matrix =>
@@ -4514,20 +4523,38 @@ public sealed partial class GlSurfaceRenderer : IDisposable
             }
             if (options.ShowCaves) DrawCaves(SharedUniforms, position, options, matrix, detailFrequency, pixAng, shadow: true);
         }, options, position, east, north, forward, viewProjection, eyeLevel, eyeAlt * PlanetRadiusMeters, pixAng, rw, rh);
-        _gl.Disable(EnableCap.Blend);
-        _gl.DepthMask(true);
-
-        // ---- present ----
-        _gl.BindFramebuffer(FramebufferTarget.ReadFramebuffer, _fbo);
-        _gl.BindFramebuffer(FramebufferTarget.DrawFramebuffer, 0);
-        _gl.BlitFramebuffer(0, 0, rw, rh, 0, 0, width, height,
-                            ClearBufferMask.ColorBufferBit, BlitFramebufferFilter.Linear);
-        _gl.BindFramebuffer(FramebufferTarget.Framebuffer, 0);
-        _gl.Viewport(0, 0, (uint)width, (uint)height);
-        _gl.Disable(EnableCap.DepthTest);
-        _gl.BindVertexArray(0);
-        _clock.EndFrame();
+        Present();
         return true;
+
+        void DrawVapour(bool underWater)
+        {
+            _vapourProgram!.Use();
+            SharedUniforms(_vapourProgram);
+            BindLids(_vapourProgram);
+            _vapourProgram.SetFloat("uEyeLevel", (float)eyeLevel);
+            // Float seconds run out of digits after a day; no puff lives past the hour this is cut at.
+            _vapourProgram.SetFloat("uClock", (float)(timeSeconds % 87_780));
+            _vapourProgram.SetInt("depthTex", 5);
+            _gl.UniformMatrix4(_vapourProgram.L("uViewProj"), 1, false, viewProjection.AsSpan());
+            _gl.ActiveTexture(TextureUnit.Texture5);
+            _gl.BindTexture(TextureTarget.Texture2D, _depthCopy);
+            _vapour!.Draw(underWater);
+        }
+
+        void Present()
+        {
+            _gl.Disable(EnableCap.Blend);
+            _gl.DepthMask(true);
+            _gl.BindFramebuffer(FramebufferTarget.ReadFramebuffer, _fbo);
+            _gl.BindFramebuffer(FramebufferTarget.DrawFramebuffer, 0);
+            _gl.BlitFramebuffer(0, 0, rw, rh, 0, 0, width, height,
+                                ClearBufferMask.ColorBufferBit, BlitFramebufferFilter.Linear);
+            _gl.BindFramebuffer(FramebufferTarget.Framebuffer, 0);
+            _gl.Viewport(0, 0, (uint)width, (uint)height);
+            _gl.Disable(EnableCap.DepthTest);
+            _gl.BindVertexArray(0);
+            _clock.EndFrame();
+        }
     }
 
     private bool _groundShown = true;
@@ -4627,7 +4654,7 @@ public sealed partial class GlSurfaceRenderer : IDisposable
             if (!File.Exists(path)) continue;
             try
             {
-                using var decoded = SKBitmap.Decode(path);
+                using var decoded = PictureFile.Decode(path);
                 if (decoded is null) return 0;
 
                 // Redraw into an explicit RGBA8888 surface rather than uploading the decoded
@@ -4917,6 +4944,8 @@ public sealed partial class GlSurfaceRenderer : IDisposable
         if (_copyFbo != 0) _gl.DeleteFramebuffer(_copyFbo);
         if (_lidTex != 0) _gl.DeleteTexture(_lidTex);
         if (_lidFbo != 0) _gl.DeleteFramebuffer(_lidFbo);
+        if (_sceneFbo != 0) { _gl.DeleteFramebuffer(_sceneFbo); _gl.DeleteTexture(_sceneTex); }
+        _depths?.Dispose();
         DeleteTextures();
         _mesh?.Dispose();
         _pyramid?.Dispose();
