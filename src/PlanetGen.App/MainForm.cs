@@ -223,6 +223,7 @@ public sealed partial class MainForm : Form
                 WantLand();
                 try
                 {
+                    gpuCanvas.TakeOver();
                     _glTerrain ??= new GlSurfaceRenderer(gl);
                     if (_sheets is { IsCompletedSuccessfully: true }) _glTerrain.Prepared = _sheets.Result;
                     // The quality tier is NOT lowered while moving. Tiers used to set the octave
@@ -501,6 +502,7 @@ public sealed partial class MainForm : Form
                 {
                     try
                     {
+                        gpuCanvas.TakeOver();
                         glTerrain ??= new GlSurfaceRenderer(gl) { WaitForGround = true, CheckHeights = Environment.GetEnvironmentVariable("PLANETGEN_PARITY") == "1" };
                         if (genOctaves > 0) glTerrain.GenerationOctaveCap = genOctaves;
                         return glTerrain.Render(planet, options, w, h, probeScale,

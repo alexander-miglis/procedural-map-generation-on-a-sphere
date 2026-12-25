@@ -39,7 +39,7 @@ public sealed class GpuSkiaCanvas : SkiaCanvasBase
     /// <summary>
     /// When set, gets first claim on every frame: return true to present a frame drawn with raw GL
     /// calls (no Skia involved), false to fall through to the normal Skia path. This is how the
-    /// terrain renderer escapes SkSL's program-size budget.
+    /// terrain renderer escapes SkSL's program-size budget. What does draw calls <see cref="TakeOver"/> first.
     /// </summary>
     // Wired up in code at runtime, never from a designer; the attributes keep the WinForms
     // serialization analyser (WFO1000, an error since .NET 10) off settable control properties.
@@ -213,7 +213,35 @@ public sealed class GpuSkiaCanvas : SkiaCanvasBase
         surface.Canvas.Flush();
         _grContext.Flush();
         SwapBuffers(_deviceContext);
+        _skiaDrew = true;
     }
+
+    private bool _skiaDrew;
+
+    /// <summary>
+    /// Puts back what Skia has changed, to what it is in a new context, which is what everyone else who draws
+    /// here expects: it leaves a sampler on the first texture unit, blending and point sizes on and dithering
+    /// off. This matters more than it seems to. The driver makes a program anew when it is first used under
+    /// other settings, and after a few words from Skia that took the two largest programs 8 to 18 seconds.
+    ///
+    /// Only for a frame that is not Skia's: to change all this between two of Skia's own makes the window wait
+    /// for whatever the driver is making on another thread.
+    /// </summary>
+    public void TakeOver()
+    {
+        if (!_skiaDrew || _gl is not { } gl) return;
+        for (uint unit = 0; unit < SkiaUnits; unit++) gl.BindSampler(unit, 0);
+        gl.Enable(EnableCap.Dither);
+        gl.Disable(EnableCap.Blend);
+        gl.Disable(EnableCap.ProgramPointSize);
+        gl.PixelStore(PixelStoreParameter.UnpackAlignment, 4);
+        gl.UseProgram(0);
+        _skiaDrew = false;
+        _skiaStateDirty = true; // Skia remembers what it had set, and has to be told.
+    }
+
+    /// <summary>More texture units than Skia ever uses.</summary>
+    private const uint SkiaUnits = 32;
 
     private unsafe void SaveFramebuffer(string path, int width, int height)
     {
