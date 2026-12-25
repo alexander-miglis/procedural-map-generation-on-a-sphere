@@ -114,7 +114,7 @@ public sealed partial class TownLife
 
     private void Gather()
     {
-        Clearance clear = _clear = new Clearance(_buildings, _frame);
+        Clearance clear = _clear!;
         // What has been given away already, so that no two games run through one another.
         var taken = new Dictionary<(int, int), List<Ground>>();
         bool Free(Ground g)
@@ -293,7 +293,7 @@ public sealed partial class TownLife
     {
         var masters = new Pool();
         foreach (Citizen m in _people)
-            if (m.Living is Living.Forge or Living.Stall || m.Living == Living.Bench && m.Role != Role.Baker && AtTheDoor(m)) masters.Add(m, m.Work);
+            if (m.Living is Living.Forge or Living.Stall || m.Living == Living.Bench && AtTheDoor(m) && (Crafts.Contains(m.Trade) || Chores.Contains(m.Trade))) masters.Add(m, m.Work);
         var busy = _people.Where(m => m.Living is Living.Forge or Living.Stall or Living.Bench).Select(m => m.Work).Concat(_stalls.SelectMany(s => s.Buyers)).ToLookup(s => ((int)Math.Floor(s.X / 3), (int)Math.Floor(s.Y / 3)));
         foreach (Citizen c in _people)
         {
@@ -387,17 +387,28 @@ public sealed partial class TownLife
     private int Node(double x, double y) => _ways.Nearest(x, y, 260).Node;
 
     /// <summary>The teacher's side of it, or a pupil's.</summary>
-    private void AtSchool(Citizen c, int day, Itinerary p, double t0, Weekday week, int half)
+    private bool AtSchool(Citizen c, int day, Itinerary p, int half)
     {
         School school = _schools[c.School];
-        if (school.Pupils.Count == 0 || !Teaches(week, half == 2 ? 0 : half, school) || half == 2 && (school.Petty || week is Weekday.Saturday)) return;
+        Weekday week = WorldTime.WeekdayOf(day);
+        if (school.Pupils.Count == 0 || !Teaches(week, half == 2 ? 0 : half, school) || half == 2 && (school.Petty || week is Weekday.Saturday)) return false;
         Game g = LessonOf(c.School, day, half);
         int seat = Array.IndexOf(g.Who, c.Index);
-        if (seat < 0 || half == 2 && g.Players < 4) return;
+        if (seat < 0 || half == 2 && g.Players < 4) return false;
         // First comes the master, and the last of them comes running.
-        double from = g.From + (seat == 0 ? -0.05 : 0.12 * H(c.Index, 181, day)), to = t0 + (half switch { 0 => LessonTo, 1 => SecondTo, _ => 11.75 }) - (seat == 0 ? 0 : 0.03 * H(c.Index, 182, day));
+        double from = g.From + (seat == 0 ? -0.05 : 0.12 * H(c.Index, 181, day)), to = p.T0 + (half switch { 0 => LessonTo, 1 => SecondTo, _ => 11.75 }) - (seat == 0 ? 0 : 0.03 * H(c.Index, 182, day));
         bool late = seat > 0 && half == 0 && H(c.Index, 183, day) < 0.3;
-        p.Go(g.Seats[seat], from, to, Doing.Learn, seat == 0 ? half == 2 ? "teaching the boys to sing" : "teaching the children their letters" : g.Why, late ? Doing.Run : Doing.Walk, speed: late ? 2.2 : 0, game: g, seat: seat);
+        return Join(p, g, seat, from, to, seat > 0 ? Small.Game(g.Kind) : half == 2 ? Small.TeachingToSing : Small.Teaching, 0.65, Doing.Learn, late ? Doing.Run : Doing.Walk, late ? 2.2 : 0);
+    }
+
+    /// <summary>In a game or a lesson until an hour, telling now of this and now of that; to look at, it is all one thing.</summary>
+    private static bool Join(Itinerary p, Game g, int seat, double from, double to, Pack about, double each, Doing then, Doing going, double speed)
+    {
+        double there = Math.Max(from, p.Free + p.Walk(g.Seats[seat], speed));
+        int n = Math.Max(1, (int)((to - there) / each + 0.5));
+        for (int k = 0; k < n; k++)
+            if (!p.Take(about, out Bit bit) || !p.Go(g.Seats[seat], k == 0 ? from : 0, there + (to - there) * (k + 1) / n, then, bit.What, going, speed: speed, game: g, seat: seat)) return k > 0;
+        return true;
     }
 
     // ---------------------------------------------------------------- their days
@@ -434,47 +445,85 @@ public sealed partial class TownLife
 
     private static readonly (double From, double To)[] Rounds5 = [(8.4, 9.7), (9.8, 11.1), (13.2, 14.5), (14.6, 15.8), (15.9, 17.0)];
 
-    private void Childhood(Citizen c, int day, double pace, Itinerary p, double t0, Weekday week)
+    private void Childhood(Citizen c, int day, double pace, Itinerary p, double t0)
     {
-        bool sunday = week == Weekday.Sunday;
-        if (sunday && c.Church != null && H(c.Home, 186, day) < 0.85) p.Go(c.Church, t0 + 8.8 + 0.2 * H(c.Home, 187, day), t0 + 11, Doing.Kneel, "at mass with the family");
+        bool mass = p.Sunday && c.Church != null && H(c.Home, 186, day) < 0.85;
         // Those with a long way to the fields have theirs as they go.
-        bool early = ChoreOf(c, day, 0) is Chore.Flock or Chore.Crows && FarOut(c, _pasture[c.Index].Ground);
-        if (!early) p.Go(c.House, Math.Max(p.Free, t0 + 6.7), t0 + 7.2, Doing.Sit, "at breakfast");
+        Chore first = ChoreOf(c, day, 0);
+        bool early = first is Chore.Flock or Chore.Crows && FarOut(c, _pasture[c.Index].Ground);
+        p.Free = t0 + 5.9 + 0.7 * p.R(63);
+        if (mass)
+        {
+            double at = t0 + 8.8 + 0.2 * H(c.Home, 187, day);
+            p.Free = Math.Max(t0 + Dawn + 0.1, Math.Min(p.Free, at - p.Walk(c.Church!) - 0.6));
+            GetUp(at - p.Walk(c.Church!));
+            if (p.Go(c.Church!, at, at + 0.8, Doing.Kneel, "at mass with the family")) p.Fill(Hours.Mass, c.Church!, t0 + 11.05 + 0.15 * H(c.Home, 197, day), 0.7);
+        }
+        else if (!early) GetUp(t0 + 8);
+
         for (int half = 0; half < 2; half++)
         {
-            if (sunday && half == 0) continue;
-            bool school = c.School >= 0 && Teaches(week, half, _schools[c.School]);
-            Chore chore = school ? Chore.None : ChoreOf(c, day, half);
-            double from = t0 + (half == 0 ? 8.3 : 13.2), to = t0 + (half == 0 ? 11.1 : 17);
-            if (school)
+            double from = t0 + (half == 0 ? 8.3 : 13.2), to = t0 + (half == 0 ? p.Sunday ? 11.3 : 11.1 : 17);
+            bool school = false;
+            if (!p.Sunday || half == 1)
             {
-                AtSchool(c, day, p, t0, week, half);
-                if (half == 0) AtSchool(c, day, p, t0, week, 2);
-            }
-            if (school && half == 0) { }
-            else if (chore == Chore.None)
-                for (int r = half * 2; r < (half == 0 ? 2 : 5); r++)
+                school = c.School >= 0 && Teaches(WorldTime.WeekdayOf(day), half, _schools[c.School]);
+                Chore chore = school ? Chore.None : ChoreOf(c, day, half);
+                if (school)
                 {
-                    if (p.Free > t0 + Rounds5[r].To - 0.3) continue;
-                    RoundOf(c.Gang, day, r).Places.TryGetValue(c.Index, out var place);
-                    if (place.Game == null) { if (r > half * 2) p.Go(c.House, 0, t0 + Rounds5[r].To, Doing.Sit, "at play in the yard"); continue; }
-                    p.Go(place.Game.Seats[place.Seat], t0 + Rounds5[r].From + 0.09 * H(c.Index, 188, day * 8L + r), t0 + Rounds5[r].To, Doing.Stand, place.Game.Why, place.Game.Kind switch { Play.Hoops => Doing.Hoop, Play.Horses => Doing.Gallop, _ => Doing.Run }, speed: 2.1, game: place.Game, seat: place.Seat);
+                    // Those who are not there lie in bed, or say that they should.
+                    if (!AtSchool(c, day, p, half)) p.Fill(Small.Poorly, c.House, to, 0.5);
+                    else if (half == 0) AtSchool(c, day, p, 2);
                 }
-            else if (chore == Chore.Indoors) p.Go(c.House, from, to, Doing.Sit, c.Age < 7 ? "in bed with a cough" : c.Woman ? "spinning by the hearth" : "helping in the house");
-            else if (chore == Chore.Mother) Follow(c, MotherOf(c)!, day, pace, p, from, to);
-            else if (chore is Chore.Flock or Chore.Crows)
-            {
-                bool all = FarOut(c, _pasture[c.Index].Ground);
-                Mind(c, day, half, p, from, all ? t0 + 16.4 : to, chore);
-                // Bread and cheese in their pocket.
-                if (all) break;
+                if (school && half == 0) { }
+                else if (chore == Chore.None) PlayOut(c, day, half, p);
+                else if (chore == Chore.Indoors) p.Fill(c.Age < 7 ? Small.Poorly : Small.Helping, c.House, to, 0.5);
+                else if (chore == Chore.Mother) Follow(c, MotherOf(c)!, day, pace, p, from, to);
+                else if (chore is Chore.Flock or Chore.Crows)
+                {
+                    bool all = FarOut(c, _pasture[c.Index].Ground);
+                    Mind(c, day, half, p, from, all ? t0 + 16.4 : to, chore);
+                    // Bread and cheese in their pocket.
+                    if (all) break;
+                }
+                else if (chore is Chore.Water or Chore.Wood) FetchAndCarry(c, day, half, p, from, to, chore);
             }
-            else if (chore is Chore.Water or Chore.Wood) FetchAndCarry(c, day, half, p, from, to, chore);
+            if (half == 1) break;
             // Whoever has sat still all morning runs home.
-            p.Go(c.House, Math.Max(p.Free, to), to + 1, Doing.Sit, half == 0 ? "at dinner" : "at supper", school ? Doing.Run : Doing.Walk, speed: school ? 2.0 : 0);
+            double noon = Math.Max(p.Free + p.Walk(c.House, school ? 2.0 : 0), Math.Max(to, TableAt(p, 1) - 0.4));
+            if (p.Take(Small.BeforeTable, out Bit bit)) p.Go(c.House, 0, Math.Min(noon, t0 + 13), Doing.Sit, bit.What, school ? Doing.Run : Doing.Walk, speed: school ? 2.0 : 0);
+            p.One(Small.Table, c.House, noon + 0.5);
+            p.Fill(Small.AfterTable, c.House, t0 + 13.1, 0.3);
         }
-        p.Go(c.House, Math.Max(p.Free, t0 + 17.6), t0 + 26.9, Doing.Lie, "in bed", must: true);
+
+        double supper = TableAt(p, 2), bed = t0 + 19.2 + 0.05 * (c.Age - 5) + 0.4 * p.R(102);
+        p.Fill(Small.Yard, c.House, supper - 0.4, 0.5);
+        p.One(Small.Supper, c.House, Math.Max(supper, p.Free) + 0.35);
+        p.Fill(Small.Evening, c.House, bed - 0.35, 0.4);
+        p.Fill(Small.Bedtime, c.House, Math.Max(bed, p.Free + 0.3), 0.18);
+        p.Go(c.House, 0, t0 + 26.9, Doing.Lie, "asleep", must: true);
+
+        void GetUp(double until)
+        {
+            double at = p.Free, left = until - at;
+            p.One(Small.Waking, c.House, at + 0.12 * left);
+            p.One(Small.Washing, c.House, at + 0.28 * left);
+            p.One(Small.Breakfast, c.House, at + 0.5 * left);
+            p.Fill(Small.Chores, c.House, until, 0.35);
+        }
+    }
+
+    /// <summary>All the rounds of a morning or an afternoon.</summary>
+    private void PlayOut(Citizen c, int day, int half, Itinerary p)
+    {
+        for (int r = half * 2; r < (half == 0 ? 2 : 5); r++)
+        {
+            var (from, to) = (p.T0 + Rounds5[r].From, p.T0 + Rounds5[r].To);
+            if (p.Free > to - 0.3) continue;
+            if (!RoundOf(c.Gang, day, r).Places.TryGetValue(c.Index, out var place)) { p.Fill(Small.Yard, c.House, to, 0.6); continue; }
+            Join(p, place.Game, place.Seat, from + 0.09 * H(c.Index, 188, day * 8L + r), to, Small.Game(place.Game.Kind), 0.45, Doing.Stand,
+                 place.Game.Kind switch { Play.Hoops => Doing.Hoop, Play.Horses => Doing.Gallop, _ => Doing.Run }, 2.1);
+        }
     }
 
     /// <summary>What a gang is at, and which of them are in it.</summary>
@@ -562,7 +611,7 @@ public sealed partial class TownLife
         if (_minding.Count > 5_000) _minding.Clear();
         Game g = _minding.GetOrAdd((c.Index, day, half), k => new Game(chore == Chore.Flock ? Play.Flock : Play.Crows, land.Ground, [k.Child], k.Day * 24.0 + (k.Half == 0 ? 8.3 : 13.2), Tall(c),
                                                                        _key ^ (6_000_000L + k.Child), Telling(chore == Chore.Flock ? Play.Flock : Play.Crows), land.Name, Node));
-        p.Go(g.Seats[0], from, to, Doing.Stand, g.Why, chore == Chore.Flock ? Doing.Drive : Doing.Walk, game: g, seat: 0);
+        Join(p, g, 0, from, to, Small.Game(g.Kind), 0.6, Doing.Stand, chore == Chore.Flock ? Doing.Drive : Doing.Walk, 0);
     }
 
     /// <summary>To the well and home, or out for sticks and home, until it is enough.</summary>
@@ -579,13 +628,15 @@ public sealed partial class TownLife
         if (there == null) return;
         Spot home = c.Home >= 0 ? Beside(_homes[c.Home].Front, c.Index) : c.House;
         bool water = chore == Chore.Water;
+        Pack out_ = water ? Small.AtTheWell : Small.AfterSticks, back = water ? Small.WithWater : Small.WithSticks;
+        Doing empty = water ? Doing.Fetch : Doing.Walk, full = water ? Doing.Fetch : Doing.Gather;
         for (int k = 0; k < 8 && p.Free < to - 0.5; k++)
         {
-            double before = p.Free;
-            double at = from + 0.5 * H(c.Index, 193, day);
-            if (k == 0) p.Go(there, at, at + 0.1, Doing.Stand, water ? "drawing water" : "gathering sticks", water ? Doing.Fetch : Doing.Walk);
-            else p.Next(there, 0.05, Doing.Stand, water ? "drawing water" : "gathering sticks", water ? Doing.Fetch : Doing.Walk);
-            p.Next(home, 0.04, Doing.Stand, water ? "bringing the water in" : "bringing in sticks for the fire", water ? Doing.Fetch : Doing.Gather);
+            double before = p.Free, at = from + 0.5 * H(c.Index, 193, day);
+            if (p.Take(out_, out Bit bit))
+                if (k == 0) p.Go(there, at, at + 0.15, bit.How, bit.What, empty);
+                else p.Next(there, 0.12, bit.How, bit.What, empty);
+            if (p.Take(back, out bit)) p.Next(home, 0.1, bit.How, bit.What, full);
             if (p.Free <= before) break;
         }
     }
@@ -593,16 +644,24 @@ public sealed partial class TownLife
     /// <summary>Wherever their mother goes, within reach of her skirts.</summary>
     private void Follow(Citizen c, Citizen mother, int day, double pace, Itinerary p, double from, double to)
     {
-        var hers = new Itinerary(this);
+        Itinerary hers = p.Other;
         PlanDay(mother, day, pace, hers);
+        bool together = false;
+        double said = 0;
         for (int k = 1; k < hers.Legs.Count; k++)
         {
             Leg leg = hers.Legs[k];
-            if (leg.Depart < Math.Max(from, p.Free) || leg.Depart > to - 0.3 || leg.Going != Doing.Walk) continue;
+            if (leg.Depart < Math.Max(from, p.Free) || leg.Depart > to - 0.3 || leg.Going is not (Doing.Walk or Doing.Carry)) continue;
+            // They set out together, or not at all.
+            together |= ReferenceEquals(leg.From, c.House);
             double until = Math.Min(k + 1 < hers.Legs.Count ? hers.Legs[k + 1].Depart : to, to);
-            if (until <= leg.Arrive) continue;
+            if (!together || until <= leg.Arrive) continue;
             Spot at = leg.To.Indoors ? leg.To : Beside(leg.To, c.Index);
-            p.With(at, leg.Depart, leg.Arrive, until, leg.To.Indoors ? Doing.Sit : c.Woman && leg.Then == Doing.Sweep ? Doing.Doll : until - leg.Arrive > 0.5 ? Doing.SitGround : Doing.Stand, "at their mother's skirts", (float)(leg.Lane + 0.55));
+            // Not every time that she takes up something else.
+            if (ReferenceEquals(at, p.Here) && leg.Arrive - said < 0.45) { p.Free = until; continue; }
+            if (!p.Take(Small.Skirts, out Bit bit)) return;
+            said = leg.Arrive;
+            p.With(at, leg.Depart, leg.Arrive, until, leg.To.Indoors ? Doing.Sit : c.Woman && leg.Then == Doing.Sweep ? Doing.Doll : until - leg.Arrive > 0.5 ? Doing.SitGround : Doing.Stand, bit.What, (float)(leg.Lane + 0.55));
         }
     }
 
@@ -628,52 +687,84 @@ public sealed partial class TownLife
     });
 
     /// <summary>At the elbow of whoever teaches them, and off for whatever is wanted.</summary>
-    private void LearnTrade(Citizen c, int day, Itinerary p, double t0, Weekday week)
+    private void LearnTrade(Citizen c, int day, Itinerary p, double t0)
     {
         Citizen m = _people[c.Master];
-        double noon = t0 + 11.9 + 0.3 * H(c.Index, 194, day), end = t0 + 17;
-        if (week != Weekday.Sunday)
+        double noon = t0 + 11.9 + 0.3 * H(c.Index, 194, day), end = t0 + 17, wake = t0 + 5.7 + 0.5 * p.R(63);
+        Spot at = _elbows[c.Index];
+        bool stall = m.Living == Living.Stall;
+        if (p.Sunday)
         {
-            Spot at = _elbows[c.Index];
-            bool stall = m.Living == Living.Stall, market = week is Weekday.Wednesday or Weekday.Saturday;
-            bool open = !stall || market || H(m.Work.Building, 71, day) <= 0.5;
-            string trade = stall ? "minding the stall" : m.Living == Living.Forge ? "holding the work steady" : "watching how it is done";
-            void Spell(double from, double to)
-            {
-                p.Go(at, from, from + 0.5, Doing.Sweep, stall ? "sweeping before the stall" : "sweeping the shop");
-                for (int k = 0; k < 6 && p.Free < to - 0.4; k++)
-                {
-                    double roll = H(c.Index, 195, day * 32L + k + (from > noon ? 8 : 0)), before = p.Free;
-                    if (roll < 0.24 && _wells.Count > 0 && _wells.MinBy(w => Between(w[0], at)) is { } well && Between(well[0], at) < 160)
-                    {
-                        p.Next(ByTheWell(well, c.Index), 0.04, Doing.Stand, "drawing water for the shop", Doing.Fetch);
-                        p.Next(at, 0.05, Doing.Stand, trade, Doing.Fetch);
-                    }
-                    else if (roll < 0.42 && Around(at.X, at.Y, 90, c.Index, day, 80 + k) is >= 0 and var node)
-                    {
-                        p.Next(On(node, 3 + c.Index % (3 * Rounds)), 0.05, Doing.Talk, "on an errand for the shop", Doing.Carry);
-                        p.Next(at, 0.05, Doing.Stand, trade);
-                    }
-                    p.Go(at, 0, Math.Min(to, p.Free + 0.5 + 0.4 * roll), roll > 0.6 && !stall && !c.Woman ? Doing.Hammer : roll > 0.8 ? Doing.Sweep : Doing.Stand, trade);
-                    if (p.Free <= before) break;
-                }
-            }
-            if (open)
-            {
-                Spell(t0 + 7.3, noon);
-                p.Go(c.House, noon, noon + 0.8, Doing.Sit, "at dinner");
-                Spell(noon + 1.2, stall ? t0 + 16.4 : end);
-            }
-            else p.Go(c.House, t0 + 8, end, Doing.Sit, "making ready for the next market");
+            double mass = t0 + 8.9;
+            Morning(c.Church == null ? t0 + 9 : mass - p.Walk(c.Church));
+            if (c.Church != null && p.Go(c.Church, mass, mass + 0.8, Doing.Kneel, "at mass with the family")) p.Fill(Hours.Mass, c.Church, t0 + 11.1, 0.7);
+            p.Fill(Small.Helping, c.House, t0 + 12.2, 0.5);
+            p.One(Small.Table, c.House, t0 + 12.8);
+            p.Fill(Small.Yard, c.House, t0 + 17, 0.7, Small.Chores, 0.4);
         }
-        else if (c.Church != null) p.Go(c.Church, t0 + 8.9, t0 + 11, Doing.Kneel, "at mass with the family");
-        p.Go(c.House, Math.Max(p.Free, end), t0 + 26.9, Doing.Lie, "in bed", must: true);
+        else if (!stall || p.Market || H(m.Work.Building, 71, day) <= 0.5)
+        {
+            Pack steps = stall ? Small.AtTheStall : m.Living == Living.Forge ? Small.AtTheForge : Small.AtTheBench;
+            Morning(t0 + 7.3 - p.Walk(at));
+            Spell(steps, noon);
+            Dine();
+            p.Fill(steps, at, p.Free + p.Walk(at) + 0.4, 0.4);
+            Spell(steps, stall ? t0 + 16.4 : end);
+        }
+        else
+        {
+            Morning(t0 + 8);
+            p.Fill(Trade.StallShut, c.House, noon, 0.6);
+            Dine();
+            p.Fill(Trade.StallShut, c.House, end, 0.6);
+        }
+        double supper = TableAt(p, 2);
+        p.Fill(Small.Yard, c.House, supper - 0.2, 0.5, Small.Chores, 0.5);
+        p.One(Small.Supper, c.House, Math.Max(supper, p.Free) + 0.35);
+        p.Fill(Small.Evening, c.House, t0 + 19.9, 0.45);
+        p.Fill(Small.Bedtime, c.House, Math.Max(p.Free, t0 + 19.9) + 0.4, 0.2);
+        p.Go(c.House, 0, t0 + 26.9, Doing.Lie, "asleep", must: true);
+
+        void Morning(double until)
+        {
+            p.Free = Math.Max(t0 + Dawn + 0.1, Math.Min(wake, until - 0.7));
+            double from = p.Free, left = until - from;
+            p.One(Small.Waking, c.House, from + 0.15 * left);
+            p.One(Small.Washing, c.House, from + 0.4 * left);
+            p.One(Small.Breakfast, c.House, from + 0.75 * left);
+            p.One(Small.Chores, c.House, until);
+        }
+        void Dine()
+        {
+            p.One(Small.Table, c.House, noon + p.Walk(c.House) + 0.45);
+            p.One(Small.AfterTable, c.House, noon + 0.9);
+        }
+        void Spell(Pack steps, double to)
+        {
+            for (int k = 0; k < 9 && p.Free < to - 0.4; k++)
+            {
+                double roll = H(c.Index, 195, day * 32L + k + (to > noon ? 16 : 0)), before = p.Free;
+                if (roll < 0.17 && _wells.Count > 0 && _wells.MinBy(w => Between(w[0], at)) is { } well && Between(well[0], at) < 160)
+                {
+                    p.Next(ByTheWell(well, c.Index), 0.06, Doing.Stand, "drawing water for the shop", Doing.Fetch);
+                    if (p.Take(steps, out Bit bit)) p.Next(at, 0.2, bit.How, bit.What, Doing.Fetch);
+                }
+                else if (roll < 0.3 && Around(at.X, at.Y, 90, c.Index, day, 80 + k) is >= 0 and var node)
+                {
+                    p.Next(On(node, 3 + c.Index % (3 * Rounds)), 0.06, Doing.Talk, "on an errand for the shop", Doing.Carry);
+                    p.One(steps, at, p.Free + p.Walk(at) + 0.2);
+                }
+                p.Fill(steps, at, Math.Min(to, p.Free + p.Walk(at) + 0.8 + 0.5 * roll), 0.45);
+                if (p.Free <= before) break;
+            }
+        }
     }
 
     /// <summary>A few whom nobody minds, where people have their hands in their purses.</summary>
     private void RunWild(Citizen c, int day, Itinerary p, double t0)
     {
         bool begs = c.Trade == "begs for bread";
+        p.Free = t0 + 6.5 + 0.5 * p.R(63);
         for (int k = 0; k < 5; k++)
         {
             double from = t0 + 8.2 + k * 1.75, to = from + 1.6;
@@ -683,15 +774,20 @@ public sealed partial class TownLife
                 Spot pitch = _begging[(int)InTurn(c.Index + day * 5L + k, _begging.Count)];
                 at = Beside(pitch, c.Index);
                 if (Between(at, c.House) > 400) at = Beside(_begging.MinBy(b => Between(b, c.House))!, c.Index);
-                p.Go(at, from, to, k % 2 == 0 ? Doing.Beg : Doing.SitGround, k % 2 == 0 ? "begging for bread" : "sitting against a wall");
             }
             else
             {
-                Counter stall = _stalls[(int)(H(c.Index, 196, day * 8L + k) * _stalls.Count)];
+                // One of the nearer ones.
+                Counter stall = _stalls[0];
+                for (int tries = 0; tries < 6; tries++)
+                    if (_stalls[(int)(H(c.Index, 196, day * 64L + k * 8 + tries) * _stalls.Count)] is var other && (tries == 0 || Between(other.Keeper, c.House) < Between(stall.Keeper, c.House))) stall = other;
                 at = Beside(stall.Buyers[k % 3], c.Index);
-                p.Go(at, from, to, Doing.Stand, "hanging about where purses are open", k % 3 == 1 ? Doing.Run : Doing.Walk);
             }
+            Pack pack = begs ? Small.Begging : Small.Astray;
+            if (k == 0) p.Fill(Small.Loose, c.House, from - p.Walk(at), 0.3);
+            if (p.Take(pack, out Bit bit) && p.Go(at, from, from + 0.5, bit.How, bit.What, !begs && k % 3 == 1 ? Doing.Run : Doing.Walk)) p.Fill(pack, at, to, 0.5);
         }
-        p.Go(c.House, Math.Max(p.Free, t0 + 17.2), t0 + 26.9, Doing.Lie, "asleep", must: true);
+        p.Fill(Small.Loose, c.House, Math.Max(p.Free + p.Walk(c.House) + 0.6, t0 + 19), 0.5);
+        p.Go(c.House, 0, t0 + 26.9, Doing.Lie, "asleep", must: true);
     }
 }
