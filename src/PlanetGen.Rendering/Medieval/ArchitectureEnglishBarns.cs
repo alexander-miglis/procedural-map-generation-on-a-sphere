@@ -197,7 +197,7 @@ public static partial class Architecture
         }
         m.Block(k.Framed || !k.French ? KitMaterial.Planks : k.Cover, k.Framed || !k.French ? k.Oak : k.CoverTint, 0, -w, 0, w, w + 0.45f, w, Sides.Bottom);
         foreach (int a in (ReadOnlySpan<int>)[-1, 1]) foreach (int b in (ReadOnlySpan<int>)[-1, 1]) m.Block(KitMaterial.Timber, k.Oak, a * (half - 0.07f), 0.45f, b * (half - 0.07f), 0.13f, top - 0.45f, 0.13f, Sides.Bottom | Sides.Top, Vector3.UnitY);
-        m.Lathe(KitMaterial.Iron, Rgb(1, 0.78f, 0.42f), 0, 0, m.Pick(9, 5, 0), m.Near ? [new(0.3f, 0.78f), new(0.21f, 0.98f), new(0.17f, 1.22f), new(0.02f, 1.34f)] : [new(0.3f, 0.78f), new(0.02f, 1.34f)]);
+        m.Lathe(KitMaterial.Iron, Rgb(1, 0.78f, 0.42f), 0, 0, m.Pick(9, 5, 0), m.Near ? [new(0.3f, 0.78f), new(0.21f, 0.98f), new(0.17f, 1.22f), new(0.02f, 1.34f)] : [new(0.02f, 0.79f), new(0.3f, 0.78f), new(0.02f, 1.34f)]);
         if (m.Near) m.Lathe(KitMaterial.Iron, Rgb(0.4f, 0.32f, 0.22f), 0, 0, 9, [new(0.02f, 0.86f), new(0.29f, 0.785f)]);
         m.Box(KitMaterial.Timber, k.Oak, new(-half - 0.1f, top - 0.02f, -half - 0.1f), new(half + 0.1f, top + 0.08f, half + 0.1f), Sides.Top);
         m.Taper(k.Cover, k.CoverTint, 0, top + 0.08f, 0, w + 0.2f, w + 0.2f, 0.03f, 0.03f, tip - top - 0.08f);

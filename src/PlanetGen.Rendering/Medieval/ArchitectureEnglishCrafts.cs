@@ -316,8 +316,8 @@ public static partial class Architecture
             m.Box(KitMaterial.Ashlar, Times(k.Dressed, 0.94f), new(a, 0, z), new(b, 0.14f, z + reach), Sides.Bottom | Sides.Back);
             for (int i = 0; i < columns; i++)
             {
-                float x = a + 0.28f + (b - a - 0.56f) * i / (columns - 1), at = z + reach - 0.3f;
-                m.Lathe(KitMaterial.Ashlar, k.Dressed, x, at, m.Pick(8, 5, 0), m.Near ? [new(0.24f, 0.13f), new(0.24f, 0.26f), new(0.16f, 0.32f), new(0.15f, high - 0.5f), new(0.25f, high - 0.26f), new(0.25f, high - 0.2f)] : [new(0.18f, 0.13f), new(0.18f, high - 0.2f)]);
+                float x = a + 0.28f + (b - a - 0.56f) * i / (columns - 1), at = z + reach - 0.26f;
+                m.Lathe(KitMaterial.Ashlar, k.Dressed, x, at, m.Pick(8, 5, 0), m.Near ? [new(0.24f, 0.13f), new(0.24f, 0.26f), new(0.16f, 0.32f), new(0.15f, high - 0.5f), new(0.25f, high - 0.26f), new(0.25f, high - 0.2f), new(0.02f, high - 0.2f)] : [new(0.18f, 0.13f), new(0.18f, high - 0.2f)]);
             }
         }
     }
