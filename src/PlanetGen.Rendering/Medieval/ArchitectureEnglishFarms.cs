@@ -76,7 +76,7 @@ public static partial class Architecture
             10 => (EnglishFace.Plaster, 4, 2, EnglishTop.Eaves, EnglishFarm.Byre, true, EnglishTimber.None),
             11 => (EnglishFace.Flint, 0, 1, EnglishTop.Eaves, EnglishFarm.Wing, true, EnglishTimber.None),
             12 => (EnglishFace.Grey, 4, 1, EnglishTop.Hip, EnglishFarm.Porch, false, EnglishTimber.None),
-            13 => (EnglishFace.Timber, 4, 1, EnglishTop.Eaves, EnglishFarm.Wing, true, EnglishTimber.Mixed),
+            13 => (EnglishFace.Timber, 4, 1, EnglishTop.Eaves, EnglishFarm.Wing, true, EnglishTimber.Panels),
             14 => (EnglishFace.Nogged, 1, 1, EnglishTop.Eaves, EnglishFarm.Byre, false, EnglishTimber.Panels),
             _ => (EnglishFace.Boarded, 4, 1, EnglishTop.Eaves, EnglishFarm.Outshot, true, EnglishTimber.None)
         };

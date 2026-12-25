@@ -343,7 +343,7 @@ public static partial class Architecture
         }
         if (pattern == EnglishTimber.Studs)
         {
-            float step = flat || m.Middle && (!fine || f.Origin.Y > 4) ? 0.95f : m.Middle ? 0.6f : 0.46f;
+            float step = flat || m.Middle && (!fine || f.Origin.Y > 4) ? 0.95f : m.Middle ? 0.72f : 0.46f;
             for (int i = 0; i < bays; i++)
             {
                 float a = -half + w * i / bays, wide = w / bays;

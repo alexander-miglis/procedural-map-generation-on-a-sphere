@@ -41,7 +41,7 @@ public static partial class Architecture
         int bays = Math.Max(2, (int)MathF.Round(wide / 2.0f)), at = byre || plan == EnglishFarm.Outshot ? s > 0 ? bays - 1 : 0 : bays == 2 ? n % 2 : 1 + n % (bays - 2);
         float door = wide * ((at + 0.5f) / bays - 0.5f), ground = Draw(rng, 2.45f, 2.75f) + (floors > 1 ? 0.12f : 0);
         var storeys = new EnglishStorey[floors];
-        for (int i = 0; i < floors; i++) storeys[i] = k.Floor(posts ? 1 : i, i == 0 ? ground : Draw(rng, 2.2f, 2.45f), m.Middle ? Math.Max(2, bays - 2) : bays, 0);
+        for (int i = 0; i < floors; i++) storeys[i] = k.Floor(posts ? 1 : i, i == 0 ? ground : Draw(rng, 2.2f, 2.45f), m.Middle ? Math.Max(2, bays / 2) : bays, 0);
         EnglishHouse hall = EnglishRange(m, k, storeys, a, b, z0, z1, top, k.Pitch * (top == EnglishTop.Hip ? 0.85f : top == EnglishTop.Eaves ? 0.8f : 0.72f), Holes, true, 0, 0.75f);
         Facade f = Facade.Around(0, a, b, z0, z1);
         if (k.Cut && !k.Framed) using (m.At(mid, 0, 0)) FrenchQuoins(m, k.Town, wide / 2, z1, hall.Eaves - (hall.Across || top == EnglishTop.Hip ? 0.06f : 0.3f), true);

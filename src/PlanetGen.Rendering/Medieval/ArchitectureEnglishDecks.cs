@@ -224,4 +224,88 @@ public static partial class Architecture
         };
         return EnglishStables("english stables", seed, lod, EnglishLookOf(seed, face, cover, n * 5 + 2, 1, frame), top, plan);
     }
+
+    private static KitMesh EnglishInn(int seed, int lod)
+    {
+        int n = (seed & 0xFFFF) % 12;
+        var (face, floors, top, cover, plan, frame) = n switch
+        {
+            0 => (EnglishFace.Timber, 2, EnglishTop.Eaves, 0, 0, EnglishTimber.Studs),
+            1 => (EnglishFace.Timber, 2, EnglishTop.Gable, 1, 1, EnglishTimber.Braces),
+            2 => (EnglishFace.Gold, 2, EnglishTop.Eaves, 2, 2, EnglishTimber.None),
+            3 => (EnglishFace.Plaster, 3, EnglishTop.Eaves, 0, 0, EnglishTimber.None),
+            4 => (EnglishFace.Brick, 2, EnglishTop.Gable, 3, 1, EnglishTimber.None),
+            5 => (EnglishFace.Timber, 2, EnglishTop.Hip, 4, 2, EnglishTimber.Panels),
+            6 => (EnglishFace.Timber, 2, EnglishTop.HalfHip, 0, 1, EnglishTimber.Chevrons),
+            7 => (EnglishFace.Grey, 2, EnglishTop.Eaves, 3, 0, EnglishTimber.None),
+            8 => (EnglishFace.Nogged, 2, EnglishTop.Eaves, 0, 2, EnglishTimber.Chevrons),
+            9 => (EnglishFace.Plaster, 2, EnglishTop.HalfHip, 4, 1, EnglishTimber.None),
+            10 => (EnglishFace.Timber, 3, EnglishTop.Hip, 1, 0, EnglishTimber.Panels),
+            _ => (EnglishFace.Hung, 2, EnglishTop.Hip, 0, 2, EnglishTimber.None)
+        };
+        return EnglishInn("english inn", seed, lod, EnglishLookOf(seed, face, cover, n * 3 + 1, n % 4 == 3 ? 2 : 1, frame, n is 5 or 8), floors, top, plan, n % 3 == 0 ? EnglishTrade.Star : n % 3 == 1 ? EnglishTrade.Tankard : EnglishTrade.Horseshoe);
+    }
+
+    private static KitMesh EnglishWarehouse(int seed, int lod)
+    {
+        int n = (seed & 0xFFFF) % 12;
+        var (face, floors, top, cover, plan, frame) = n switch
+        {
+            0 => (EnglishFace.Brick, 4, EnglishTop.Gable, 0, 0, EnglishTimber.None),
+            1 => (EnglishFace.Timber, 3, EnglishTop.Gable, 1, 1, EnglishTimber.Braces),
+            2 => (EnglishFace.Grey, 3, EnglishTop.Eaves, 3, 2, EnglishTimber.None),
+            3 => (EnglishFace.Boarded, 4, EnglishTop.HalfHip, 0, 0, EnglishTimber.None),
+            4 => (EnglishFace.Gold, 3, EnglishTop.Coped, 2, 0, EnglishTimber.None),
+            5 => (EnglishFace.Nogged, 3, EnglishTop.Eaves, 0, 2, EnglishTimber.Panels),
+            6 => (EnglishFace.Brick, 3, EnglishTop.Gable, 1, 1, EnglishTimber.None),
+            7 => (EnglishFace.Timber, 4, EnglishTop.Gable, 0, 0, EnglishTimber.Panels),
+            8 => (EnglishFace.Flint, 2, EnglishTop.Stepped, 1, 0, EnglishTimber.None),
+            9 => (EnglishFace.Boarded, 2, EnglishTop.Gable, 5, 1, EnglishTimber.None),
+            10 => (EnglishFace.Brick, 4, EnglishTop.Eaves, 0, 2, EnglishTimber.None),
+            _ => (EnglishFace.Grey, 4, EnglishTop.Hip, 2, 0, EnglishTimber.None)
+        };
+        return EnglishWarehouse("english warehouse", seed, lod, EnglishLookOf(seed, face, cover, n * 5 + 1, 1, frame), floors, top, plan);
+    }
+
+    private static KitMesh EnglishSmithy(int seed, int lod)
+    {
+        int n = (seed & 0xFFFF) % 12;
+        var (face, floors, top, cover, plan, frame) = n switch
+        {
+            0 => (EnglishFace.Grey, 1, EnglishTop.Eaves, 3, 0, EnglishTimber.None),
+            1 => (EnglishFace.Timber, 2, EnglishTop.Gable, 0, 1, EnglishTimber.Braces),
+            2 => (EnglishFace.Brick, 1, EnglishTop.Gable, 1, 2, EnglishTimber.None),
+            3 => (EnglishFace.Timber, 2, EnglishTop.Eaves, 0, 0, EnglishTimber.Studs),
+            4 => (EnglishFace.Gold, 1, EnglishTop.Coped, 2, 2, EnglishTimber.None),
+            5 => (EnglishFace.Plaster, 2, EnglishTop.HalfHip, 4, 1, EnglishTimber.None),
+            6 => (EnglishFace.Flint, 1, EnglishTop.Hip, 0, 0, EnglishTimber.None),
+            7 => (EnglishFace.Nogged, 2, EnglishTop.Eaves, 1, 1, EnglishTimber.Panels),
+            8 => (EnglishFace.Timber, 2, EnglishTop.HalfHip, 0, 2, EnglishTimber.Saltires),
+            9 => (EnglishFace.Boarded, 2, EnglishTop.Eaves, 5, 0, EnglishTimber.None),
+            10 => (EnglishFace.Grey, 2, EnglishTop.Gable, 2, 1, EnglishTimber.None),
+            _ => (EnglishFace.Timber, 1, EnglishTop.Hip, 4, 2, EnglishTimber.Panels)
+        };
+        return EnglishSmithy("english smithy", seed, lod, EnglishLookOf(seed, face, cover, n * 5 + 2, n % 3 == 1 ? 1 : 0, frame), floors, top, plan);
+    }
+
+    private static KitMesh EnglishBarn(int seed, int lod)
+    {
+        int n = (seed & 0xFFFF) % 12;
+        var (face, top, cover, plan, frame) = n switch
+        {
+            0 => (EnglishFace.Boarded, EnglishTop.Eaves, 0, 0, EnglishTimber.None),
+            1 => (EnglishFace.Timber, EnglishTop.Eaves, 4, 1, EnglishTimber.Panels),
+            2 => (EnglishFace.Gold, EnglishTop.Eaves, 2, 2, EnglishTimber.None),
+            3 => (EnglishFace.Boarded, EnglishTop.Hip, 4, 0, EnglishTimber.None),
+            4 => (EnglishFace.Brick, EnglishTop.Eaves, 0, 3, EnglishTimber.None),
+            5 => (EnglishFace.Nogged, EnglishTop.Hip, 1, 0, EnglishTimber.Braces),
+            6 => (EnglishFace.Grey, EnglishTop.Eaves, 3, 2, EnglishTimber.None),
+            7 => (EnglishFace.Boarded, EnglishTop.Eaves, 1, 1, EnglishTimber.None),
+            8 => (EnglishFace.Timber, EnglishTop.Eaves, 0, 0, EnglishTimber.Saltires),
+            9 => (EnglishFace.Flint, EnglishTop.Hip, 4, 2, EnglishTimber.None),
+            10 => (EnglishFace.Boarded, EnglishTop.Eaves, 5, 3, EnglishTimber.None),
+            _ => (EnglishFace.Plaster, EnglishTop.Hip, 4, 1, EnglishTimber.None)
+        };
+        return EnglishBarn("english barn", seed, lod, EnglishLookOf(seed, face, cover, n * 3 + 1, 0, frame, true), top, plan);
+    }
 }
